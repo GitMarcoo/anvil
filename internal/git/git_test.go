@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -16,10 +17,12 @@ func TestValidateRepositoryURL(t *testing.T) {
 		wantErr bool
 	}{
 		{"https", "https://forgejo.example.com/marco/example-api.git", false},
+		{"ssh", "ssh://git@git.example.com:30222/marco/example.git", false},
+		{"ssh password", "ssh://git:secret@git.example.com:30222/marco/example.git", true},
 		{"http", "http://forgejo.example.com/marco/example-api.git", true},
 		{"credentials", "https://user:pass@forgejo.example.com/marco/example-api.git", true},
 		{"missing host", "https:///repo.git", true},
-		{"ssh", "git@forgejo.example.com:marco/example-api.git", true},
+		{"scp style ssh", "git@forgejo.example.com:marco/example-api.git", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -145,6 +148,59 @@ func TestChangeSummaryOnlyUntracked(t *testing.T) {
 	}
 	if summary.ChangedFileCount() != 1 {
 		t.Fatalf("ChangedFileCount = %d, want 1", summary.ChangedFileCount())
+	}
+}
+
+func TestCommitCreatesCommit(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	ctx := context.Background()
+	repo := t.TempDir()
+	runGit(t, ctx, repo, "init")
+	writeFile(t, repo, "README.md", "hello\n")
+	runGit(t, ctx, repo, "add", ".")
+	sha, err := NewClient().Commit(ctx, repo, CommitOptions{AuthorName: "Anvil", AuthorEmail: "anvil@example.invalid", Message: "initial"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sha == "" {
+		t.Fatal("expected commit sha")
+	}
+}
+
+func TestRedactToken(t *testing.T) {
+	got := RedactToken("fatal: token secret-token rejected", "secret-token")
+	if got != "fatal: token [redacted] rejected" {
+		t.Fatalf("RedactToken() = %q", got)
+	}
+}
+
+func TestPushBranchRefusesNonAgentBranch(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	ctx := context.Background()
+	repo := t.TempDir()
+	runGit(t, ctx, repo, "init", "-b", "main")
+	if err := NewClient().PushBranch(ctx, repo, "main"); err == nil {
+		t.Fatal("expected non-agent branch refusal")
+	}
+}
+
+func TestBuildPushCommand(t *testing.T) {
+	cmd := buildPushCommand(context.Background(), "/repo", "agent/test")
+	want := []string{"git", "push", "origin", "agent/test"}
+	if !reflect.DeepEqual(cmd.Args, want) {
+		t.Fatalf("Args = %#v, want %#v", cmd.Args, want)
+	}
+	if cmd.Dir != "/repo" {
+		t.Fatalf("Dir = %q", cmd.Dir)
+	}
+	for _, env := range cmd.Env {
+		if strings.HasPrefix(env, "GIT_ASKPASS=") {
+			t.Fatalf("push command must not set askpass: %s", env)
+		}
 	}
 }
 

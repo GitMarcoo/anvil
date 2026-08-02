@@ -31,6 +31,18 @@ func TestBuildHostConfigTmpfsAndWorkspaceMount(t *testing.T) {
 	}
 }
 
+func TestBuildHostConfigDoesNotMountSSHPaths(t *testing.T) {
+	hostConfig := buildHostConfig("/host/workspace", userSpec{uid: 501, gid: 20})
+	for _, mount := range hostConfig.Mounts {
+		if contains(mount.Source, "/.ssh") || contains(mount.Source, "ssh-agent") || contains(mount.Source, "SSH_AUTH_SOCK") {
+			t.Fatalf("unexpected SSH mount: %+v", mount)
+		}
+		if mount.Target != containerWorkspacePath {
+			t.Fatalf("unexpected non-workspace mount target: %+v", mount)
+		}
+	}
+}
+
 func TestBuildEnvironment(t *testing.T) {
 	want := []string{
 		"HOME=/tmp/anvil-home",

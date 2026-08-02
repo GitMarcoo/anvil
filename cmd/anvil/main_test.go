@@ -1,0 +1,102 @@
+package main
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"anvil/internal/config"
+	gitpkg "anvil/internal/git"
+	taskpkg "anvil/internal/task"
+)
+
+func TestNoPushWhenValidationFails(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	repo := initRepo(t)
+	writeTestFile(t, repo, "change.txt", "change\n")
+	cleanup := true
+	err := handleRepositoryChanges(context.Background(), config.RunConfig{
+		CreatePR:           true,
+		ValidationCommands: []string{"go test ./missing"},
+		Timeout:            time.Minute,
+		AuthorName:         "Anvil Bot",
+		AuthorEmail:        "anvil@example.invalid",
+	}, gitpkg.NewClient(), repo, taskpkg.Task{ID: "test", Description: "task", WorkingBranch: "agent/test", BaseBranch: "main"}, gitpkg.ChangeSummary{AddedUntracked: []string{"change.txt"}}, &cleanup)
+	if err == nil || !strings.Contains(err.Error(), "validation") {
+		t.Fatalf("expected validation error, got %v", err)
+	}
+	count := gitOutput(t, repo, "rev-list", "--count", "HEAD")
+	if strings.TrimSpace(count) != "1" {
+		t.Fatalf("commit count = %s, want 1", count)
+	}
+}
+
+func TestPreservesWorkspaceWhenPushFails(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	repo := initRepo(t)
+	runGitMain(t, repo, "checkout", "-b", "agent/test")
+	writeTestFile(t, repo, "change.txt", "change\n")
+	cleanup := true
+	err := handleRepositoryChanges(context.Background(), config.RunConfig{
+		CreatePR:    true,
+		Timeout:     time.Minute,
+		AuthorName:  "Anvil Bot",
+		AuthorEmail: "anvil@example.invalid",
+	}, gitpkg.NewClient(), repo, taskpkg.Task{ID: "test", RepositoryURL: "ssh://git@git.example.com:30222/owner/example.git", Description: "task", WorkingBranch: "agent/test", BaseBranch: "main"}, gitpkg.ChangeSummary{AddedUntracked: []string{"change.txt"}}, &cleanup)
+	if err == nil || !strings.Contains(err.Error(), "push branch") {
+		t.Fatalf("expected push error, got %v", err)
+	}
+	if cleanup {
+		t.Fatal("workspace cleanup should be disabled after push failure")
+	}
+}
+
+func initRepo(t *testing.T) string {
+	t.Helper()
+	repo := t.TempDir()
+	runGitMain(t, repo, "init", "-b", "main")
+	writeTestFile(t, repo, "README.md", "hello\n")
+	runGitMain(t, repo, "add", ".")
+	runGitMain(t, repo, "commit", "--author", "Test <test@example.com>", "-m", "initial")
+	return repo
+}
+
+func runGitMain(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com", "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, out)
+	}
+}
+
+func gitOutput(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, out)
+	}
+	return string(out)
+}
+
+func writeTestFile(t *testing.T, root, name, content string) {
+	t.Helper()
+	path := filepath.Join(root, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}

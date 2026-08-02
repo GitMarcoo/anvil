@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
@@ -25,12 +26,30 @@ type Rename struct {
 	To   string
 }
 
+type CommitOptions struct {
+	AuthorName  string
+	AuthorEmail string
+	Message     string
+}
+
 func (s ChangeSummary) ChangedFileCount() int {
 	return len(s.ModifiedTracked) + len(s.AddedUntracked) + len(s.Deleted) + len(s.Renamed)
 }
 
 func (s ChangeSummary) OnlyUntracked() bool {
 	return len(s.AddedUntracked) > 0 && len(s.ModifiedTracked) == 0 && len(s.Deleted) == 0 && len(s.Renamed) == 0 && strings.TrimSpace(s.DiffStat) == ""
+}
+
+func (s ChangeSummary) Paths() []string {
+	paths := make([]string, 0, s.ChangedFileCount())
+	paths = append(paths, s.ModifiedTracked...)
+	paths = append(paths, s.AddedUntracked...)
+	paths = append(paths, s.Deleted...)
+	for _, rename := range s.Renamed {
+		paths = append(paths, rename.To)
+	}
+	sort.Strings(paths)
+	return paths
 }
 
 func NewClient() *Client { return &Client{} }
@@ -40,14 +59,19 @@ func ValidateRepositoryURL(raw string) error {
 	if err != nil {
 		return fmt.Errorf("parse url: %w", err)
 	}
-	if u.Scheme != "https" {
-		return fmt.Errorf("only https repository URLs are supported")
+	if u.Scheme != "https" && u.Scheme != "ssh" {
+		return fmt.Errorf("only https and ssh repository URLs are supported")
 	}
 	if u.Host == "" || u.Path == "" || u.Path == "/" {
 		return fmt.Errorf("repository URL must include host and path")
 	}
-	if u.User != nil {
+	if u.Scheme == "https" && u.User != nil {
 		return fmt.Errorf("credentials in repository URL are not supported")
+	}
+	if u.Scheme == "ssh" && u.User != nil {
+		if _, hasPassword := u.User.Password(); hasPassword {
+			return fmt.Errorf("passwords in repository URL are not supported")
+		}
 	}
 	return nil
 }
@@ -109,6 +133,91 @@ func (c *Client) ChangeSummary(ctx context.Context, repositoryPath string) (Chan
 	summary := parsePorcelainStatus(porcelain)
 	summary.DiffStat = diffStat
 	return summary, nil
+}
+
+func (c *Client) HasChanges(ctx context.Context, repositoryPath string) (bool, error) {
+	summary, err := c.ChangeSummary(ctx, repositoryPath)
+	if err != nil {
+		return false, err
+	}
+	return summary.ChangedFileCount() > 0 || strings.TrimSpace(summary.DiffStat) != "", nil
+}
+
+func (c *Client) StageAll(ctx context.Context, repositoryPath string, excludedPatterns []string) error {
+	summary, err := c.ChangeSummary(ctx, repositoryPath)
+	if err != nil {
+		return err
+	}
+	paths := make([]string, 0, summary.ChangedFileCount())
+	paths = append(paths, summary.ModifiedTracked...)
+	paths = append(paths, summary.AddedUntracked...)
+	paths = append(paths, summary.Deleted...)
+	for _, rename := range summary.Renamed {
+		paths = append(paths, rename.From, rename.To)
+	}
+	for _, path := range paths {
+		if path == "" || isExcluded(path, excludedPatterns) || isGeneratedPath(path) {
+			continue
+		}
+		if err := run(ctx, repositoryPath, "add", "--", path); err != nil {
+			return fmt.Errorf("stage %s: %w", path, err)
+		}
+	}
+	return nil
+}
+
+func (c *Client) Commit(ctx context.Context, repositoryPath string, options CommitOptions) (string, error) {
+	if options.AuthorName == "" {
+		options.AuthorName = "Anvil"
+	}
+	if options.AuthorEmail == "" {
+		options.AuthorEmail = "anvil@example.invalid"
+	}
+	if strings.TrimSpace(options.Message) == "" {
+		return "", fmt.Errorf("commit message is required")
+	}
+	author := fmt.Sprintf("%s <%s>", options.AuthorName, options.AuthorEmail)
+	if err := run(ctx, repositoryPath, "-c", "user.name="+options.AuthorName, "-c", "user.email="+options.AuthorEmail, "commit", "--author", author, "-m", options.Message); err != nil {
+		return "", err
+	}
+	sha, err := output(ctx, repositoryPath, "rev-parse", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(sha), nil
+}
+
+func (c *Client) PushBranch(ctx context.Context, repositoryPath string, branch string) error {
+	if !strings.HasPrefix(branch, "agent/") {
+		return fmt.Errorf("refusing to push non-agent branch %q", branch)
+	}
+	current, err := output(ctx, repositoryPath, "branch", "--show-current")
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(current) != branch {
+		return fmt.Errorf("current branch %q does not match push branch %q", strings.TrimSpace(current), branch)
+	}
+	cmd := buildPushCommand(ctx, repositoryPath, branch)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("git push: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func buildPushCommand(ctx context.Context, repositoryPath string, branch string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", "push", "origin", branch)
+	cmd.Dir = repositoryPath
+	cmd.Env = os.Environ()
+	return cmd
+}
+
+func RedactToken(value, token string) string {
+	if token == "" {
+		return value
+	}
+	return strings.ReplaceAll(value, token, "[redacted]")
 }
 
 func parsePorcelainStatus(status string) ChangeSummary {
@@ -195,6 +304,24 @@ func isGeneratedPath(path string) bool {
 			return true
 		}
 		if strings.HasSuffix(part, ".pyc") || strings.HasSuffix(part, ".pyo") {
+			return true
+		}
+	}
+	return false
+}
+
+func isExcluded(path string, patterns []string) bool {
+	path = filepath.ToSlash(path)
+	base := filepath.Base(path)
+	for _, pattern := range patterns {
+		pattern = filepath.ToSlash(pattern)
+		if strings.HasSuffix(pattern, "/**") && strings.HasPrefix(path, strings.TrimSuffix(pattern, "**")) {
+			return true
+		}
+		if matched, _ := filepath.Match(pattern, path); matched {
+			return true
+		}
+		if matched, _ := filepath.Match(pattern, base); matched {
 			return true
 		}
 	}
