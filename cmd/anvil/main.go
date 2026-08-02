@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"anvil/internal/config"
@@ -143,21 +144,53 @@ func executeRun(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) 
 	if err != nil {
 		return fmt.Errorf("get git status: %w", err)
 	}
-	diffStat, err := gitClient.DiffStat(ctx, repositoryPath)
+	changeSummary, err := gitClient.ChangeSummary(ctx, repositoryPath)
 	if err != nil {
-		return fmt.Errorf("get git diff summary: %w", err)
+		return fmt.Errorf("get git change summary: %w", err)
 	}
 
 	fmt.Fprintln(os.Stdout, "\nGit status:")
 	fmt.Fprint(os.Stdout, status)
-	fmt.Fprintln(os.Stdout, "\nGit diff summary:")
-	if diffStat == "" {
-		fmt.Fprintln(os.Stdout, "No changes")
-	} else {
-		fmt.Fprint(os.Stdout, diffStat)
-	}
+	printChangeSummary(os.Stdout, changeSummary)
 
 	return nil
+}
+
+func printChangeSummary(w *os.File, summary gitpkg.ChangeSummary) {
+	fmt.Fprintln(w, "\nGit change summary:")
+	if summary.ChangedFileCount() == 0 && strings.TrimSpace(summary.DiffStat) == "" {
+		fmt.Fprintln(w, "No meaningful changes")
+		return
+	}
+	if summary.OnlyUntracked() {
+		fmt.Fprintln(w, "Only untracked files were created.")
+	}
+	fmt.Fprintf(w, "Changed files: %d\n", summary.ChangedFileCount())
+	printList(w, "Modified tracked files", summary.ModifiedTracked)
+	printList(w, "Added/untracked files", summary.AddedUntracked)
+	printList(w, "Deleted files", summary.Deleted)
+	if len(summary.Renamed) > 0 {
+		fmt.Fprintln(w, "Renamed files:")
+		for _, rename := range summary.Renamed {
+			fmt.Fprintf(w, "  %s -> %s\n", rename.From, rename.To)
+		}
+	}
+	fmt.Fprintln(w, "Tracked diff stat:")
+	if strings.TrimSpace(summary.DiffStat) == "" {
+		fmt.Fprintln(w, "  No tracked file diff")
+	} else {
+		fmt.Fprint(w, summary.DiffStat)
+	}
+}
+
+func printList(w *os.File, title string, values []string) {
+	if len(values) == 0 {
+		return
+	}
+	fmt.Fprintln(w, title+":")
+	for _, value := range values {
+		fmt.Fprintln(w, "  "+value)
+	}
 }
 
 func cliError(err error) error {

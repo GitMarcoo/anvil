@@ -5,10 +5,33 @@ import (
 	"fmt"
 	"net/url"
 	"os/exec"
+	"path/filepath"
+	"sort"
 	"strings"
 )
 
 type Client struct{}
+
+type ChangeSummary struct {
+	ModifiedTracked []string
+	AddedUntracked  []string
+	Deleted         []string
+	Renamed         []Rename
+	DiffStat        string
+}
+
+type Rename struct {
+	From string
+	To   string
+}
+
+func (s ChangeSummary) ChangedFileCount() int {
+	return len(s.ModifiedTracked) + len(s.AddedUntracked) + len(s.Deleted) + len(s.Renamed)
+}
+
+func (s ChangeSummary) OnlyUntracked() bool {
+	return len(s.AddedUntracked) > 0 && len(s.ModifiedTracked) == 0 && len(s.Deleted) == 0 && len(s.Renamed) == 0 && strings.TrimSpace(s.DiffStat) == ""
+}
 
 func NewClient() *Client { return &Client{} }
 
@@ -72,6 +95,110 @@ func (c *Client) Status(ctx context.Context, repositoryPath string) (string, err
 
 func (c *Client) DiffStat(ctx context.Context, repositoryPath string) (string, error) {
 	return output(ctx, repositoryPath, "diff", "--stat")
+}
+
+func (c *Client) ChangeSummary(ctx context.Context, repositoryPath string) (ChangeSummary, error) {
+	porcelain, err := output(ctx, repositoryPath, "status", "--porcelain=v1", "--untracked-files=all")
+	if err != nil {
+		return ChangeSummary{}, err
+	}
+	diffStat, err := c.DiffStat(ctx, repositoryPath)
+	if err != nil {
+		return ChangeSummary{}, err
+	}
+	summary := parsePorcelainStatus(porcelain)
+	summary.DiffStat = diffStat
+	return summary, nil
+}
+
+func parsePorcelainStatus(status string) ChangeSummary {
+	summary := ChangeSummary{}
+	seenModified := map[string]bool{}
+	seenUntracked := map[string]bool{}
+	seenDeleted := map[string]bool{}
+	seenRenamed := map[string]bool{}
+
+	for _, line := range strings.Split(status, "\n") {
+		if len(line) < 3 {
+			continue
+		}
+		code := line[:2]
+		pathSpec := line[3:]
+		if pathSpec == "" || isGeneratedPath(pathSpec) {
+			continue
+		}
+
+		if code == "??" {
+			if !seenUntracked[pathSpec] {
+				summary.AddedUntracked = append(summary.AddedUntracked, pathSpec)
+				seenUntracked[pathSpec] = true
+			}
+			continue
+		}
+
+		indexStatus := code[0]
+		worktreeStatus := code[1]
+		if indexStatus == 'R' || worktreeStatus == 'R' {
+			rename := parseRename(pathSpec)
+			if rename.From == "" || rename.To == "" || isGeneratedPath(rename.From) || isGeneratedPath(rename.To) {
+				continue
+			}
+			key := rename.From + "\x00" + rename.To
+			if !seenRenamed[key] {
+				summary.Renamed = append(summary.Renamed, rename)
+				seenRenamed[key] = true
+			}
+			continue
+		}
+
+		if indexStatus == 'D' || worktreeStatus == 'D' {
+			if !seenDeleted[pathSpec] {
+				summary.Deleted = append(summary.Deleted, pathSpec)
+				seenDeleted[pathSpec] = true
+			}
+			continue
+		}
+
+		if indexStatus != ' ' || worktreeStatus != ' ' {
+			if !seenModified[pathSpec] {
+				summary.ModifiedTracked = append(summary.ModifiedTracked, pathSpec)
+				seenModified[pathSpec] = true
+			}
+		}
+	}
+
+	sort.Strings(summary.ModifiedTracked)
+	sort.Strings(summary.AddedUntracked)
+	sort.Strings(summary.Deleted)
+	sort.Slice(summary.Renamed, func(i, j int) bool {
+		if summary.Renamed[i].From == summary.Renamed[j].From {
+			return summary.Renamed[i].To < summary.Renamed[j].To
+		}
+		return summary.Renamed[i].From < summary.Renamed[j].From
+	})
+	return summary
+}
+
+func parseRename(pathSpec string) Rename {
+	parts := strings.Split(pathSpec, " -> ")
+	if len(parts) != 2 {
+		return Rename{To: pathSpec}
+	}
+	return Rename{From: parts[0], To: parts[1]}
+}
+
+func isGeneratedPath(path string) bool {
+	path = filepath.ToSlash(path)
+	for _, part := range strings.Split(path, "/") {
+		switch part {
+		case "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", "node_modules", "dist", "build", "target":
+			return true
+		}
+		if strings.HasSuffix(part, ".pyc") || strings.HasSuffix(part, ".pyo") {
+			return true
+		}
+	}
+	return false
 }
 
 func run(ctx context.Context, dir string, args ...string) error {

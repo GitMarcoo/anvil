@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -73,11 +74,103 @@ func TestGitClientLocalRepository(t *testing.T) {
 	}
 }
 
+func TestChangeSummaryIncludesUntrackedAndTrackedStates(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	ctx := context.Background()
+	repo := t.TempDir()
+	runGit(t, ctx, repo, "init")
+	runGit(t, ctx, repo, "config", "user.email", "test@example.com")
+	runGit(t, ctx, repo, "config", "user.name", "Test User")
+	writeFile(t, repo, "modified.txt", "before\n")
+	writeFile(t, repo, "deleted.txt", "delete me\n")
+	writeFile(t, repo, "rename-old.txt", "rename me\n")
+	runGit(t, ctx, repo, "add", ".")
+	runGit(t, ctx, repo, "commit", "-m", "initial")
+
+	writeFile(t, repo, "modified.txt", "after\n")
+	if err := os.Remove(filepath.Join(repo, "deleted.txt")); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, ctx, repo, "mv", "rename-old.txt", "rename-new.txt")
+	writeFile(t, repo, "new-file.txt", "new\n")
+	writeFile(t, repo, "pkg/__pycache__/generated.pyc", "cache\n")
+
+	summary, err := NewClient().ChangeSummary(ctx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(summary.ModifiedTracked, []string{"modified.txt"}) {
+		t.Fatalf("ModifiedTracked = %#v", summary.ModifiedTracked)
+	}
+	if !reflect.DeepEqual(summary.AddedUntracked, []string{"new-file.txt"}) {
+		t.Fatalf("AddedUntracked = %#v", summary.AddedUntracked)
+	}
+	if !reflect.DeepEqual(summary.Deleted, []string{"deleted.txt"}) {
+		t.Fatalf("Deleted = %#v", summary.Deleted)
+	}
+	wantRenamed := []Rename{{From: "rename-old.txt", To: "rename-new.txt"}}
+	if !reflect.DeepEqual(summary.Renamed, wantRenamed) {
+		t.Fatalf("Renamed = %#v", summary.Renamed)
+	}
+	if summary.ChangedFileCount() != 4 {
+		t.Fatalf("ChangedFileCount = %d, want 4", summary.ChangedFileCount())
+	}
+	if summary.DiffStat == "" {
+		t.Fatal("expected tracked diff stat")
+	}
+}
+
+func TestChangeSummaryOnlyUntracked(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	ctx := context.Background()
+	repo := t.TempDir()
+	runGit(t, ctx, repo, "init")
+	runGit(t, ctx, repo, "config", "user.email", "test@example.com")
+	runGit(t, ctx, repo, "config", "user.name", "Test User")
+	writeFile(t, repo, "README.md", "hello\n")
+	runGit(t, ctx, repo, "add", ".")
+	runGit(t, ctx, repo, "commit", "-m", "initial")
+
+	writeFile(t, repo, "created.txt", "new\n")
+	summary, err := NewClient().ChangeSummary(ctx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !summary.OnlyUntracked() {
+		t.Fatalf("OnlyUntracked() = false for %+v", summary)
+	}
+	if summary.ChangedFileCount() != 1 {
+		t.Fatalf("ChangedFileCount = %d, want 1", summary.ChangedFileCount())
+	}
+}
+
+func TestParsePorcelainStatusIgnoresGeneratedDirectories(t *testing.T) {
+	summary := parsePorcelainStatus("?? __pycache__/x.pyc\n?? src/__pycache__/x.pyc\n?? useful.txt\n")
+	if !reflect.DeepEqual(summary.AddedUntracked, []string{"useful.txt"}) {
+		t.Fatalf("AddedUntracked = %#v", summary.AddedUntracked)
+	}
+}
+
 func runGit(t *testing.T, ctx context.Context, dir string, args ...string) {
 	t.Helper()
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v: %s", args, err, out)
+	}
+}
+
+func writeFile(t *testing.T, root, name, content string) {
+	t.Helper()
+	path := filepath.Join(root, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
