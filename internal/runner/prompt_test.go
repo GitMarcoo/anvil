@@ -14,8 +14,8 @@ func TestBuildPrompt(t *testing.T) {
 		WorkingBranch: "agent/test",
 		BaseBranch:    "main",
 		Timeout:       time.Minute,
-	}, "/workspace/repo")
-	for _, want := range []string{"Add a health endpoint", "/workspace/repo", "agent/test", "Inspect the existing code", "Run available tests"} {
+	}, "/workspace")
+	for _, want := range []string{"Add a health endpoint", "/workspace", "agent/test", "Inspect the existing code", "Run available tests"} {
 		if !strings.Contains(strings.ToLower(prompt), strings.ToLower(want)) {
 			t.Fatalf("prompt missing %q:\n%s", want, prompt)
 		}

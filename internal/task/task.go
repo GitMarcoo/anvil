@@ -16,6 +16,7 @@ type Task struct {
 	WorkingBranch  string
 	WorkspacePath  string
 	ContainerImage string
+	Model          string
 	Timeout        time.Duration
 }
 

@@ -63,6 +63,7 @@ func newRunCommand() *cobra.Command {
 	cmd.Flags().StringVar(&flags.Task, "task", "", "Natural-language coding task")
 	cmd.Flags().StringVar(&flags.BaseBranch, "base-branch", "", "Base branch, default determined from remote")
 	cmd.Flags().StringVar(&flags.Image, "image", "", "Docker image used for execution")
+	cmd.Flags().StringVar(&flags.Model, "model", "", "OpenCode model used for execution")
 	cmd.Flags().DurationVar(&flags.Timeout, "timeout", 0, "Maximum task duration")
 	cmd.Flags().StringVar(&flags.WorkspaceRoot, "workspace-root", "", "Parent directory for task workspaces")
 	cmd.Flags().BoolVar(&flags.KeepWorkspace, "keep-workspace", false, "Do not delete the workspace after execution")
@@ -129,6 +130,7 @@ func executeRun(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) 
 		WorkingBranch:  workingBranch,
 		WorkspacePath:  repositoryPath,
 		ContainerImage: cfg.Image,
+		Model:          cfg.Model,
 		Timeout:        cfg.Timeout,
 	}
 

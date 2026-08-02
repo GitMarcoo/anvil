@@ -1,13 +1,12 @@
 package runner
 
 import (
-	"archive/tar"
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"strings"
 	"time"
 
@@ -20,10 +19,10 @@ import (
 )
 
 const (
-	containerRepoPath = "/workspace/repo"
-	promptPath        = "/tmp/anvil-prompt.md"
-	cpus              = int64(2)
-	memoryBytes       = int64(4 * 1024 * 1024 * 1024)
+	containerWorkspacePath = "/workspace"
+	anvilHomePath          = "/tmp/anvil-home"
+	cpus                   = int64(2)
+	memoryBytes            = int64(4 * 1024 * 1024 * 1024)
 )
 
 type DockerRunner struct {
@@ -49,39 +48,14 @@ func (r *DockerRunner) Run(ctx context.Context, t task.Task) error {
 	defer cancel()
 
 	name := "anvil-" + t.ID
-	cmd := []string{"opencode", "run", "--prompt-file", promptPath}
-	resp, err := r.client.ContainerCreate(runCtx, &container.Config{
-		Image:        t.ContainerImage,
-		Cmd:          cmd,
-		WorkingDir:   containerRepoPath,
-		User:         "anvil",
-		AttachStdout: true,
-		AttachStderr: true,
-		OpenStdin:    false,
-		Tty:          false,
-	}, &container.HostConfig{
-		AutoRemove: false,
-		Privileged: false,
-		Mounts: []mount.Mount{{
-			Type:     mount.TypeBind,
-			Source:   t.WorkspacePath,
-			Target:   containerRepoPath,
-			ReadOnly: false,
-		}},
-		Resources: container.Resources{
-			NanoCPUs: cpus * 1_000_000_000,
-			Memory:   memoryBytes,
-		},
-	}, nil, nil, name)
+	containerConfig := buildContainerConfig(t, hostUser())
+	hostConfig := buildHostConfig(t.WorkspacePath, hostUser())
+	resp, err := r.client.ContainerCreate(runCtx, containerConfig, hostConfig, nil, nil, name)
 	if err != nil {
 		return fmt.Errorf("create container: %w", err)
 	}
 	containerID := resp.ID
 	defer r.removeContainer(context.Background(), containerID)
-
-	if err := r.copyPrompt(runCtx, containerID, BuildPrompt(t, containerRepoPath)); err != nil {
-		return err
-	}
 
 	logs, err := r.client.ContainerLogs(runCtx, containerID, container.LogsOptions{ShowStdout: true, ShowStderr: true, Follow: true})
 	if err != nil {
@@ -131,23 +105,64 @@ func (r *DockerRunner) Run(ctx context.Context, t task.Task) error {
 	return nil
 }
 
-func (r *DockerRunner) copyPrompt(ctx context.Context, containerID, prompt string) error {
-	var buf bytes.Buffer
-	tw := tar.NewWriter(&buf)
-	content := []byte(prompt)
-	if err := tw.WriteHeader(&tar.Header{Name: "anvil-prompt.md", Mode: 0o644, Size: int64(len(content))}); err != nil {
-		return fmt.Errorf("write prompt tar header: %w", err)
+type userSpec struct {
+	uid int
+	gid int
+}
+
+func hostUser() userSpec {
+	return userSpec{uid: os.Getuid(), gid: os.Getgid()}
+}
+
+func formatUser(user userSpec) string {
+	return fmt.Sprintf("%d:%d", user.uid, user.gid)
+}
+
+func buildContainerConfig(t task.Task, user userSpec) *container.Config {
+	return &container.Config{
+		Image:        t.ContainerImage,
+		Cmd:          buildOpenCodeCommand(t),
+		Env:          buildEnvironment(),
+		WorkingDir:   containerWorkspacePath,
+		User:         formatUser(user),
+		AttachStdout: true,
+		AttachStderr: true,
+		OpenStdin:    false,
+		Tty:          false,
 	}
-	if _, err := tw.Write(content); err != nil {
-		return fmt.Errorf("write prompt tar content: %w", err)
+}
+
+func buildHostConfig(workspacePath string, user userSpec) *container.HostConfig {
+	return &container.HostConfig{
+		AutoRemove: false,
+		Privileged: false,
+		Mounts: []mount.Mount{{
+			Type:     mount.TypeBind,
+			Source:   workspacePath,
+			Target:   containerWorkspacePath,
+			ReadOnly: false,
+		}},
+		Tmpfs: map[string]string{
+			anvilHomePath: fmt.Sprintf("uid=%d,gid=%d,mode=0700", user.uid, user.gid),
+		},
+		Resources: container.Resources{
+			NanoCPUs: cpus * 1_000_000_000,
+			Memory:   memoryBytes,
+		},
 	}
-	if err := tw.Close(); err != nil {
-		return fmt.Errorf("close prompt tar: %w", err)
+}
+
+func buildEnvironment() []string {
+	return []string{
+		"HOME=" + anvilHomePath,
+		"XDG_CONFIG_HOME=" + anvilHomePath + "/.config",
+		"XDG_DATA_HOME=" + anvilHomePath + "/.local/share",
+		"XDG_CACHE_HOME=" + anvilHomePath + "/.cache",
 	}
-	if err := r.client.CopyToContainer(ctx, containerID, "/tmp", &buf, container.CopyToContainerOptions{}); err != nil {
-		return fmt.Errorf("copy prompt to container: %w", err)
-	}
-	return nil
+}
+
+func buildOpenCodeCommand(t task.Task) []string {
+	return []string{"opencode", "run", "--model", t.Model, BuildPrompt(t, containerWorkspacePath)}
 }
 
 func (r *DockerRunner) stopContainer(containerID string) {
