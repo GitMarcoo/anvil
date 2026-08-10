@@ -144,8 +144,9 @@ function App() {
     const id = session.sandbox?.openCodeSessionId;
     if (!id) return session.sandbox?.webURL || "#";
     const origin = window.location.origin;
-    const encoded = btoa(origin);
-    return `${origin}/server/${encoded}/session/${id}`;
+    const proxyBase = `${origin}/opencode/${session.id}`;
+    const encoded = btoa(proxyBase);
+    return `${proxyBase}/server/${encoded}/session/${id}`;
   }
 
   if (!token) {

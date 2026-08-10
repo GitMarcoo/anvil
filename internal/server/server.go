@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -206,6 +208,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /sessions/{id}", s.getSession)
 	mux.HandleFunc("POST /sessions/{id}/publish", s.publishSession)
 	mux.HandleFunc("DELETE /sessions/{id}", s.deleteSession)
+	mux.HandleFunc("/opencode/{id}/", s.proxyOpenCode)
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("GET /config", s.getConfig)
 	mux.HandleFunc("GET /openapi.json", s.openapi)
@@ -214,6 +217,35 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("GET /ui", http.RedirectHandler("/ui/", http.StatusFound))
 	}
 	return s.auth(mux)
+}
+
+func (s *Server) proxyOpenCode(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.mu.RLock()
+	session := s.sessions[id]
+	s.mu.RUnlock()
+	if session == nil || session.Sandbox == nil || session.Sandbox.WebURL == "" {
+		writeError(w, http.StatusNotFound, "opencode web session not found")
+		return
+	}
+	target, err := url.Parse(session.Sandbox.WebURL)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "invalid opencode web url")
+		return
+	}
+	prefix := "/opencode/" + id
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	originalDirector := proxy.Director
+	proxy.Director = func(req *http.Request) {
+		originalDirector(req)
+		req.URL.Path = strings.TrimPrefix(r.URL.Path, prefix)
+		if req.URL.Path == "" {
+			req.URL.Path = "/"
+		}
+		req.URL.RawQuery = r.URL.RawQuery
+		req.Host = target.Host
+	}
+	proxy.ServeHTTP(w, r)
 }
 
 func spaFileServer(dir string) http.Handler {
@@ -539,6 +571,10 @@ func (s *Server) updateTask(id string, fn func(*Task)) {
 func (s *Server) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/ui" || strings.HasPrefix(r.URL.Path, "/ui/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/opencode/") {
 			next.ServeHTTP(w, r)
 			return
 		}

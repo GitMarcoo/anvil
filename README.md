@@ -262,7 +262,7 @@ For systemd deployments, set:
 ANVIL_UI_DIR=/opt/anvil/src/web/dist
 ```
 
-The dashboard is served at `/ui/`. It can create OpenCode web sessions, start automated tasks, list current sessions/tasks, open direct OpenCode session URLs, and publish session changes as pull requests.
+The dashboard is served at `/ui/`. It can create OpenCode web sessions, start automated tasks, list current sessions/tasks, open proxied OpenCode session URLs, and publish session changes as pull requests.
 
 ## OpenAPI
 
@@ -292,7 +292,7 @@ Then open:
 https://anvil.example.com/ui/
 ```
 
-Set `ANVIL_API_TOKEN` and enter that token in the UI. For now, OpenCode web session links still point at the OpenCode server URL known to the browser; a future Anvil reverse-proxy route can remove the remaining tunnel/manual routing need.
+Set `ANVIL_API_TOKEN` and enter that token in the UI. OpenCode web sessions are proxied through Anvil under `/opencode/<session-id>/`, so Caddy only needs to expose the Anvil API server.
 
 ## Security Limitations
 
