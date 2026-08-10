@@ -324,7 +324,7 @@ func (s *Server) proxyOpenCodeWithID(w http.ResponseWriter, r *http.Request, id 
 	}
 	proxy.ModifyResponse = func(resp *http.Response) error {
 		contentType := resp.Header.Get("Content-Type")
-		if !strings.Contains(contentType, "text/html") {
+		if !strings.Contains(contentType, "text/html") && !strings.Contains(contentType, "text/css") {
 			return nil
 		}
 		body, err := io.ReadAll(resp.Body)
@@ -332,7 +332,12 @@ func (s *Server) proxyOpenCodeWithID(w http.ResponseWriter, r *http.Request, id 
 			return err
 		}
 		_ = resp.Body.Close()
-		body = rewriteOpenCodeHTML(body, prefix, r)
+		if strings.Contains(contentType, "text/html") {
+			resp.Header.Del("Content-Security-Policy")
+			body = rewriteOpenCodeHTML(body, prefix)
+		} else {
+			body = rewriteOpenCodeCSS(body, prefix)
+		}
 		resp.Body = io.NopCloser(bytes.NewReader(body))
 		resp.ContentLength = int64(len(body))
 		resp.Header.Set("Content-Length", fmt.Sprint(len(body)))
@@ -341,7 +346,7 @@ func (s *Server) proxyOpenCodeWithID(w http.ResponseWriter, r *http.Request, id 
 	proxy.ServeHTTP(w, r)
 }
 
-func rewriteOpenCodeHTML(body []byte, prefix string, r *http.Request) []byte {
+func rewriteOpenCodeHTML(body []byte, prefix string) []byte {
 	replacements := map[string]string{
 		`href="/`:    `href="` + prefix + `/`,
 		`src="/`:     `src="` + prefix + `/`,
@@ -350,6 +355,13 @@ func rewriteOpenCodeHTML(body []byte, prefix string, r *http.Request) []byte {
 	for old, next := range replacements {
 		body = bytes.ReplaceAll(body, []byte(old), []byte(next))
 	}
+	return body
+}
+
+func rewriteOpenCodeCSS(body []byte, prefix string) []byte {
+	body = bytes.ReplaceAll(body, []byte(`url(/`), []byte(`url(`+prefix+`/`))
+	body = bytes.ReplaceAll(body, []byte(`url("/`), []byte(`url("`+prefix+`/`))
+	body = bytes.ReplaceAll(body, []byte(`url('/`), []byte(`url('`+prefix+`/`))
 	return body
 }
 
@@ -729,7 +741,7 @@ func isOpenCodeRootProxyRequest(r *http.Request) bool {
 		return false
 	}
 	path := r.URL.Path
-	for _, prefix := range []string{"/agent", "/api", "/command", "/config", "/event", "/file", "/find", "/global", "/lsp", "/mcp", "/path", "/project", "/provider", "/session", "/tui", "/vcs"} {
+	for _, prefix := range []string{"/agent", "/api", "/assets", "/command", "/config", "/event", "/file", "/find", "/global", "/lsp", "/mcp", "/path", "/project", "/provider", "/session", "/tui", "/vcs"} {
 		if path == prefix || strings.HasPrefix(path, prefix+"/") {
 			return true
 		}
