@@ -70,7 +70,7 @@ func createSession(ctx context.Context, req server.CreateSessionRequest, id stri
 	}
 	webURL := ""
 	if mode == "opencode-web" {
-		if err := sbx.StartOpenCodeWeb(ctx, id, "4096"); err != nil {
+		if err := sbx.StartOpenCodeWeb(ctx, id, repositoryPath, "4096"); err != nil {
 			return nil, err
 		}
 		hostPort, err := sbx.PublishedHostPort(ctx, id, "4096")

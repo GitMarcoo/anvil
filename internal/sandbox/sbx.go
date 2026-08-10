@@ -84,11 +84,11 @@ func (s *SBX) CreateSession(ctx context.Context, spec SessionSpec) error {
 	return nil
 }
 
-func (s *SBX) StartOpenCodeWeb(ctx context.Context, id string, port string) error {
+func (s *SBX) StartOpenCodeWeb(ctx context.Context, id string, workspacePath string, port string) error {
 	if port == "" {
 		port = "4096"
 	}
-	cmd := exec.CommandContext(ctx, "sbx", "exec", Name(id), "--", "sh", "-lc", "cd "+WorkspacePath+" && exec opencode web --hostname 0.0.0.0 --port "+port)
+	cmd := exec.CommandContext(ctx, "sbx", "exec", Name(id), "--", "sh", "-lc", "cd "+shellQuote(workspacePath)+" && exec opencode web --hostname 0.0.0.0 --port "+shellQuote(port))
 	cmd.Stdout = s.stdout
 	cmd.Stderr = s.stderr
 	cmd.Env = os.Environ()
@@ -97,6 +97,10 @@ func (s *SBX) StartOpenCodeWeb(ctx context.Context, id string, port string) erro
 	}
 	go func() { _ = cmd.Wait() }()
 	return nil
+}
+
+func shellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }
 
 func (s *SBX) PublishedHostPort(ctx context.Context, id string, sandboxPort string) (string, error) {
