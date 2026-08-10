@@ -88,7 +88,7 @@ func (s *SBX) StartOpenCodeWeb(ctx context.Context, id string, port string) erro
 	if port == "" {
 		port = "4096"
 	}
-	cmd := exec.CommandContext(ctx, "sbx", "exec", Name(id), "--", "opencode", "web", WorkspacePath, "--hostname", "0.0.0.0", "--port", port)
+	cmd := exec.CommandContext(ctx, "sbx", "exec", Name(id), "--", "sh", "-lc", "cd "+WorkspacePath+" && exec opencode web --hostname 0.0.0.0 --port "+port)
 	cmd.Stdout = s.stdout
 	cmd.Stderr = s.stderr
 	cmd.Env = os.Environ()
