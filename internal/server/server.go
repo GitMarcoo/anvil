@@ -1,10 +1,12 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httputil"
@@ -265,7 +267,35 @@ func (s *Server) proxyOpenCode(w http.ResponseWriter, r *http.Request) {
 		req.URL.RawQuery = r.URL.RawQuery
 		req.Host = target.Host
 	}
+	proxy.ModifyResponse = func(resp *http.Response) error {
+		contentType := resp.Header.Get("Content-Type")
+		if !strings.Contains(contentType, "text/html") {
+			return nil
+		}
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			return err
+		}
+		_ = resp.Body.Close()
+		body = rewriteOpenCodeHTML(body, prefix)
+		resp.Body = io.NopCloser(bytes.NewReader(body))
+		resp.ContentLength = int64(len(body))
+		resp.Header.Set("Content-Length", fmt.Sprint(len(body)))
+		return nil
+	}
 	proxy.ServeHTTP(w, r)
+}
+
+func rewriteOpenCodeHTML(body []byte, prefix string) []byte {
+	replacements := map[string]string{
+		`href="/`:    `href="` + prefix + `/`,
+		`src="/`:     `src="` + prefix + `/`,
+		`content="/`: `content="` + prefix + `/`,
+	}
+	for old, next := range replacements {
+		body = bytes.ReplaceAll(body, []byte(old), []byte(next))
+	}
+	return body
 }
 
 func spaFileServer(dir string) http.Handler {
