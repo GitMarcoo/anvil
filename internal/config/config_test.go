@@ -29,6 +29,9 @@ func TestLoadRunConfigPrecedence(t *testing.T) {
 func TestLoadRunConfigEnvironment(t *testing.T) {
 	t.Setenv("ANVIL_MODEL", "env-model")
 	t.Setenv("ANVIL_TEMPLATE", "env-template")
+	t.Setenv("ANVIL_FORGEJO_URL", "https://forgejo.example.com")
+	t.Setenv("ANVIL_FORGEJO_TOKEN", "env-token")
+	t.Setenv("ANVIL_PR_REVIEWERS", "marco, reviewer2")
 	t.Setenv("ANVIL_TIMEOUT", "5m")
 	t.Setenv("ANVIL_WORKSPACE_ROOT", "/env/workspaces")
 	cfg, err := LoadRunConfig(RunFlags{
@@ -38,7 +41,7 @@ func TestLoadRunConfigEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Template != "env-template" || cfg.Model != "env-model" || cfg.Timeout != 5*time.Minute || cfg.WorkspaceRoot != "/env/workspaces" {
+	if cfg.Template != "env-template" || cfg.Model != "env-model" || cfg.ForgejoURL != "https://forgejo.example.com" || cfg.ForgejoToken != "env-token" || len(cfg.PRReviewers) != 2 || cfg.PRReviewers[0] != "marco" || cfg.PRReviewers[1] != "reviewer2" || cfg.Timeout != 5*time.Minute || cfg.WorkspaceRoot != "/env/workspaces" {
 		t.Fatalf("env did not take precedence over defaults: %+v", cfg)
 	}
 }
@@ -53,5 +56,32 @@ func TestLoadRunConfigModelDefault(t *testing.T) {
 	}
 	if cfg.Model != DefaultModel {
 		t.Fatalf("Model = %q, want %q", cfg.Model, DefaultModel)
+	}
+}
+
+func TestLoadRunConfigCreatePRRequiresForgejoConfig(t *testing.T) {
+	_, err := LoadRunConfig(RunFlags{
+		RepositoryURL: "https://forgejo.example.com/marco/example-api.git",
+		Task:          "do work",
+		CreatePR:      true,
+	})
+	if err == nil {
+		t.Fatal("expected forgejo config error")
+	}
+}
+
+func TestLoadRunConfigCreatePRWithForgejoConfig(t *testing.T) {
+	cfg, err := LoadRunConfig(RunFlags{
+		RepositoryURL: "https://forgejo.example.com/marco/example-api.git",
+		Task:          "do work",
+		CreatePR:      true,
+		ForgejoURL:    "https://forgejo.example.com",
+		ForgejoToken:  "secret",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ForgeProvider != DefaultForgeProvider {
+		t.Fatalf("ForgeProvider = %q", cfg.ForgeProvider)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"anvil/internal/config"
+	"anvil/internal/forge"
 	gitpkg "anvil/internal/git"
 	taskpkg "anvil/internal/task"
 	"anvil/internal/validation"
@@ -58,6 +59,42 @@ func handleRepositoryChanges(ctx context.Context, cfg config.RunConfig, gitClien
 		return fmt.Errorf("push branch: %w", err)
 	}
 	fmt.Fprintf(os.Stdout, "Pushed branch: %s\n", t.WorkingBranch)
-	printManualPRInstructions(os.Stdout, t, sha, validationResults, summary.ChangedFileCount())
+	pr, err := createPullRequest(ctx, cfg, t, sha, validationResults, summary.ChangedFileCount())
+	if err != nil {
+		*cleanupWorkspace = false
+		fmt.Fprintf(os.Stderr, "Pull request creation failed after push. Workspace preserved at %s. Branch: %s Commit: %s\n", repositoryPath, t.WorkingBranch, sha)
+		return fmt.Errorf("create pull request: %w", err)
+	}
+	fmt.Fprintf(os.Stdout, "Created pull request: %s\n", pr.URL)
 	return nil
+}
+
+func createPullRequest(ctx context.Context, cfg config.RunConfig, t taskpkg.Task, sha string, results []validation.Result, changedFiles int) (forge.PullRequest, error) {
+	repo, err := forge.ParseRepositoryURL(t.RepositoryURL)
+	if err != nil {
+		return forge.PullRequest{}, err
+	}
+	client, err := forge.NewForgejo(cfg.ForgejoURL, cfg.ForgejoToken, nil)
+	if err != nil {
+		return forge.PullRequest{}, err
+	}
+	user, err := client.AuthenticatedUser(ctx)
+	if err != nil {
+		return forge.PullRequest{}, fmt.Errorf("get pull request assignee: %w", err)
+	}
+	pr, err := client.CreatePullRequest(ctx, forge.CreatePullRequestRequest{
+		Repository: repo,
+		Title:      pullRequestTitle(t.Description),
+		Body:       pullRequestBody(t, sha, changedFiles, results),
+		HeadBranch: t.WorkingBranch,
+		BaseBranch: t.BaseBranch,
+		Assignees:  []string{user.Username},
+	})
+	if err != nil {
+		return forge.PullRequest{}, err
+	}
+	if err := client.RequestReviewers(ctx, forge.RequestReviewersRequest{Repository: repo, PRIndex: pr.Index, Reviewers: cfg.PRReviewers}); err != nil {
+		return forge.PullRequest{}, err
+	}
+	return pr, nil
 }

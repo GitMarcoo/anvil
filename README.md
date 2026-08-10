@@ -1,18 +1,17 @@
 # Anvil
 
-Anvil runs coding agents against Git repositories in isolated Docker Sandboxes. It clones a repository, creates an `agent/<task-id>` branch, runs OpenCode through the `sbx` CLI, reports changes, and can validate, commit, and push the agent branch for manual pull-request creation.
+Anvil runs coding agents against Git repositories in isolated Docker Sandboxes. It clones a repository, creates an `agent/<task-id>` branch, runs OpenCode through the `sbx` CLI, reports changes, and can validate, commit, push, and create a Forgejo pull request.
 
 ## Not Included Yet
 
-- No Forgejo REST API integration yet.
-- No automatic pull-request creation or merging.
-- No API token handling yet.
-- No database, web server, job queue, Kubernetes, or ORM.
+- No automatic pull-request merging.
+- No database, durable job queue, Kubernetes, or ORM.
 
 ## Architecture
 
 - `cmd/anvil`: Cobra CLI and run orchestration.
 - `internal/config`: CLI, environment, and default configuration precedence.
+- `internal/server`: HTTP API for submitting and checking background tasks.
 - `internal/git`: Git operations through `os/exec` without shell interpolation.
 - `internal/task`: task model, task IDs, and branch names.
 - `internal/workspace`: temporary workspace creation and cleanup.
@@ -60,9 +59,46 @@ set +a
   --validation-command "go vet ./..." \
   --validation-command "go build ./..." \
   --create-pr \
+  --forgejo-url https://git.example.com \
+  --pr-reviewer marco \
   --keep-workspace \
   --verbose
 ```
+
+## HTTP Server
+
+Run Anvil as an API server:
+
+```bash
+ANVIL_API_TOKEN=change-me ./anvil serve --address :8080
+```
+
+Submit a background task:
+
+```bash
+curl -X POST http://localhost:8080/tasks \
+  -H 'Authorization: Bearer change-me' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "repo": "ssh://git@git.example.com:30222/owner/repo.git",
+    "task": "Add a health endpoint and tests",
+    "baseBranch": "main",
+    "template": "docker.io/owner/anvil-opencode:v1",
+    "timeout": "30m",
+    "validationCommands": ["go test ./..."],
+    "createPR": true,
+    "forgejoURL": "https://git.example.com",
+    "prReviewers": ["marco"]
+  }'
+```
+
+Check status:
+
+```bash
+curl -H 'Authorization: Bearer change-me' http://localhost:8080/tasks/<task-id>
+```
+
+This first server version stores task state in memory. Restarting Anvil loses API task history.
 
 ## CLI Flags
 
@@ -77,7 +113,11 @@ set +a
 - `--verbose`: enable debug logging.
 - `--validation-command`: required validation command; may be supplied multiple times. Parsed into program and arguments, not executed through `sh -c`.
 - `--commit-message`: commit message. Default `Apply Anvil task <task-id>`.
-- `--create-pr`: stage, commit, and push the agent branch, then print manual pull-request instructions. Default false.
+- `--create-pr`: stage, commit, push the agent branch, and create a pull request. Default false.
+- `--forge-provider`: forge provider used for pull requests. Default `forgejo`.
+- `--forgejo-url`: Forgejo base URL used for pull requests, such as `https://git.example.com`.
+- `--forgejo-token`: Forgejo API token used for pull requests. Prefer `ANVIL_FORGEJO_TOKEN` over this flag to avoid shell history exposure.
+- `--pr-reviewer`: pull request reviewer username; may be supplied multiple times.
 - `--author-name`: Anvil bot commit author name. Default `Anvil Bot`.
 - `--author-email`: Anvil bot commit author email. Default `anvil@example.invalid`.
 
@@ -91,6 +131,12 @@ Configuration precedence is CLI flags, then environment variables, then defaults
 - `ANVIL_WORKSPACE_ROOT`: default workspace parent directory.
 - `ANVIL_AUTHOR_NAME`: default commit author name.
 - `ANVIL_AUTHOR_EMAIL`: default commit author email.
+- `ANVIL_FORGE_PROVIDER`: default forge provider. Currently only `forgejo` is supported.
+- `ANVIL_FORGEJO_URL`: Forgejo base URL used for pull requests.
+- `ANVIL_FORGEJO_TOKEN`: Forgejo API token used for pull requests.
+- `ANVIL_PR_REVIEWERS`: comma-separated pull request reviewer usernames.
+- `ANVIL_SERVE_ADDRESS`: HTTP server listen address. Default `:8080`.
+- `ANVIL_API_TOKEN`: optional bearer token required by the HTTP API.
 
 Do not store secrets in Anvil configuration. HTTPS repository URLs containing credentials are rejected. SSH authentication uses the host Git process and the host user's existing SSH configuration.
 
@@ -103,9 +149,10 @@ When `--create-pr` is set and meaningful changes exist, Anvil:
 3. Stages changed files.
 4. Creates a commit on the existing `agent/<task-id>` branch.
 5. Pushes the current `agent/<task-id>` branch without force-pushing.
-6. Prints the pushed branch and instructions for manually creating a pull request.
+6. Creates a Forgejo pull request from the pushed branch to the base branch.
+7. Assigns the pull request to the authenticated Forgejo token user and requests configured reviewers.
 
-Anvil does not call the Forgejo API and never merges a pull request automatically.
+Anvil never merges a pull request automatically.
 
 ## SSH Authentication
 
@@ -122,6 +169,8 @@ sbx run --name <task-sandbox> [--template <template-image>] opencode <repository
 ```
 
 Docker Sandboxes runs the agent inside an isolated microVM sandbox with its own Docker daemon, filesystem, and network.
+
+Anvil currently clones the repository on the host into a temporary workspace, then starts Docker Sandboxes with that repository path as the workspace. The sandbox sees and edits that workspace through Docker Sandboxes workspace mounting. Anvil does not yet use Docker Sandboxes clone mode or pre-copy the repository into a fully separate in-sandbox clone.
 
 ## Custom Templates
 
@@ -140,7 +189,7 @@ Build and publish or load the template with Docker Sandboxes, then pass it to An
 
 - If validation fails, Anvil does not stage, commit, push, or create a PR.
 - If commit succeeds but push fails, Anvil preserves the workspace and prints the branch and commit SHA.
-- If push succeeds, Anvil prints the branch and commit to use for manual PR creation.
+- If push succeeds but pull-request creation fails, Anvil preserves the workspace and prints the branch and commit.
 - Use `--keep-workspace` during rollout to inspect failed runs.
 
 ## Security Limitations

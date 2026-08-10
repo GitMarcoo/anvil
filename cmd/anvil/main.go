@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"anvil/internal/config"
+	"anvil/internal/server"
 
 	"github.com/spf13/cobra"
 )
@@ -22,7 +23,32 @@ func newRootCommand() *cobra.Command {
 		Use:   "anvil",
 		Short: "Run coding agents against Git repositories in isolated sandboxes",
 	}
-	cmd.AddCommand(newRunCommand())
+	cmd.AddCommand(newRunCommand(), newServeCommand())
+	return cmd
+}
+
+func newServeCommand() *cobra.Command {
+	flags := config.ServeFlags{}
+
+	cmd := &cobra.Command{
+		Use:   "serve",
+		Short: "Run the Anvil HTTP API server",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg := config.LoadServeConfig(flags)
+			level := slog.LevelInfo
+			if cfg.Verbose {
+				level = slog.LevelDebug
+			}
+			logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+			srv := server.New(executeRun, logger, cfg.Token)
+			logger.Info("starting api server", "address", cfg.Address)
+			return server.ListenAndServe(cmd.Context(), cfg.Address, srv.Handler())
+		},
+	}
+
+	cmd.Flags().StringVar(&flags.Address, "address", "", "HTTP listen address")
+	cmd.Flags().StringVar(&flags.Token, "api-token", "", "Bearer token required for API requests")
+	cmd.Flags().BoolVar(&flags.Verbose, "verbose", false, "Enable debug logging")
 	return cmd
 }
 
@@ -64,7 +90,11 @@ func newRunCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&flags.Verbose, "verbose", false, "Enable debug logging")
 	cmd.Flags().StringArrayVar(&flags.ValidationCommands, "validation-command", nil, "Validation command to run inside the repository; may be supplied multiple times")
 	cmd.Flags().StringVar(&flags.CommitMessage, "commit-message", "", "Git commit message")
-	cmd.Flags().BoolVar(&flags.CreatePR, "create-pr", false, "Commit and push the agent branch for manual pull-request creation")
+	cmd.Flags().BoolVar(&flags.CreatePR, "create-pr", false, "Commit, push, and create a pull request")
+	cmd.Flags().StringVar(&flags.ForgeProvider, "forge-provider", "", "Forge provider used for pull requests")
+	cmd.Flags().StringVar(&flags.ForgejoURL, "forgejo-url", "", "Forgejo base URL used for pull requests")
+	cmd.Flags().StringVar(&flags.ForgejoToken, "forgejo-token", "", "Forgejo API token used for pull requests")
+	cmd.Flags().StringArrayVar(&flags.PRReviewers, "pr-reviewer", nil, "Pull request reviewer username; may be supplied multiple times")
 	cmd.Flags().StringVar(&flags.AuthorName, "author-name", "", "Anvil bot commit author name")
 	cmd.Flags().StringVar(&flags.AuthorEmail, "author-email", "", "Anvil bot commit author email")
 
