@@ -48,6 +48,7 @@ type Sandbox struct {
 	SSHHost        string   `json:"sshHost"`
 	AttachCommand  string   `json:"attachCommand"`
 	ShellCommand   string   `json:"shellCommand"`
+	WebURL         string   `json:"webURL,omitempty"`
 	PublishedPorts []string `json:"publishedPorts,omitempty"`
 }
 
@@ -113,10 +114,21 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /tasks", s.createTask)
 	mux.HandleFunc("GET /tasks/{id}", s.getTask)
 	mux.HandleFunc("POST /sessions", s.createSession)
+	mux.HandleFunc("GET /sessions", s.listSessions)
 	mux.HandleFunc("GET /sessions/{id}", s.getSession)
 	mux.HandleFunc("DELETE /sessions/{id}", s.deleteSession)
 	mux.HandleFunc("GET /healthz", s.healthz)
 	return s.auth(mux)
+}
+
+func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	sessions := make([]*Session, 0, len(s.sessions))
+	for _, session := range s.sessions {
+		sessions = append(sessions, session)
+	}
+	s.mu.RUnlock()
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": sessions})
 }
 
 func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {

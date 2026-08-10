@@ -118,6 +118,29 @@ curl -X POST http://localhost:8080/sessions \
 
 The response includes connection helpers such as `sbx run --name <sandbox>` to attach to the OpenCode session, `sbx exec -it <sandbox> bash` for a shell, and `<sandbox>.sbx` for SSH after `sbx setup ssh`. Remove the sandbox with `DELETE /sessions/<id>`.
 
+List sessions:
+
+```bash
+curl -H 'Authorization: Bearer change-me' http://localhost:8080/sessions
+```
+
+For phone/browser access, create an OpenCode web session:
+
+```bash
+curl -X POST http://localhost:8080/sessions \
+  -H 'Authorization: Bearer change-me' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "repo": "ssh://git@git.example.com:30222/owner/repo.git",
+    "baseBranch": "main",
+    "mode": "opencode-web",
+    "template": "docker.io/owner/anvil-opencode:v1",
+    "keepWorkspace": true
+  }'
+```
+
+`opencode-web` publishes sandbox port `4096` automatically if no port is supplied. Anvil asks Docker Sandboxes which host port was assigned and returns `sandbox.webURL` when it can parse the port mapping. Multiple web sessions should use automatic publishing or different host ports to avoid conflicts.
+
 ## CLI Flags
 
 - `--repo`: required HTTPS Git clone URL.

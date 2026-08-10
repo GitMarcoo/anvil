@@ -127,6 +127,13 @@ func TestCreateGetAndDeleteSession(t *testing.T) {
 		t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
 	}
 
+	req = httptest.NewRequest(http.MethodGet, "/sessions", nil)
+	w = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), created.ID) {
+		t.Fatalf("list status = %d body = %s", w.Code, w.Body.String())
+	}
+
 	req = httptest.NewRequest(http.MethodDelete, "/sessions/"+created.ID, nil)
 	w = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, req)

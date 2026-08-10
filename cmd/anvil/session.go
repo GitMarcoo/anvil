@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 
 	gitpkg "anvil/internal/git"
 	"anvil/internal/sandbox"
@@ -59,12 +60,29 @@ func createSession(ctx context.Context, req server.CreateSessionRequest, id stri
 		return nil, fmt.Errorf("checkout base branch %q: %w", baseBranch, err)
 	}
 
+	ports := req.PublishPorts
+	if mode == "opencode-web" && !hasSandboxPort(ports, "4096") {
+		ports = append(ports, "4096")
+	}
 	sbx := sandbox.NewSBX(os.Stdout, os.Stderr)
-	if err := sbx.CreateSession(ctx, sandbox.SessionSpec{ID: id, Agent: agent, Template: req.Template, WorkspacePath: repositoryPath, PublishPorts: req.PublishPorts}); err != nil {
+	if err := sbx.CreateSession(ctx, sandbox.SessionSpec{ID: id, Agent: agent, Template: req.Template, WorkspacePath: repositoryPath, PublishPorts: ports}); err != nil {
 		return nil, err
 	}
+	webURL := ""
+	if mode == "opencode-web" {
+		if err := sbx.StartOpenCodeWeb(ctx, id, "4096"); err != nil {
+			return nil, err
+		}
+		hostPort, err := sbx.PublishedHostPort(ctx, id, "4096")
+		if err != nil {
+			return nil, err
+		}
+		if hostPort != "" {
+			webURL = "http://localhost:" + hostPort
+		}
+	}
 	cleanupWorkspace = false
-	return &server.Session{ID: id, Status: "running", Mode: mode, RepositoryURL: req.RepositoryURL, WorkspacePath: repositoryPath, Sandbox: sessionSandboxInfo(id, req.PublishPorts)}, nil
+	return &server.Session{ID: id, Status: "running", Mode: mode, RepositoryURL: req.RepositoryURL, WorkspacePath: repositoryPath, Sandbox: sessionSandboxInfo(id, ports, webURL)}, nil
 }
 
 func removeSession(ctx context.Context, id string, logger *slog.Logger) error {
@@ -79,6 +97,8 @@ func sessionAgent(mode, agent string) (string, error) {
 	switch mode {
 	case "opencode-tui":
 		return "opencode", nil
+	case "opencode-web":
+		return "opencode", nil
 	case "shell":
 		return "shell", nil
 	default:
@@ -86,13 +106,23 @@ func sessionAgent(mode, agent string) (string, error) {
 	}
 }
 
-func sessionSandboxInfo(id string, ports []string) *server.Sandbox {
+func hasSandboxPort(ports []string, sandboxPort string) bool {
+	for _, port := range ports {
+		if port == sandboxPort || strings.HasSuffix(port, ":"+sandboxPort) {
+			return true
+		}
+	}
+	return false
+}
+
+func sessionSandboxInfo(id string, ports []string, webURL string) *server.Sandbox {
 	name := sandbox.Name(id)
 	return &server.Sandbox{
 		Name:           name,
 		SSHHost:        name + ".sbx",
 		AttachCommand:  "sbx run --name " + name,
 		ShellCommand:   "sbx exec -it " + name + " bash",
+		WebURL:         webURL,
 		PublishedPorts: ports,
 	}
 }

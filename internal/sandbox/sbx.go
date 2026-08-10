@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 )
 
 const sbxOpenCodeAgent = "opencode"
@@ -80,6 +81,39 @@ func (s *SBX) CreateSession(ctx context.Context, spec SessionSpec) error {
 		}
 	}
 	return nil
+}
+
+func (s *SBX) StartOpenCodeWeb(ctx context.Context, id string, port string) error {
+	if port == "" {
+		port = "4096"
+	}
+	cmd := exec.CommandContext(ctx, "sbx", "exec", Name(id), "--", "opencode", "web", "--hostname", "0.0.0.0", "--port", port)
+	cmd.Stdout = s.stdout
+	cmd.Stderr = s.stderr
+	cmd.Env = os.Environ()
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("start opencode web: %w", err)
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
+}
+
+func (s *SBX) PublishedHostPort(ctx context.Context, id string, sandboxPort string) (string, error) {
+	if sandboxPort == "" {
+		sandboxPort = "4096"
+	}
+	cmd := exec.CommandContext(ctx, "sbx", "ports", Name(id))
+	cmd.Env = os.Environ()
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("list docker sandbox ports: %w", err)
+	}
+	pattern := regexp.MustCompile(`127\.0\.0\.1:([0-9]+)->` + regexp.QuoteMeta(sandboxPort) + `/tcp`)
+	match := pattern.FindStringSubmatch(string(out))
+	if len(match) != 2 {
+		return "", nil
+	}
+	return match[1], nil
 }
 
 func (s *SBX) Remove(ctx context.Context, id string) error {
