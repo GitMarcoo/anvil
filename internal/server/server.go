@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -277,7 +278,7 @@ func (s *Server) proxyOpenCode(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		_ = resp.Body.Close()
-		body = rewriteOpenCodeHTML(body, prefix)
+		body = rewriteOpenCodeHTML(body, prefix, r)
 		resp.Body = io.NopCloser(bytes.NewReader(body))
 		resp.ContentLength = int64(len(body))
 		resp.Header.Set("Content-Length", fmt.Sprint(len(body)))
@@ -286,7 +287,7 @@ func (s *Server) proxyOpenCode(w http.ResponseWriter, r *http.Request) {
 	proxy.ServeHTTP(w, r)
 }
 
-func rewriteOpenCodeHTML(body []byte, prefix string) []byte {
+func rewriteOpenCodeHTML(body []byte, prefix string, r *http.Request) []byte {
 	replacements := map[string]string{
 		`href="/`:    `href="` + prefix + `/`,
 		`src="/`:     `src="` + prefix + `/`,
@@ -295,7 +296,24 @@ func rewriteOpenCodeHTML(body []byte, prefix string) []byte {
 	for old, next := range replacements {
 		body = bytes.ReplaceAll(body, []byte(old), []byte(next))
 	}
+	serverURL := publicURL(r, prefix)
+	encodedServer := base64.StdEncoding.EncodeToString([]byte(serverURL))
+	route := prefix + "/server/" + encodedServer
+	if !bytes.Contains(body, []byte(route)) {
+		body = bytes.Replace(body, []byte(`<div id="root"`), []byte(`<script>history.replaceState(null,"","`+route+`")</script><div id="root"`), 1)
+	}
 	return body
+}
+
+func publicURL(r *http.Request, prefix string) string {
+	scheme := "http"
+	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+		scheme = "https"
+	}
+	if forwardedHost := r.Header.Get("X-Forwarded-Host"); forwardedHost != "" {
+		return scheme + "://" + forwardedHost + prefix
+	}
+	return scheme + "://" + r.Host + prefix
 }
 
 func spaFileServer(dir string) http.Handler {
