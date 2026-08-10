@@ -17,6 +17,9 @@ type Task struct {
 	WorkspacePath string
 	Template      string
 	Model         string
+	ExecutionMode string
+	KeepSandbox   bool
+	PublishPorts  []string
 	Timeout       time.Duration
 }
 

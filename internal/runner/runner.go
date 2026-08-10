@@ -25,6 +25,8 @@ func (r *Runner) Run(ctx context.Context, t task.Task) error {
 		Template:      t.Template,
 		Command:       buildOpenCodeCommand(t),
 		WorkspacePath: t.WorkspacePath,
+		KeepSandbox:   t.KeepSandbox,
+		PublishPorts:  t.PublishPorts,
 		Timeout:       t.Timeout,
 	})
 }

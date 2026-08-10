@@ -16,24 +16,62 @@ import (
 )
 
 type Executor func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error
+type SessionCreator func(ctx context.Context, req CreateSessionRequest, id string, logger *slog.Logger) (*Session, error)
+type SessionRemover func(ctx context.Context, id string, logger *slog.Logger) error
 
 type Server struct {
 	executor Executor
+	creator  SessionCreator
+	remover  SessionRemover
 	logger   *slog.Logger
 	token    string
 
-	mu    sync.RWMutex
-	tasks map[string]*Task
-	runs  chan struct{}
+	mu       sync.RWMutex
+	tasks    map[string]*Task
+	sessions map[string]*Session
+	runs     chan struct{}
 }
 
 type Task struct {
 	ID        string    `json:"id"`
 	Status    string    `json:"status"`
 	Error     string    `json:"error,omitempty"`
+	Mode      string    `json:"mode,omitempty"`
+	Sandbox   *Sandbox  `json:"sandbox,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
 	StartedAt time.Time `json:"startedAt,omitempty"`
 	EndedAt   time.Time `json:"endedAt,omitempty"`
+}
+
+type Sandbox struct {
+	Name           string   `json:"name"`
+	SSHHost        string   `json:"sshHost"`
+	AttachCommand  string   `json:"attachCommand"`
+	ShellCommand   string   `json:"shellCommand"`
+	PublishedPorts []string `json:"publishedPorts,omitempty"`
+}
+
+type Session struct {
+	ID            string    `json:"id"`
+	Status        string    `json:"status"`
+	Error         string    `json:"error,omitempty"`
+	Mode          string    `json:"mode"`
+	RepositoryURL string    `json:"repo,omitempty"`
+	WorkspacePath string    `json:"workspacePath,omitempty"`
+	Sandbox       *Sandbox  `json:"sandbox,omitempty"`
+	CreatedAt     time.Time `json:"createdAt"`
+	EndedAt       time.Time `json:"endedAt,omitempty"`
+}
+
+type CreateSessionRequest struct {
+	RepositoryURL string   `json:"repo"`
+	BaseBranch    string   `json:"baseBranch,omitempty"`
+	Template      string   `json:"template,omitempty"`
+	Mode          string   `json:"mode,omitempty"`
+	Agent         string   `json:"agent,omitempty"`
+	WorkspaceRoot string   `json:"workspaceRoot,omitempty"`
+	PublishPorts  []string `json:"publishPorts,omitempty"`
+	KeepWorkspace bool     `json:"keepWorkspace,omitempty"`
 }
 
 type CreateTaskRequest struct {
@@ -42,9 +80,12 @@ type CreateTaskRequest struct {
 	BaseBranch         string   `json:"baseBranch,omitempty"`
 	Template           string   `json:"template,omitempty"`
 	Model              string   `json:"model,omitempty"`
+	ExecutionMode      string   `json:"executionMode,omitempty"`
 	Timeout            string   `json:"timeout,omitempty"`
 	WorkspaceRoot      string   `json:"workspaceRoot,omitempty"`
 	KeepWorkspace      bool     `json:"keepWorkspace,omitempty"`
+	KeepSandbox        bool     `json:"keepSandbox,omitempty"`
+	PublishPorts       []string `json:"publishPorts,omitempty"`
 	ValidationCommands []string `json:"validationCommands,omitempty"`
 	CommitMessage      string   `json:"commitMessage,omitempty"`
 	CreatePR           bool     `json:"createPR,omitempty"`
@@ -57,18 +98,80 @@ type CreateTaskRequest struct {
 }
 
 func New(executor Executor, logger *slog.Logger, token string) *Server {
+	return NewWithSessions(executor, nil, nil, logger, token)
+}
+
+func NewWithSessions(executor Executor, creator SessionCreator, remover SessionRemover, logger *slog.Logger, token string) *Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Server{executor: executor, logger: logger, token: token, tasks: map[string]*Task{}, runs: make(chan struct{}, 1)}
+	return &Server{executor: executor, creator: creator, remover: remover, logger: logger, token: token, tasks: map[string]*Task{}, sessions: map[string]*Session{}, runs: make(chan struct{}, 1)}
 }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /tasks", s.createTask)
 	mux.HandleFunc("GET /tasks/{id}", s.getTask)
+	mux.HandleFunc("POST /sessions", s.createSession)
+	mux.HandleFunc("GET /sessions/{id}", s.getSession)
+	mux.HandleFunc("DELETE /sessions/{id}", s.deleteSession)
 	mux.HandleFunc("GET /healthz", s.healthz)
 	return s.auth(mux)
+}
+
+func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
+	if s.creator == nil {
+		writeError(w, http.StatusNotImplemented, "sessions are not configured")
+		return
+	}
+	var req CreateSessionRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	id, err := taskpkg.NewID()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "create session id")
+		return
+	}
+	session := &Session{ID: id, Status: "creating", Mode: sessionMode(req.Mode), RepositoryURL: req.RepositoryURL, CreatedAt: time.Now().UTC(), Sandbox: sandboxInfo(id, req.PublishPorts)}
+	s.setSession(session)
+	go s.runSessionCreate(id, req)
+	writeJSON(w, http.StatusAccepted, session)
+}
+
+func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.mu.RLock()
+	session := s.sessions[id]
+	s.mu.RUnlock()
+	if session == nil {
+		writeError(w, http.StatusNotFound, "session not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, session)
+}
+
+func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.mu.RLock()
+	session := s.sessions[id]
+	s.mu.RUnlock()
+	if session == nil {
+		writeError(w, http.StatusNotFound, "session not found")
+		return
+	}
+	if s.remover != nil {
+		if err := s.remover(r.Context(), id, s.logger.With("session_id", id)); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	s.updateSession(id, func(session *Session) {
+		session.Status = "deleted"
+		session.EndedAt = time.Now().UTC()
+	})
+	writeJSON(w, http.StatusOK, session)
 }
 
 func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
@@ -89,12 +192,16 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	cfg, err := config.LoadRunConfig(config.RunFlags{
 		RepositoryURL:      req.RepositoryURL,
 		Task:               req.Task,
+		TaskID:             "",
 		BaseBranch:         req.BaseBranch,
 		Template:           req.Template,
 		Model:              req.Model,
+		ExecutionMode:      req.ExecutionMode,
 		Timeout:            timeout,
 		WorkspaceRoot:      req.WorkspaceRoot,
 		KeepWorkspace:      req.KeepWorkspace,
+		KeepSandbox:        req.KeepSandbox,
+		PublishPorts:       req.PublishPorts,
 		ValidationCommands: req.ValidationCommands,
 		CommitMessage:      req.CommitMessage,
 		CreatePR:           req.CreatePR,
@@ -114,10 +221,51 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "create task id")
 		return
 	}
-	task := &Task{ID: id, Status: "queued", CreatedAt: time.Now().UTC()}
+	cfg.TaskID = id
+	task := &Task{ID: id, Status: "queued", Mode: cfg.ExecutionMode, CreatedAt: time.Now().UTC()}
+	if cfg.KeepSandbox {
+		task.Sandbox = sandboxInfo(id, cfg.PublishPorts)
+	}
 	s.setTask(task)
 	go s.runTask(id, cfg)
 	writeJSON(w, http.StatusAccepted, task)
+}
+
+func sandboxInfo(id string, ports []string) *Sandbox {
+	name := "anvil-" + id
+	return &Sandbox{
+		Name:           name,
+		SSHHost:        name + ".sbx",
+		AttachCommand:  "sbx run --name " + name,
+		ShellCommand:   "sbx exec -it " + name + " bash",
+		PublishedPorts: ports,
+	}
+}
+
+func sessionMode(mode string) string {
+	mode = strings.TrimSpace(mode)
+	if mode == "" {
+		return "opencode-tui"
+	}
+	return mode
+}
+
+func (s *Server) runSessionCreate(id string, req CreateSessionRequest) {
+	session, err := s.creator(context.Background(), req, id, s.logger.With("session_id", id))
+	s.updateSession(id, func(current *Session) {
+		if err != nil {
+			current.Status = "failed"
+			current.Error = err.Error()
+			current.EndedAt = time.Now().UTC()
+			return
+		}
+		current.Status = "running"
+		current.WorkspacePath = session.WorkspacePath
+		current.Sandbox = session.Sandbox
+	})
+	if err != nil {
+		s.logger.Error("session create failed", "session_id", id, "error", err)
+	}
 }
 
 func parseDuration(value string) (time.Duration, error) {
@@ -171,6 +319,20 @@ func (s *Server) setTask(task *Task) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.tasks[task.ID] = task
+}
+
+func (s *Server) setSession(session *Session) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sessions[session.ID] = session
+}
+
+func (s *Server) updateSession(id string, fn func(*Session)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if session := s.sessions[id]; session != nil {
+		fn(session)
+	}
 }
 
 func (s *Server) updateTask(id string, fn func(*Task)) {

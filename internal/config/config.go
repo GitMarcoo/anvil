@@ -17,6 +17,7 @@ const (
 	DefaultAuthorEmail   = "anvil@example.invalid"
 	DefaultForgeProvider = "forgejo"
 	DefaultServeAddress  = ":8080"
+	DefaultExecutionMode = "run"
 )
 
 type ServeFlags struct {
@@ -32,14 +33,18 @@ type ServeConfig struct {
 }
 
 type RunFlags struct {
+	TaskID             string
 	RepositoryURL      string
 	Task               string
 	BaseBranch         string
 	Template           string
 	Model              string
+	ExecutionMode      string
 	Timeout            time.Duration
 	WorkspaceRoot      string
 	KeepWorkspace      bool
+	KeepSandbox        bool
+	PublishPorts       []string
 	Verbose            bool
 	ValidationCommands []string
 	CommitMessage      string
@@ -53,14 +58,18 @@ type RunFlags struct {
 }
 
 type RunConfig struct {
+	TaskID             string
 	RepositoryURL      string
 	Task               string
 	BaseBranch         string
 	Template           string
 	Model              string
+	ExecutionMode      string
 	Timeout            time.Duration
 	WorkspaceRoot      string
 	KeepWorkspace      bool
+	KeepSandbox        bool
+	PublishPorts       []string
 	Verbose            bool
 	ValidationCommands []string
 	CommitMessage      string
@@ -75,14 +84,18 @@ type RunConfig struct {
 
 func LoadRunConfig(flags RunFlags) (RunConfig, error) {
 	cfg := RunConfig{
+		TaskID:             strings.TrimSpace(flags.TaskID),
 		RepositoryURL:      flags.RepositoryURL,
 		Task:               strings.TrimSpace(flags.Task),
 		BaseBranch:         strings.TrimSpace(flags.BaseBranch),
 		Template:           firstNonEmpty(flags.Template, os.Getenv("ANVIL_TEMPLATE")),
 		Model:              firstNonEmpty(flags.Model, os.Getenv("ANVIL_MODEL"), DefaultModel),
+		ExecutionMode:      firstNonEmpty(flags.ExecutionMode, os.Getenv("ANVIL_EXECUTION_MODE"), DefaultExecutionMode),
 		Timeout:            flags.Timeout,
 		WorkspaceRoot:      firstNonEmpty(flags.WorkspaceRoot, os.Getenv("ANVIL_WORKSPACE_ROOT"), DefaultWorkspaceRoot),
 		KeepWorkspace:      flags.KeepWorkspace,
+		KeepSandbox:        flags.KeepSandbox,
+		PublishPorts:       firstNonEmptySlice(flags.PublishPorts, splitList(os.Getenv("ANVIL_PUBLISH_PORTS"))),
 		Verbose:            flags.Verbose,
 		ValidationCommands: flags.ValidationCommands,
 		CommitMessage:      strings.TrimSpace(flags.CommitMessage),
@@ -116,6 +129,15 @@ func LoadRunConfig(flags RunFlags) (RunConfig, error) {
 	if cfg.Task == "" {
 		return RunConfig{}, fmt.Errorf("--task is required")
 	}
+	if cfg.TaskID != "" && !gitSafeTaskID(cfg.TaskID) {
+		return RunConfig{}, fmt.Errorf("task id is unsafe")
+	}
+	if cfg.ExecutionMode != "run" && cfg.ExecutionMode != "session" {
+		return RunConfig{}, fmt.Errorf("unsupported execution mode %q", cfg.ExecutionMode)
+	}
+	if cfg.ExecutionMode == "session" {
+		cfg.KeepSandbox = true
+	}
 	if cfg.Timeout <= 0 {
 		return RunConfig{}, fmt.Errorf("--timeout must be greater than zero")
 	}
@@ -137,6 +159,16 @@ func LoadRunConfig(flags RunFlags) (RunConfig, error) {
 		}
 	}
 	return cfg, nil
+}
+
+func gitSafeTaskID(id string) bool {
+	for _, r := range id {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' {
+			continue
+		}
+		return false
+	}
+	return id != ""
 }
 
 func LoadServeConfig(flags ServeFlags) ServeConfig {

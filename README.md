@@ -100,6 +100,24 @@ curl -H 'Authorization: Bearer change-me' http://localhost:8080/tasks/<task-id>
 
 This first server version stores task state in memory. Restarting Anvil loses API task history.
 
+Create a persistent manual coding session instead of an automated task:
+
+```bash
+curl -X POST http://localhost:8080/sessions \
+  -H 'Authorization: Bearer change-me' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "repo": "ssh://git@git.example.com:30222/owner/repo.git",
+    "baseBranch": "main",
+    "mode": "opencode-tui",
+    "template": "docker.io/owner/anvil-opencode:v1",
+    "publishPorts": ["4096"],
+    "keepWorkspace": true
+  }'
+```
+
+The response includes connection helpers such as `sbx run --name <sandbox>` to attach to the OpenCode session, `sbx exec -it <sandbox> bash` for a shell, and `<sandbox>.sbx` for SSH after `sbx setup ssh`. Remove the sandbox with `DELETE /sessions/<id>`.
+
 ## CLI Flags
 
 - `--repo`: required HTTPS Git clone URL.

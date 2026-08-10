@@ -40,7 +40,7 @@ func newServeCommand() *cobra.Command {
 				level = slog.LevelDebug
 			}
 			logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
-			srv := server.New(executeRun, logger, cfg.Token)
+			srv := server.NewWithSessions(executeRun, createSession, removeSession, logger, cfg.Token)
 			logger.Info("starting api server", "address", cfg.Address)
 			return server.ListenAndServe(cmd.Context(), cfg.Address, srv.Handler())
 		},
@@ -84,9 +84,12 @@ func newRunCommand() *cobra.Command {
 	cmd.Flags().StringVar(&flags.BaseBranch, "base-branch", "", "Base branch, default determined from remote")
 	cmd.Flags().StringVar(&flags.Template, "template", "", "Docker Sandboxes template image")
 	cmd.Flags().StringVar(&flags.Model, "model", "", "OpenCode model used for execution")
+	cmd.Flags().StringVar(&flags.ExecutionMode, "execution-mode", "", "Execution mode: run or session")
 	cmd.Flags().DurationVar(&flags.Timeout, "timeout", 0, "Maximum task duration")
 	cmd.Flags().StringVar(&flags.WorkspaceRoot, "workspace-root", "", "Parent directory for task workspaces")
 	cmd.Flags().BoolVar(&flags.KeepWorkspace, "keep-workspace", false, "Do not delete the workspace after execution")
+	cmd.Flags().BoolVar(&flags.KeepSandbox, "keep-sandbox", false, "Do not remove the Docker Sandbox after execution")
+	cmd.Flags().StringArrayVar(&flags.PublishPorts, "publish-port", nil, "Docker Sandboxes port publish spec; may be supplied multiple times")
 	cmd.Flags().BoolVar(&flags.Verbose, "verbose", false, "Enable debug logging")
 	cmd.Flags().StringArrayVar(&flags.ValidationCommands, "validation-command", nil, "Validation command to run inside the repository; may be supplied multiple times")
 	cmd.Flags().StringVar(&flags.CommitMessage, "commit-message", "", "Git commit message")

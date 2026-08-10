@@ -81,3 +81,64 @@ func TestCreateTaskInvalidTimeout(t *testing.T) {
 		t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
 	}
 }
+
+func TestCreateGetAndDeleteSession(t *testing.T) {
+	createCh := make(chan string, 1)
+	removeCh := make(chan string, 1)
+	srv := NewWithSessions(
+		func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error { return nil },
+		func(ctx context.Context, req CreateSessionRequest, id string, logger *slog.Logger) (*Session, error) {
+			createCh <- id
+			return &Session{ID: id, Status: "running", Mode: "opencode-tui", RepositoryURL: req.RepositoryURL, WorkspacePath: "/workspace/repo", Sandbox: sandboxInfo(id, req.PublishPorts)}, nil
+		},
+		func(ctx context.Context, id string, logger *slog.Logger) error {
+			removeCh <- id
+			return nil
+		},
+		slog.Default(),
+		"",
+	)
+
+	body := `{"repo":"https://forgejo.example.com/owner/repo.git","mode":"opencode-tui","publishPorts":["4096"]}`
+	req := httptest.NewRequest(http.MethodPost, "/sessions", strings.NewReader(body))
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
+	}
+	var created Session
+	if err := json.NewDecoder(w.Body).Decode(&created); err != nil {
+		t.Fatal(err)
+	}
+	if created.ID == "" || created.Sandbox == nil || created.Sandbox.Name == "" {
+		t.Fatalf("created = %+v", created)
+	}
+
+	select {
+	case <-createCh:
+	case <-time.After(time.Second):
+		t.Fatal("session creator was not called")
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/sessions/"+created.ID, nil)
+	w = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodDelete, "/sessions/"+created.ID, nil)
+	w = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
+	}
+	select {
+	case got := <-removeCh:
+		if got != created.ID {
+			t.Fatalf("removed id = %q", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("session remover was not called")
+	}
+}

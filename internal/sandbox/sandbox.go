@@ -9,5 +9,19 @@ type Spec struct {
 	Template      string
 	Command       []string
 	WorkspacePath string
+	KeepSandbox   bool
+	PublishPorts  []string
 	Timeout       time.Duration
+}
+
+type SessionSpec struct {
+	ID            string
+	Agent         string
+	Template      string
+	WorkspacePath string
+	PublishPorts  []string
+}
+
+func Name(id string) string {
+	return "anvil-" + id
 }

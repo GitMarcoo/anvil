@@ -20,9 +20,13 @@ func executeRun(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) 
 	sandboxClient := sandbox.NewSBX(os.Stdout, os.Stderr)
 	runnerClient := runner.New(sandboxClient)
 
-	taskID, err := taskpkg.NewID()
-	if err != nil {
-		return fmt.Errorf("create task id: %w", err)
+	taskID := cfg.TaskID
+	if taskID == "" {
+		var err error
+		taskID, err = taskpkg.NewID()
+		if err != nil {
+			return fmt.Errorf("create task id: %w", err)
+		}
 	}
 	workingBranch := taskpkg.WorkingBranch(taskID)
 
@@ -71,6 +75,9 @@ func executeRun(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) 
 		WorkspacePath: repositoryPath,
 		Template:      cfg.Template,
 		Model:         cfg.Model,
+		ExecutionMode: cfg.ExecutionMode,
+		KeepSandbox:   cfg.KeepSandbox,
+		PublishPorts:  cfg.PublishPorts,
 		Timeout:       cfg.Timeout,
 	}
 
