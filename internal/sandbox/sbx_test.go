@@ -10,10 +10,10 @@ func TestBuildSBXRunArgsPassesOpenCodeArgs(t *testing.T) {
 	spec := Spec{
 		ID:            "task-1",
 		WorkspacePath: "/repo",
-		Command:       []string{"opencode", "run", "--model", "model", "--auto", "prompt"},
+		Command:       []string{"opencode", "run", "--auto", "--model", "model", "prompt"},
 		Timeout:       time.Minute,
 	}
-	want := []string{"run", "--name", "anvil-task-1", "opencode", "/repo", "--", "run", "--model", "model", "--auto", "prompt"}
+	want := []string{"run", "--name", "anvil-task-1", "opencode", "/repo", "--", "run", "--auto", "--model", "model", "prompt"}
 	got := buildSBXRunArgs(Name(spec.ID), spec)
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("args = %#v, want %#v", got, want)

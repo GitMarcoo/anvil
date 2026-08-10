@@ -32,5 +32,5 @@ func (r *Runner) Run(ctx context.Context, t task.Task) error {
 }
 
 func buildOpenCodeCommand(t task.Task) []string {
-	return []string{"opencode", "run", "--model", t.Model, "--auto", BuildPrompt(t, sandbox.WorkspacePath)}
+	return []string{"opencode", "run", "--auto", "--model", t.Model, BuildPrompt(t, sandbox.WorkspacePath)}
 }
