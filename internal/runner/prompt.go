@@ -7,8 +7,8 @@ import (
 	"anvil/internal/task"
 )
 
-func BuildPrompt(t task.Task, containerRepositoryPath string) string {
-	return strings.TrimSpace(fmt.Sprintf(`You are running inside an isolated Anvil task container.
+func BuildPrompt(t task.Task, sandboxRepositoryPath string) string {
+	return strings.TrimSpace(fmt.Sprintf(`You are running inside an isolated Anvil task sandbox.
 
 Requested task:
 %s
@@ -26,5 +26,5 @@ Safety constraints:
 - Run available tests or validation commands when practical.
 - If validation cannot be run or fails, report that honestly with the reason.
 
-When finished, summarize the files changed and validation performed.`, t.Description, containerRepositoryPath, t.WorkingBranch, t.BaseBranch)) + "\n"
+When finished, summarize the files changed and validation performed.`, t.Description, sandboxRepositoryPath, t.WorkingBranch, t.BaseBranch)) + "\n"
 }

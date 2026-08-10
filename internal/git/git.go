@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -143,7 +142,7 @@ func (c *Client) HasChanges(ctx context.Context, repositoryPath string) (bool, e
 	return summary.ChangedFileCount() > 0 || strings.TrimSpace(summary.DiffStat) != "", nil
 }
 
-func (c *Client) StageAll(ctx context.Context, repositoryPath string, excludedPatterns []string) error {
+func (c *Client) StageAll(ctx context.Context, repositoryPath string) error {
 	summary, err := c.ChangeSummary(ctx, repositoryPath)
 	if err != nil {
 		return err
@@ -156,7 +155,7 @@ func (c *Client) StageAll(ctx context.Context, repositoryPath string, excludedPa
 		paths = append(paths, rename.From, rename.To)
 	}
 	for _, path := range paths {
-		if path == "" || isExcluded(path, excludedPatterns) || isGeneratedPath(path) {
+		if path == "" {
 			continue
 		}
 		if err := run(ctx, repositoryPath, "add", "--", path); err != nil {
@@ -168,7 +167,7 @@ func (c *Client) StageAll(ctx context.Context, repositoryPath string, excludedPa
 
 func (c *Client) Commit(ctx context.Context, repositoryPath string, options CommitOptions) (string, error) {
 	if options.AuthorName == "" {
-		options.AuthorName = "Anvil"
+		options.AuthorName = "Anvil Agent"
 	}
 	if options.AuthorEmail == "" {
 		options.AuthorEmail = "anvil@example.invalid"
@@ -233,7 +232,7 @@ func parsePorcelainStatus(status string) ChangeSummary {
 		}
 		code := line[:2]
 		pathSpec := line[3:]
-		if pathSpec == "" || isGeneratedPath(pathSpec) {
+		if pathSpec == "" {
 			continue
 		}
 
@@ -249,7 +248,7 @@ func parsePorcelainStatus(status string) ChangeSummary {
 		worktreeStatus := code[1]
 		if indexStatus == 'R' || worktreeStatus == 'R' {
 			rename := parseRename(pathSpec)
-			if rename.From == "" || rename.To == "" || isGeneratedPath(rename.From) || isGeneratedPath(rename.To) {
+			if rename.From == "" || rename.To == "" {
 				continue
 			}
 			key := rename.From + "\x00" + rename.To
@@ -294,38 +293,6 @@ func parseRename(pathSpec string) Rename {
 		return Rename{To: pathSpec}
 	}
 	return Rename{From: parts[0], To: parts[1]}
-}
-
-func isGeneratedPath(path string) bool {
-	path = filepath.ToSlash(path)
-	for _, part := range strings.Split(path, "/") {
-		switch part {
-		case "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", "node_modules", "dist", "build", "target":
-			return true
-		}
-		if strings.HasSuffix(part, ".pyc") || strings.HasSuffix(part, ".pyo") {
-			return true
-		}
-	}
-	return false
-}
-
-func isExcluded(path string, patterns []string) bool {
-	path = filepath.ToSlash(path)
-	base := filepath.Base(path)
-	for _, pattern := range patterns {
-		pattern = filepath.ToSlash(pattern)
-		if strings.HasSuffix(pattern, "/**") && strings.HasPrefix(path, strings.TrimSuffix(pattern, "**")) {
-			return true
-		}
-		if matched, _ := filepath.Match(pattern, path); matched {
-			return true
-		}
-		if matched, _ := filepath.Match(pattern, base); matched {
-			return true
-		}
-	}
-	return false
 }
 
 func run(ctx context.Context, dir string, args ...string) error {

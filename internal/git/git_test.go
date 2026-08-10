@@ -107,7 +107,7 @@ func TestChangeSummaryIncludesUntrackedAndTrackedStates(t *testing.T) {
 	if !reflect.DeepEqual(summary.ModifiedTracked, []string{"modified.txt"}) {
 		t.Fatalf("ModifiedTracked = %#v", summary.ModifiedTracked)
 	}
-	if !reflect.DeepEqual(summary.AddedUntracked, []string{"new-file.txt"}) {
+	if !reflect.DeepEqual(summary.AddedUntracked, []string{"new-file.txt", "pkg/__pycache__/generated.pyc"}) {
 		t.Fatalf("AddedUntracked = %#v", summary.AddedUntracked)
 	}
 	if !reflect.DeepEqual(summary.Deleted, []string{"deleted.txt"}) {
@@ -117,8 +117,8 @@ func TestChangeSummaryIncludesUntrackedAndTrackedStates(t *testing.T) {
 	if !reflect.DeepEqual(summary.Renamed, wantRenamed) {
 		t.Fatalf("Renamed = %#v", summary.Renamed)
 	}
-	if summary.ChangedFileCount() != 4 {
-		t.Fatalf("ChangedFileCount = %d, want 4", summary.ChangedFileCount())
+	if summary.ChangedFileCount() != 5 {
+		t.Fatalf("ChangedFileCount = %d, want 5", summary.ChangedFileCount())
 	}
 	if summary.DiffStat == "" {
 		t.Fatal("expected tracked diff stat")
@@ -204,9 +204,10 @@ func TestBuildPushCommand(t *testing.T) {
 	}
 }
 
-func TestParsePorcelainStatusIgnoresGeneratedDirectories(t *testing.T) {
+func TestParsePorcelainStatusIncludesGeneratedDirectories(t *testing.T) {
 	summary := parsePorcelainStatus("?? __pycache__/x.pyc\n?? src/__pycache__/x.pyc\n?? useful.txt\n")
-	if !reflect.DeepEqual(summary.AddedUntracked, []string{"useful.txt"}) {
+	want := []string{"__pycache__/x.pyc", "src/__pycache__/x.pyc", "useful.txt"}
+	if !reflect.DeepEqual(summary.AddedUntracked, want) {
 		t.Fatalf("AddedUntracked = %#v", summary.AddedUntracked)
 	}
 }

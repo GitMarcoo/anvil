@@ -6,14 +6,14 @@ import (
 )
 
 func TestLoadRunConfigPrecedence(t *testing.T) {
-	t.Setenv("ANVIL_IMAGE", "env-image")
 	t.Setenv("ANVIL_MODEL", "env-model")
+	t.Setenv("ANVIL_TEMPLATE", "env-template")
 	t.Setenv("ANVIL_TIMEOUT", "5m")
 	t.Setenv("ANVIL_WORKSPACE_ROOT", "/env/workspaces")
 	cfg, err := LoadRunConfig(RunFlags{
 		RepositoryURL: "https://forgejo.example.com/marco/example-api.git",
 		Task:          "do work",
-		Image:         "flag-image",
+		Template:      "flag-template",
 		Model:         "flag-model",
 		Timeout:       10 * time.Minute,
 		WorkspaceRoot: "/flag/workspaces",
@@ -21,14 +21,14 @@ func TestLoadRunConfigPrecedence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Image != "flag-image" || cfg.Model != "flag-model" || cfg.Timeout != 10*time.Minute || cfg.WorkspaceRoot != "/flag/workspaces" {
+	if cfg.Template != "flag-template" || cfg.Model != "flag-model" || cfg.Timeout != 10*time.Minute || cfg.WorkspaceRoot != "/flag/workspaces" {
 		t.Fatalf("flags did not take precedence: %+v", cfg)
 	}
 }
 
 func TestLoadRunConfigEnvironment(t *testing.T) {
-	t.Setenv("ANVIL_IMAGE", "env-image")
 	t.Setenv("ANVIL_MODEL", "env-model")
+	t.Setenv("ANVIL_TEMPLATE", "env-template")
 	t.Setenv("ANVIL_TIMEOUT", "5m")
 	t.Setenv("ANVIL_WORKSPACE_ROOT", "/env/workspaces")
 	cfg, err := LoadRunConfig(RunFlags{
@@ -38,7 +38,7 @@ func TestLoadRunConfigEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Image != "env-image" || cfg.Model != "env-model" || cfg.Timeout != 5*time.Minute || cfg.WorkspaceRoot != "/env/workspaces" {
+	if cfg.Template != "env-template" || cfg.Model != "env-model" || cfg.Timeout != 5*time.Minute || cfg.WorkspaceRoot != "/env/workspaces" {
 		t.Fatalf("env did not take precedence over defaults: %+v", cfg)
 	}
 }

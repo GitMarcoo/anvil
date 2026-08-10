@@ -9,15 +9,15 @@ import (
 )
 
 type Task struct {
-	ID             string
-	RepositoryURL  string
-	Description    string
-	BaseBranch     string
-	WorkingBranch  string
-	WorkspacePath  string
-	ContainerImage string
-	Model          string
-	Timeout        time.Duration
+	ID            string
+	RepositoryURL string
+	Description   string
+	BaseBranch    string
+	WorkingBranch string
+	WorkspacePath string
+	Template      string
+	Model         string
+	Timeout       time.Duration
 }
 
 var safeIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)

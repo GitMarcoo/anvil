@@ -10,7 +10,6 @@ import (
 )
 
 const (
-	DefaultImage         = "anvil-base:latest"
 	DefaultModel         = "opencode/deepseek-v4-flash-free"
 	DefaultTimeout       = 30 * time.Minute
 	DefaultWorkspaceRoot = ""
@@ -22,7 +21,7 @@ type RunFlags struct {
 	RepositoryURL      string
 	Task               string
 	BaseBranch         string
-	Image              string
+	Template           string
 	Model              string
 	Timeout            time.Duration
 	WorkspaceRoot      string
@@ -39,7 +38,7 @@ type RunConfig struct {
 	RepositoryURL      string
 	Task               string
 	BaseBranch         string
-	Image              string
+	Template           string
 	Model              string
 	Timeout            time.Duration
 	WorkspaceRoot      string
@@ -57,7 +56,7 @@ func LoadRunConfig(flags RunFlags) (RunConfig, error) {
 		RepositoryURL:      flags.RepositoryURL,
 		Task:               strings.TrimSpace(flags.Task),
 		BaseBranch:         strings.TrimSpace(flags.BaseBranch),
-		Image:              firstNonEmpty(flags.Image, os.Getenv("ANVIL_IMAGE"), DefaultImage),
+		Template:           firstNonEmpty(flags.Template, os.Getenv("ANVIL_TEMPLATE")),
 		Model:              firstNonEmpty(flags.Model, os.Getenv("ANVIL_MODEL"), DefaultModel),
 		Timeout:            flags.Timeout,
 		WorkspaceRoot:      firstNonEmpty(flags.WorkspaceRoot, os.Getenv("ANVIL_WORKSPACE_ROOT"), DefaultWorkspaceRoot),

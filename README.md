@@ -1,6 +1,6 @@
 # Anvil
 
-Anvil runs coding agents against Git repositories in isolated Docker containers. It clones a repository, creates an `agent/<task-id>` branch, runs OpenCode, reports changes, and can validate, commit, and push the agent branch for manual pull-request creation.
+Anvil runs coding agents against Git repositories in isolated Docker Sandboxes. It clones a repository, creates an `agent/<task-id>` branch, runs OpenCode through the `sbx` CLI, reports changes, and can validate, commit, and push the agent branch for manual pull-request creation.
 
 ## Not Included Yet
 
@@ -16,17 +16,15 @@ Anvil runs coding agents against Git repositories in isolated Docker containers.
 - `internal/git`: Git operations through `os/exec` without shell interpolation.
 - `internal/task`: task model, task IDs, and branch names.
 - `internal/workspace`: temporary workspace creation and cleanup.
-- `internal/runner`: Docker Engine API runner and OpenCode prompt construction.
+- `internal/runner`: task-level agent execution and OpenCode prompt construction.
+- `internal/sandbox`: isolated execution backends. Docker Sandboxes through `sbx` is the current backend.
 - `internal/validation`: trusted command execution without `sh -c`.
-- `internal/policy`: prohibited-path and change-size checks.
-- `images/base`: starter agent image.
 
 ## Prerequisites
 
 - Go 1.26 or newer available in this environment.
 - Git.
-- Docker Engine accessible by the current user.
-- An OpenCode-capable Docker image.
+- Docker Sandboxes `sbx` CLI installed and authenticated with `sbx login`.
 - Host Git SSH configuration that can clone and push the target repository when publishing is enabled.
 
 ## Build
@@ -44,14 +42,6 @@ make lint
 
 `make lint` currently runs `go vet ./...`.
 
-## Build The Base Image
-
-```bash
-make image
-```
-
-The starter image is Go-oriented and includes Git, CA certificates, common shell tools, and OpenCode. Later images can target Node, Kotlin, or other stacks by adding the relevant toolchains while preserving the same `/workspace` contract.
-
 ## Example Command
 
 ```bash
@@ -62,7 +52,7 @@ set +a
 ./anvil run \
   --repo ssh://git@git.example.com:30222/owner/example.git \
   --task "Add a health endpoint and tests" \
-  --image anvil-agent-base:dev \
+  --template docker.io/owner/anvil-opencode:v1 \
   --model opencode/deepseek-v4-flash-free \
   --base-branch main \
   --workspace-root /var/lib/anvil/workspaces \
@@ -79,7 +69,7 @@ set +a
 - `--repo`: required HTTPS Git clone URL.
 - `--task`: required natural-language coding task.
 - `--base-branch`: optional base branch. If omitted, Anvil detects `origin/HEAD`.
-- `--image`: Docker image used for execution.
+- `--template`: optional Docker Sandboxes template image, such as `docker.io/owner/anvil-opencode:v1`.
 - `--model`: OpenCode model used for execution. Default `opencode/deepseek-v4-flash-free`.
 - `--timeout`: maximum task duration. Default `30m`.
 - `--workspace-root`: parent directory for task workspaces. Default OS temp directory.
@@ -95,8 +85,8 @@ set +a
 
 Configuration precedence is CLI flags, then environment variables, then defaults.
 
-- `ANVIL_IMAGE`: default Docker image.
 - `ANVIL_MODEL`: default OpenCode model.
+- `ANVIL_TEMPLATE`: default Docker Sandboxes template image.
 - `ANVIL_TIMEOUT`: default timeout, such as `45m`.
 - `ANVIL_WORKSPACE_ROOT`: default workspace parent directory.
 - `ANVIL_AUTHOR_NAME`: default commit author name.
@@ -110,43 +100,41 @@ When `--create-pr` is set and meaningful changes exist, Anvil:
 
 1. Runs configured validation commands.
 2. Stops if required validation fails.
-3. Rejects prohibited paths and oversized changes.
-4. Stages non-generated changed files.
-5. Creates a commit on the existing `agent/<task-id>` branch.
-6. Pushes the current `agent/<task-id>` branch without force-pushing.
-7. Prints the pushed branch and instructions for manually creating a pull request.
+3. Stages changed files.
+4. Creates a commit on the existing `agent/<task-id>` branch.
+5. Pushes the current `agent/<task-id>` branch without force-pushing.
+6. Prints the pushed branch and instructions for manually creating a pull request.
 
 Anvil does not call the Forgejo API and never merges a pull request automatically.
 
 ## SSH Authentication
 
-Git clone, commit, and push run on the host through `exec.CommandContext`. For SSH repository URLs such as `ssh://git@git.example.com:30222/marco/example.git`, Git uses the host user's existing SSH config, known hosts, keys, and agent. Anvil never mounts SSH keys, SSH agents, or host `.ssh` directories into the coding-agent container.
+Git clone, commit, and push run on the host through `exec.CommandContext`. For SSH repository URLs such as `ssh://git@git.example.com:30222/marco/example.git`, Git uses the host user's existing SSH config, known hosts, keys, and agent. Anvil does not mount SSH keys, SSH agents, or host `.ssh` directories into the coding-agent sandbox.
 
 Use a dedicated Git/Forgejo bot account or deploy key with the minimum repository permissions needed to push agent branches. Configure branch protection so pull requests require human review and required checks before merge.
 
-## Change Policy
-
-Anvil refuses to commit or push changes touching:
-
-- `.env`
-- `*.pem`
-- `*.key`
-- `id_rsa`
-- `id_ed25519`
-- `.forgejo/workflows/**`
-- `.github/workflows/**`
-
-Initial safety limits are 50 changed files and 500 KiB total changed file size, including untracked files. Generated files such as `__pycache__/**` and `*.pyc` are ignored for staging and pull requests.
-
 ## OpenCode Invocation
 
-This milestone assumes the task image contains an `opencode` binary and invokes it as:
+This milestone assumes Docker Sandboxes supports the OpenCode agent and invokes it through `sbx` as:
 
 ```bash
-opencode run --model <configured-model> <prompt>
+sbx run --name <task-sandbox> [--template <template-image>] opencode <repository-path> -- run --model <configured-model> <prompt>
 ```
 
-The command runs from `/workspace`, where only the cloned repository is mounted writable. The container runs with the host Anvil process UID/GID, with a private writable tmpfs home at `/tmp/anvil-home`.
+Docker Sandboxes runs the agent inside an isolated microVM sandbox with its own Docker daemon, filesystem, and network.
+
+## Custom Templates
+
+Use a Docker Sandboxes template when Anvil tasks need preinstalled tools, language runtimes, or shared environment setup. A template should extend the OpenCode sandbox template because Anvil currently starts the `opencode` agent:
+
+```dockerfile
+FROM docker/sandbox-templates:opencode
+USER root
+RUN apt-get update && apt-get install -y jq
+USER agent
+```
+
+Build and publish or load the template with Docker Sandboxes, then pass it to Anvil with `--template` or `ANVIL_TEMPLATE`. Task prompts and repository-specific instructions remain runtime data passed by Anvil; do not bake per-task prompts or secrets into the template image.
 
 ## Failure Recovery
 
@@ -157,21 +145,16 @@ The command runs from `/workspace`, where only the cloned repository is mounted 
 
 ## Security Limitations
 
-- Containers run with the host Anvil process UID/GID, preserving non-root execution when Anvil itself is non-root.
-- OpenCode home and XDG directories are backed by a private writable tmpfs at `/tmp/anvil-home` with mode `0700`.
-- The Docker socket is not mounted.
-- Privileged mode is disabled.
-- Only the cloned repository is mounted.
-- CPU is limited to 2 cores and memory to 4 GB.
+- Docker Sandboxes provides microVM isolation with a separate Docker daemon, filesystem, and network.
 - Network access remains enabled because package managers and model providers may need it.
-- Docker isolation is not a sandbox boundary for untrusted hostile code.
+- Anvil invokes `sbx rm --force <sandbox>` after each run so sandbox state is removed.
 - Git push relies on host SSH configuration and does not modify remote URLs to include credentials.
 
-## Troubleshooting Docker Access
+## Troubleshooting Docker Sandboxes Access
 
-- Verify Docker is running with `docker info`.
-- Ensure your user can access the Docker socket.
-- Confirm the image exists with `docker image ls` or build it with `make image`.
+- Verify the `sbx` CLI is installed with `sbx --version`.
+- Sign in with `sbx login`.
+- Confirm OpenCode sandboxes work manually with `sbx run opencode <repo>`.
 - If a task times out, retry with a longer `--timeout` and `--keep-workspace` for inspection.
 
 ## Planned Work
