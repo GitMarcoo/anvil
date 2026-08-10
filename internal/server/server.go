@@ -441,6 +441,9 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	sessions := make([]*Session, 0, len(s.sessions))
 	for _, session := range s.sessions {
+		if session.Status == "deleted" {
+			continue
+		}
 		sessions = append(sessions, session)
 	}
 	s.mu.RUnlock()
@@ -579,6 +582,9 @@ func sessionMode(mode string) string {
 }
 
 func (s *Server) runSessionCreate(id string, req CreateSessionRequest) {
+	s.runs <- struct{}{}
+	defer func() { <-s.runs }()
+
 	session, err := s.creator(context.Background(), req, id, s.logger.With("session_id", id))
 	s.updateSession(id, func(current *Session) {
 		if err != nil {

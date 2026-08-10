@@ -17,6 +17,7 @@ type Session = {
   repo?: string;
   workspacePath?: string;
   sandbox?: Sandbox;
+  createdAt?: string;
 };
 
 type Task = {
@@ -24,6 +25,7 @@ type Task = {
   status: string;
   error?: string;
   mode?: string;
+  createdAt?: string;
 };
 
 type PublicConfig = {
@@ -76,8 +78,8 @@ function App() {
         request<{ tasks: Task[] }>("/tasks"),
         request<PublicConfig>("/config")
       ]);
-      setSessions(sessionData.sessions);
-      setTasks(taskData.tasks);
+      setSessions(stableNewestFirst(sessionData.sessions));
+      setTasks(stableNewestFirst(taskData.tasks));
       setConfig(configData);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
@@ -158,6 +160,15 @@ function App() {
     const proxyBase = `${origin}/opencode/${session.id}`;
     const encoded = btoa(proxyBase);
     return `${proxyBase}/server/${encoded}/session/${id}`;
+  }
+
+  function stableNewestFirst<T extends { id: string; createdAt?: string }>(items: T[]) {
+    return [...items].sort((left, right) => {
+      const rightTime = right.createdAt ? Date.parse(right.createdAt) : 0;
+      const leftTime = left.createdAt ? Date.parse(left.createdAt) : 0;
+      if (rightTime !== leftTime) return rightTime - leftTime;
+      return right.id.localeCompare(left.id);
+    });
   }
 
   if (!token) {
