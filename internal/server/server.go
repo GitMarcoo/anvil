@@ -167,6 +167,25 @@ func (s *Server) SetUIDir(dir string) {
 	s.uiDir = strings.TrimSpace(dir)
 }
 
+func (s *Server) SessionsSnapshot() []*Session {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	sessions := make([]*Session, 0, len(s.sessions))
+	for _, session := range s.sessions {
+		copy := *session
+		if session.Sandbox != nil {
+			sandbox := *session.Sandbox
+			copy.Sandbox = &sandbox
+		}
+		sessions = append(sessions, &copy)
+	}
+	return sessions
+}
+
+func (s *Server) UpdateSession(id string, fn func(*Session)) {
+	s.updateSession(id, fn)
+}
+
 func (s *Server) LoadSessions(ctx context.Context, store SessionStore) error {
 	sessions, err := store.LoadSessions(ctx)
 	if err != nil {

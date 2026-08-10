@@ -52,6 +52,7 @@ func newServeCommand() *cobra.Command {
 			}
 			srv.SetSessionStore(sessionStore)
 			srv.SetUIDir(cfg.UIDir)
+			restoreOpenCodeWebSessions(cmd.Context(), srv, logger)
 			logger.Info("starting api server", "address", cfg.Address)
 			return server.ListenAndServe(cmd.Context(), cfg.Address, srv.Handler())
 		},

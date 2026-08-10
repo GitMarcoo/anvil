@@ -74,16 +74,23 @@ func (s *SBX) CreateSession(ctx context.Context, spec SessionSpec) error {
 		return fmt.Errorf("create docker sandbox: %w", err)
 	}
 	for _, port := range spec.PublishPorts {
-		if port == "" {
-			continue
+		if err := s.PublishPort(ctx, name, port); err != nil {
+			return err
 		}
-		cmd := exec.CommandContext(ctx, "sbx", "ports", name, "--publish", port)
-		cmd.Stdout = s.stdout
-		cmd.Stderr = s.stderr
-		cmd.Env = os.Environ()
-		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("publish docker sandbox port %q: %w", port, err)
-		}
+	}
+	return nil
+}
+
+func (s *SBX) PublishPort(ctx context.Context, name string, port string) error {
+	if port == "" {
+		return nil
+	}
+	cmd := exec.CommandContext(ctx, "sbx", "ports", name, "--publish", port)
+	cmd.Stdout = s.stdout
+	cmd.Stderr = s.stderr
+	cmd.Env = os.Environ()
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("publish docker sandbox port %q: %w", port, err)
 	}
 	return nil
 }

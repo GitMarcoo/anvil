@@ -73,14 +73,7 @@ func createSession(ctx context.Context, req server.CreateSessionRequest, id stri
 	webURL := ""
 	openCodeSessionID := ""
 	if mode == "opencode-web" {
-		model := strings.TrimSpace(req.Model)
-		if model == "" {
-			model = strings.TrimSpace(os.Getenv("ANVIL_MODEL"))
-		}
-		if model == "" {
-			model = config.DefaultModel
-		}
-		if err := sbx.StartOpenCodeWeb(ctx, id, repositoryPath, model, "4096"); err != nil {
+		if err := sbx.StartOpenCodeWeb(ctx, id, repositoryPath, defaultSessionModel(req.Model), "4096"); err != nil {
 			return nil, err
 		}
 		hostPort, err := sbx.PublishedHostPort(ctx, id, "4096")
@@ -102,6 +95,56 @@ func createSession(ctx context.Context, req server.CreateSessionRequest, id stri
 func removeSession(ctx context.Context, id string, logger *slog.Logger) error {
 	sbx := sandbox.NewSBX(os.Stdout, os.Stderr)
 	return sbx.Remove(ctx, id)
+}
+
+func restoreOpenCodeWebSessions(ctx context.Context, srv *server.Server, logger *slog.Logger) {
+	for _, session := range srv.SessionsSnapshot() {
+		if session.Status != "running" || session.Mode != "opencode-web" || session.WorkspacePath == "" {
+			continue
+		}
+		go restoreOpenCodeWebSession(ctx, srv, session, logger.With("session_id", session.ID))
+	}
+}
+
+func restoreOpenCodeWebSession(ctx context.Context, srv *server.Server, session *server.Session, logger *slog.Logger) {
+	sbx := sandbox.NewSBX(os.Stdout, os.Stderr)
+	if err := sbx.PublishPort(ctx, sandbox.Name(session.ID), "4096"); err != nil {
+		logger.Warn("restore opencode web port publish", "error", err)
+	}
+	if err := sbx.StartOpenCodeWeb(ctx, session.ID, session.WorkspacePath, defaultSessionModel(""), "4096"); err != nil {
+		logger.Warn("restore opencode web", "error", err)
+		srv.UpdateSession(session.ID, func(current *server.Session) {
+			current.Status = "stale"
+			current.Error = "restore opencode web: " + err.Error()
+		})
+		return
+	}
+	hostPort, err := sbx.PublishedHostPort(ctx, session.ID, "4096")
+	if err != nil {
+		logger.Warn("restore opencode web port", "error", err)
+		return
+	}
+	if hostPort == "" {
+		return
+	}
+	srv.UpdateSession(session.ID, func(current *server.Session) {
+		if current.Sandbox == nil {
+			current.Sandbox = sessionSandboxInfo(current.ID, []string{"4096"}, "", "")
+		}
+		current.Sandbox.WebURL = "http://localhost:" + hostPort
+	})
+}
+
+func defaultSessionModel(model string) string {
+	model = strings.TrimSpace(model)
+	if model != "" {
+		return model
+	}
+	model = strings.TrimSpace(os.Getenv("ANVIL_MODEL"))
+	if model != "" {
+		return model
+	}
+	return config.DefaultModel
 }
 
 func publishSession(ctx context.Context, session *server.Session, req server.PublishSessionRequest, logger *slog.Logger) (server.PublishSessionResponse, error) {
