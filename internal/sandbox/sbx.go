@@ -56,11 +56,7 @@ func (s *SBX) CreateSession(ctx context.Context, spec SessionSpec) error {
 	if agent == "" {
 		agent = sbxOpenCodeAgent
 	}
-	args := []string{"create", "--name", name}
-	if spec.Template != "" {
-		args = append(args, "--template", spec.Template)
-	}
-	args = append(args, agent, spec.WorkspacePath)
+	args := buildSBXCreateSessionArgs(name, spec, agent)
 	cmd := exec.CommandContext(ctx, "sbx", args...)
 	cmd.Stdout = s.stdout
 	cmd.Stderr = s.stderr
@@ -141,6 +137,19 @@ func buildSBXRunArgs(name string, spec Spec) []string {
 	if len(spec.Command) > 1 && spec.Command[0] == sbxOpenCodeAgent {
 		args = append(args, "--")
 		args = append(args, spec.Command[1:]...)
+	}
+	return args
+}
+
+func buildSBXCreateSessionArgs(name string, spec SessionSpec, agent string) []string {
+	args := []string{"create", "--name", name}
+	if spec.Template != "" {
+		args = append(args, "--template", spec.Template)
+	}
+	args = append(args, agent, spec.WorkspacePath)
+	if len(spec.AgentArgs) > 0 {
+		args = append(args, "--")
+		args = append(args, spec.AgentArgs...)
 	}
 	return args
 }

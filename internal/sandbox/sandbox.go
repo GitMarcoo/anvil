@@ -17,6 +17,7 @@ type Spec struct {
 type SessionSpec struct {
 	ID            string
 	Agent         string
+	AgentArgs     []string
 	Template      string
 	WorkspacePath string
 	PublishPorts  []string
