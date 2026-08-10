@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"strings"
 )
 
 const sbxOpenCodeAgent = "opencode"
@@ -87,7 +88,7 @@ func (s *SBX) StartOpenCodeWeb(ctx context.Context, id string, port string) erro
 	if port == "" {
 		port = "4096"
 	}
-	cmd := exec.CommandContext(ctx, "sbx", "exec", Name(id), "--", "opencode", "web", "--hostname", "0.0.0.0", "--port", port)
+	cmd := exec.CommandContext(ctx, "sbx", "exec", Name(id), "--", "opencode", "web", WorkspacePath, "--hostname", "0.0.0.0", "--port", port)
 	cmd.Stdout = s.stdout
 	cmd.Stderr = s.stderr
 	cmd.Env = os.Environ()
@@ -108,12 +109,22 @@ func (s *SBX) PublishedHostPort(ctx context.Context, id string, sandboxPort stri
 	if err != nil {
 		return "", fmt.Errorf("list docker sandbox ports: %w", err)
 	}
+	return parsePublishedHostPort(string(out), sandboxPort), nil
+}
+
+func parsePublishedHostPort(output string, sandboxPort string) string {
 	pattern := regexp.MustCompile(`127\.0\.0\.1:([0-9]+)->` + regexp.QuoteMeta(sandboxPort) + `/tcp`)
-	match := pattern.FindStringSubmatch(string(out))
-	if len(match) != 2 {
-		return "", nil
+	match := pattern.FindStringSubmatch(output)
+	if len(match) == 2 {
+		return match[1]
 	}
-	return match[1], nil
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 4 && fields[0] == "127.0.0.1" && fields[2] == sandboxPort && fields[3] == "tcp" {
+			return fields[1]
+		}
+	}
+	return ""
 }
 
 func (s *SBX) Remove(ctx context.Context, id string) error {

@@ -49,3 +49,21 @@ func TestBuildSBXRunArgsWithPublishPorts(t *testing.T) {
 		t.Fatalf("args = %#v, want %#v", got, want)
 	}
 }
+
+func TestParsePublishedHostPortLegacyFormat(t *testing.T) {
+	got := parsePublishedHostPort("127.0.0.1:32768->4096/tcp", "4096")
+	if got != "32768" {
+		t.Fatalf("port = %q, want 32768", got)
+	}
+}
+
+func TestParsePublishedHostPortTableFormat(t *testing.T) {
+	output := `HOST IP     HOST PORT   SANDBOX PORT   PROTOCOL
+127.0.0.1   32768       4096           tcp
+::1         32768       4096           tcp
+`
+	got := parsePublishedHostPort(output, "4096")
+	if got != "32768" {
+		t.Fatalf("port = %q, want 32768", got)
+	}
+}
