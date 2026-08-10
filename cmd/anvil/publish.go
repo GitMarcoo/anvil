@@ -15,7 +15,7 @@ import (
 )
 
 func handleRepositoryChanges(ctx context.Context, cfg config.RunConfig, gitClient *gitpkg.Client, repositoryPath string, t taskpkg.Task, summary gitpkg.ChangeSummary, cleanupWorkspace *bool) error {
-	if summary.ChangedFileCount() == 0 && strings.TrimSpace(summary.DiffStat) == "" {
+	if noMeaningfulChanges(summary) {
 		fmt.Fprintln(os.Stdout, "No meaningful repository changes detected; skipping validation, commit, push, and pull request.")
 		return nil
 	}
@@ -67,6 +67,10 @@ func handleRepositoryChanges(ctx context.Context, cfg config.RunConfig, gitClien
 	}
 	fmt.Fprintf(os.Stdout, "Created pull request: %s\n", pr.URL)
 	return nil
+}
+
+func noMeaningfulChanges(summary gitpkg.ChangeSummary) bool {
+	return summary.ChangedFileCount() == 0 && strings.TrimSpace(summary.DiffStat) == ""
 }
 
 func createPullRequest(ctx context.Context, cfg config.RunConfig, t taskpkg.Task, sha string, results []validation.Result, changedFiles int) (forge.PullRequest, error) {

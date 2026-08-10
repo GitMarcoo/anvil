@@ -59,6 +59,18 @@ func TestPreservesWorkspaceWhenPushFails(t *testing.T) {
 	}
 }
 
+func TestNoMeaningfulChanges(t *testing.T) {
+	if !noMeaningfulChanges(gitpkg.ChangeSummary{}) {
+		t.Fatal("empty summary should have no meaningful changes")
+	}
+	if noMeaningfulChanges(gitpkg.ChangeSummary{AddedUntracked: []string{"change.txt"}}) {
+		t.Fatal("untracked file should be meaningful")
+	}
+	if noMeaningfulChanges(gitpkg.ChangeSummary{DiffStat: " README.md | 1 +"}) {
+		t.Fatal("diff stat should be meaningful")
+	}
+}
+
 func initRepo(t *testing.T) string {
 	t.Helper()
 	repo := t.TempDir()

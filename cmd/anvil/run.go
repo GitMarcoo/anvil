@@ -82,9 +82,7 @@ func executeRun(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) 
 	}
 
 	logger.Info("starting docker sandbox", "task_id", taskID, "branch", workingBranch, "timeout", cfg.Timeout)
-	if err := runnerClient.Run(ctx, t); err != nil {
-		return fmt.Errorf("run coding agent: %w", err)
-	}
+	agentErr := runnerClient.Run(ctx, t)
 
 	status, err := gitClient.Status(ctx, repositoryPath)
 	if err != nil {
@@ -98,6 +96,13 @@ func executeRun(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) 
 	fmt.Fprintln(os.Stdout, "\nGit status:")
 	fmt.Fprint(os.Stdout, status)
 	printChangeSummary(os.Stdout, changeSummary)
+	if agentErr != nil {
+		if noMeaningfulChanges(changeSummary) {
+			return fmt.Errorf("run coding agent: %w", agentErr)
+		}
+		logger.Warn("coding agent exited with an error after changing the repository; continuing with validation and publish", "error", agentErr)
+		fmt.Fprintf(os.Stderr, "Coding agent exited with an error after changing the repository; continuing with validation and publish: %v\n", agentErr)
+	}
 	if err := handleRepositoryChanges(ctx, cfg, gitClient, repositoryPath, t, changeSummary, &cleanupWorkspace); err != nil {
 		return err
 	}
