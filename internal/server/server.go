@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +35,7 @@ type Server struct {
 	store     SessionStore
 	logger    *slog.Logger
 	token     string
+	uiDir     string
 
 	mu       sync.RWMutex
 	tasks    map[string]*Task
@@ -131,6 +133,13 @@ type PublishSessionResponse struct {
 	ChangedFiles   int    `json:"changedFiles,omitempty"`
 }
 
+type PublicConfig struct {
+	DefaultModel         string `json:"defaultModel"`
+	DefaultTemplate      string `json:"defaultTemplate,omitempty"`
+	DefaultWorkspaceRoot string `json:"defaultWorkspaceRoot,omitempty"`
+	ForgejoConfigured    bool   `json:"forgejoConfigured"`
+}
+
 func New(executor Executor, logger *slog.Logger, token string) *Server {
 	return NewWithSessions(executor, nil, nil, logger, token)
 }
@@ -150,6 +159,10 @@ func (s *Server) SetSessionStore(store SessionStore) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.store = store
+}
+
+func (s *Server) SetUIDir(dir string) {
+	s.uiDir = strings.TrimSpace(dir)
 }
 
 func (s *Server) LoadSessions(ctx context.Context, store SessionStore) error {
@@ -186,6 +199,7 @@ func reconcileSession(session *Session) bool {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /tasks", s.createTask)
+	mux.HandleFunc("GET /tasks", s.listTasks)
 	mux.HandleFunc("GET /tasks/{id}", s.getTask)
 	mux.HandleFunc("POST /sessions", s.createSession)
 	mux.HandleFunc("GET /sessions", s.listSessions)
@@ -193,7 +207,51 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /sessions/{id}/publish", s.publishSession)
 	mux.HandleFunc("DELETE /sessions/{id}", s.deleteSession)
 	mux.HandleFunc("GET /healthz", s.healthz)
+	mux.HandleFunc("GET /config", s.getConfig)
+	mux.HandleFunc("GET /openapi.json", s.openapi)
+	if s.uiDir != "" {
+		mux.Handle("GET /ui/", http.StripPrefix("/ui/", spaFileServer(s.uiDir)))
+		mux.Handle("GET /ui", http.RedirectHandler("/ui/", http.StatusFound))
+	}
 	return s.auth(mux)
+}
+
+func spaFileServer(dir string) http.Handler {
+	files := http.FileServer(http.Dir(dir))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := filepath.Join(dir, filepath.Clean(r.URL.Path))
+		if info, err := os.Stat(path); err == nil && !info.IsDir() {
+			files.ServeHTTP(w, r)
+			return
+		}
+		http.ServeFile(w, r, filepath.Join(dir, "index.html"))
+	})
+}
+
+func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	tasks := make([]*Task, 0, len(s.tasks))
+	for _, task := range s.tasks {
+		tasks = append(tasks, task)
+	}
+	s.mu.RUnlock()
+	writeJSON(w, http.StatusOK, map[string]any{"tasks": tasks})
+}
+
+func (s *Server) getConfig(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, PublicConfig{
+		DefaultModel:         firstEnv("ANVIL_MODEL", config.DefaultModel),
+		DefaultTemplate:      os.Getenv("ANVIL_TEMPLATE"),
+		DefaultWorkspaceRoot: os.Getenv("ANVIL_WORKSPACE_ROOT"),
+		ForgejoConfigured:    os.Getenv("ANVIL_FORGEJO_URL") != "" && os.Getenv("ANVIL_FORGEJO_TOKEN") != "",
+	})
+}
+
+func firstEnv(name string, fallback string) string {
+	if value := strings.TrimSpace(os.Getenv(name)); value != "" {
+		return value
+	}
+	return fallback
 }
 
 func (s *Server) publishSession(w http.ResponseWriter, r *http.Request) {

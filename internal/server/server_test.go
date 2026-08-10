@@ -51,6 +51,26 @@ func TestCreateAndGetTask(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
 	}
+
+	req = httptest.NewRequest(http.MethodGet, "/tasks", nil)
+	w = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), created.ID) {
+		t.Fatalf("list status = %d body = %s", w.Code, w.Body.String())
+	}
+}
+
+func TestConfigAndOpenAPI(t *testing.T) {
+	t.Setenv("ANVIL_MODEL", "openai/gpt-5.5")
+	srv := New(func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error { return nil }, slog.Default(), "")
+	for _, path := range []string{"/config", "/openapi.json"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s status = %d body = %s", path, w.Code, w.Body.String())
+		}
+	}
 }
 
 func TestAuthRequired(t *testing.T) {

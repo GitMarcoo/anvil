@@ -244,6 +244,56 @@ Persisted session records include the repository URL, workspace path, sandbox na
 
 SQLite is intended for the single-runner VM deployment. A future Postgres backend can be added if Anvil needs multiple API servers or distributed runners.
 
+## Web UI
+
+Anvil includes a mobile-friendly React/Vite dashboard under `web/`. Build it and point `anvil serve` at the generated assets:
+
+```bash
+cd web
+pnpm install
+pnpm run build
+cd ..
+anvil serve --ui-dir ./web/dist
+```
+
+For systemd deployments, set:
+
+```text
+ANVIL_UI_DIR=/opt/anvil/src/web/dist
+```
+
+The dashboard is served at `/ui/`. It can create OpenCode web sessions, start automated tasks, list current sessions/tasks, open direct OpenCode session URLs, and publish session changes as pull requests.
+
+## OpenAPI
+
+Anvil exposes a compact OpenAPI document at:
+
+```text
+/openapi.json
+```
+
+The spec is intentionally small for now and covers the public task/session API surface used by the web UI.
+
+## Caddy Reverse Proxy
+
+Use Caddy in front of Anvil for HTTPS and mobile access. Keep raw OpenCode sandbox ports bound to localhost and access them through Anvil/UI links or a future Anvil proxy rather than exposing sandbox ports directly.
+
+Example `Caddyfile`:
+
+```caddyfile
+anvil.example.com {
+  reverse_proxy 127.0.0.1:8080
+}
+```
+
+Then open:
+
+```text
+https://anvil.example.com/ui/
+```
+
+Set `ANVIL_API_TOKEN` and enter that token in the UI. For now, OpenCode web session links still point at the OpenCode server URL known to the browser; a future Anvil reverse-proxy route can remove the remaining tunnel/manual routing need.
+
 ## Security Limitations
 
 - Docker Sandboxes provides microVM isolation with a separate Docker daemon, filesystem, and network.

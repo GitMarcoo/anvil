@@ -51,6 +51,7 @@ func newServeCommand() *cobra.Command {
 				return fmt.Errorf("load sessions: %w", err)
 			}
 			srv.SetSessionStore(sessionStore)
+			srv.SetUIDir(cfg.UIDir)
 			logger.Info("starting api server", "address", cfg.Address)
 			return server.ListenAndServe(cmd.Context(), cfg.Address, srv.Handler())
 		},
@@ -59,6 +60,7 @@ func newServeCommand() *cobra.Command {
 	cmd.Flags().StringVar(&flags.Address, "address", "", "HTTP listen address")
 	cmd.Flags().StringVar(&flags.Token, "api-token", "", "Bearer token required for API requests")
 	cmd.Flags().StringVar(&flags.DBPath, "db-path", "", "SQLite database path for persistent Anvil state")
+	cmd.Flags().StringVar(&flags.UIDir, "ui-dir", "", "Directory containing built Anvil web UI assets")
 	cmd.Flags().BoolVar(&flags.Verbose, "verbose", false, "Enable debug logging")
 	return cmd
 }

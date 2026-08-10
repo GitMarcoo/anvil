@@ -1,0 +1,36 @@
+:root {
+  color: #f6efe7;
+  background: #161311;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; background: radial-gradient(circle at top left, #5f3824 0, transparent 36rem), #161311; }
+main { width: min(1120px, 100%); margin: 0 auto; padding: 24px; }
+header { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; margin: 24px 0; }
+h1 { font-size: clamp(2.2rem, 9vw, 5rem); line-height: .9; margin: 0; letter-spacing: -0.07em; max-width: 760px; }
+h2 { margin: 0 0 16px; }
+.eyebrow { color: #e6a85d; text-transform: uppercase; letter-spacing: .18em; font-weight: 800; font-size: .75rem; }
+.grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+.panel, .card, .notice { background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.12); border-radius: 24px; padding: 18px; box-shadow: 0 24px 80px rgba(0,0,0,.24); backdrop-filter: blur(18px); }
+.token { margin-bottom: 16px; }
+label { display: block; color: #cab8a4; font-size: .85rem; margin-bottom: 8px; }
+input, textarea { width: 100%; border: 1px solid rgba(255,255,255,.16); background: rgba(0,0,0,.28); color: #fffaf3; border-radius: 16px; padding: 13px 14px; font: inherit; outline: none; }
+textarea { min-height: 108px; resize: vertical; }
+button, .button { display: inline-flex; justify-content: center; align-items: center; border: 0; border-radius: 999px; background: #f0a65a; color: #1b120b; padding: 12px 16px; font-weight: 800; text-decoration: none; cursor: pointer; margin-top: 14px; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 14px; }
+.card p { color: #d2c3b6; overflow-wrap: anywhere; }
+.row, .actions { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
+.actions { justify-content: flex-start; flex-wrap: wrap; }
+.pill { border: 1px solid rgba(255,255,255,.16); color: #f6efe7; border-radius: 999px; padding: 6px 10px; font-size: .78rem; white-space: nowrap; background: rgba(255,255,255,.06); }
+.pill.ok { color: #9cf0bc; }
+.pill.warn, .error { color: #ffbd90; }
+.notice { margin: 16px 0; color: #f7d29f; }
+
+@media (max-width: 760px) {
+  main { padding: 16px; }
+  header, .grid { display: block; }
+  header .pill { display: inline-flex; margin-top: 16px; }
+  .panel { margin-bottom: 14px; }
+}
