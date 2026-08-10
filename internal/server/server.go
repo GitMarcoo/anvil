@@ -24,7 +24,7 @@ import (
 
 type Executor func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error
 type SessionCreator func(ctx context.Context, req CreateSessionRequest, id string, logger *slog.Logger) (*Session, error)
-type SessionRemover func(ctx context.Context, id string, logger *slog.Logger) error
+type SessionRemover func(ctx context.Context, session *Session, logger *slog.Logger) error
 type SessionPublisher func(ctx context.Context, session *Session, req PublishSessionRequest, logger *slog.Logger) (PublishSessionResponse, error)
 
 type SessionStore interface {
@@ -232,6 +232,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /sessions/{id}", s.deleteSession)
 	mux.HandleFunc("/opencode/{id}", s.proxyOpenCode)
 	mux.HandleFunc("/opencode/{id}/{path...}", s.proxyOpenCode)
+	for _, path := range openCodeRootProxyPaths() {
+		mux.HandleFunc(path, s.proxyOpenCodeFromReferer)
+	}
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("GET /config", s.getConfig)
 	mux.HandleFunc("GET /openapi.json", s.openapi)
@@ -242,8 +245,53 @@ func (s *Server) Handler() http.Handler {
 	return s.auth(mux)
 }
 
+func openCodeRootProxyPaths() []string {
+	return []string{
+		"/agent", "/agent/",
+		"/api", "/api/",
+		"/command", "/command/",
+		"/event", "/event/",
+		"/file", "/file/",
+		"/find", "/find/",
+		"/global", "/global/",
+		"/lsp", "/lsp/",
+		"/mcp", "/mcp/",
+		"/path", "/path/",
+		"/project", "/project/",
+		"/provider", "/provider/",
+		"/session", "/session/",
+		"/tui", "/tui/",
+		"/vcs", "/vcs/",
+	}
+}
+
+func (s *Server) proxyOpenCodeFromReferer(w http.ResponseWriter, r *http.Request) {
+	id := openCodeSessionIDFromReferer(r.Header.Get("Referer"))
+	if id == "" {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	s.proxyOpenCodeWithID(w, r, id, "/opencode/"+id)
+}
+
+func openCodeSessionIDFromReferer(referer string) string {
+	parsed, err := url.Parse(referer)
+	if err != nil {
+		return ""
+	}
+	parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
+	if len(parts) < 2 || parts[0] != "opencode" {
+		return ""
+	}
+	return parts[1]
+}
+
 func (s *Server) proxyOpenCode(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	s.proxyOpenCodeWithID(w, r, id, "/opencode/"+id)
+}
+
+func (s *Server) proxyOpenCodeWithID(w http.ResponseWriter, r *http.Request, id string, prefix string) {
 	s.mu.RLock()
 	session := s.sessions[id]
 	s.mu.RUnlock()
@@ -256,7 +304,6 @@ func (s *Server) proxyOpenCode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "invalid opencode web url")
 		return
 	}
-	prefix := "/opencode/" + id
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	originalDirector := proxy.Director
 	proxy.Director = func(req *http.Request) {
@@ -339,6 +386,10 @@ func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getConfig(w http.ResponseWriter, r *http.Request) {
+	if id := openCodeSessionIDFromReferer(r.Header.Get("Referer")); id != "" {
+		s.proxyOpenCodeWithID(w, r, id, "/opencode/"+id)
+		return
+	}
 	writeJSON(w, http.StatusOK, PublicConfig{
 		DefaultModel:         firstEnv("ANVIL_MODEL", config.DefaultModel),
 		DefaultTemplate:      os.Getenv("ANVIL_TEMPLATE"),
@@ -439,7 +490,7 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.remover != nil {
-		if err := s.remover(r.Context(), id, s.logger.With("session_id", id)); err != nil {
+		if err := s.remover(r.Context(), session, s.logger.With("session_id", id)); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -646,6 +697,10 @@ func (s *Server) auth(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		if isOpenCodeRootProxyRequest(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if s.token != "" {
 			got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 			if got == "" || got != s.token {
@@ -655,6 +710,19 @@ func (s *Server) auth(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func isOpenCodeRootProxyRequest(r *http.Request) bool {
+	if openCodeSessionIDFromReferer(r.Header.Get("Referer")) == "" {
+		return false
+	}
+	path := r.URL.Path
+	for _, prefix := range []string{"/agent", "/api", "/command", "/config", "/event", "/file", "/find", "/global", "/lsp", "/mcp", "/path", "/project", "/provider", "/session", "/tui", "/vcs"} {
+		if path == prefix || strings.HasPrefix(path, prefix+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {

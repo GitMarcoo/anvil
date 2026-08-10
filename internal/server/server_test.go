@@ -111,8 +111,8 @@ func TestCreateGetAndDeleteSession(t *testing.T) {
 			createCh <- id
 			return &Session{ID: id, Status: "running", Mode: "opencode-tui", RepositoryURL: req.RepositoryURL, WorkspacePath: "/workspace/repo", Sandbox: sandboxInfo(id, req.PublishPorts)}, nil
 		},
-		func(ctx context.Context, id string, logger *slog.Logger) error {
-			removeCh <- id
+		func(ctx context.Context, session *Session, logger *slog.Logger) error {
+			removeCh <- session.ID
 			return nil
 		},
 		slog.Default(),

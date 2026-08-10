@@ -140,6 +140,17 @@ function App() {
     }
   }
 
+  async function deleteSession(id: string) {
+    if (!confirm("Delete this session, sandbox, and workspace?")) return;
+    setBusy(true);
+    try {
+      await request(`/sessions/${id}`, { method: "DELETE" });
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function sessionUrl(session: Session) {
     const id = session.sandbox?.openCodeSessionId;
     if (!id) return session.sandbox?.webURL || "#";
@@ -210,6 +221,7 @@ function App() {
               <div className="actions">
                 {session.sandbox?.openCodeSessionId && <a className="button" href={sessionUrl(session)} target="_blank">Open</a>}
                 <button disabled={busy || session.status !== "running"} onClick={() => void publishSession(session.id)}>Publish PR</button>
+                <button className="danger-button" disabled={busy} onClick={() => void deleteSession(session.id)}>Delete</button>
               </div>
             </article>
           ))}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"anvil/internal/config"
@@ -92,9 +93,17 @@ func createSession(ctx context.Context, req server.CreateSessionRequest, id stri
 	return &server.Session{ID: id, Status: "running", Mode: mode, RepositoryURL: req.RepositoryURL, WorkspacePath: repositoryPath, Sandbox: sessionSandboxInfo(id, ports, webURL, openCodeSessionID)}, nil
 }
 
-func removeSession(ctx context.Context, id string, logger *slog.Logger) error {
+func removeSession(ctx context.Context, session *server.Session, logger *slog.Logger) error {
 	sbx := sandbox.NewSBX(os.Stdout, os.Stderr)
-	return sbx.Remove(ctx, id)
+	if err := sbx.Remove(ctx, session.ID); err != nil {
+		logger.Warn("remove session sandbox", "error", err)
+	}
+	if session.WorkspacePath != "" {
+		if err := os.RemoveAll(filepath.Dir(session.WorkspacePath)); err != nil {
+			return fmt.Errorf("remove session workspace: %w", err)
+		}
+	}
+	return nil
 }
 
 func restoreOpenCodeWebSessions(ctx context.Context, srv *server.Server, logger *slog.Logger) {
@@ -102,6 +111,10 @@ func restoreOpenCodeWebSessions(ctx context.Context, srv *server.Server, logger 
 		if session.Status != "running" || session.Mode != "opencode-web" || session.WorkspacePath == "" {
 			continue
 		}
+		srv.UpdateSession(session.ID, func(current *server.Session) {
+			current.Status = "restoring"
+			current.Error = ""
+		})
 		go restoreOpenCodeWebSession(ctx, srv, session, logger.With("session_id", session.ID))
 	}
 }
@@ -122,12 +135,22 @@ func restoreOpenCodeWebSession(ctx context.Context, srv *server.Server, session 
 	hostPort, err := sbx.PublishedHostPort(ctx, session.ID, "4096")
 	if err != nil {
 		logger.Warn("restore opencode web port", "error", err)
+		srv.UpdateSession(session.ID, func(current *server.Session) {
+			current.Status = "stale"
+			current.Error = "restore opencode web port: " + err.Error()
+		})
 		return
 	}
 	if hostPort == "" {
+		srv.UpdateSession(session.ID, func(current *server.Session) {
+			current.Status = "stale"
+			current.Error = "restore opencode web port: no published port"
+		})
 		return
 	}
 	srv.UpdateSession(session.ID, func(current *server.Session) {
+		current.Status = "running"
+		current.Error = ""
 		if current.Sandbox == nil {
 			current.Sandbox = sessionSandboxInfo(current.ID, []string{"4096"}, "", "")
 		}

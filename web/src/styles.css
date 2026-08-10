@@ -23,6 +23,7 @@ input, textarea { width: 100%; border: 1px solid rgba(255,255,255,.16); backgrou
 textarea { min-height: 108px; resize: vertical; }
 button, .button { display: inline-flex; justify-content: center; align-items: center; border: 0; border-radius: 999px; background: #f0a65a; color: #1b120b; padding: 12px 16px; font-weight: 800; text-decoration: none; cursor: pointer; margin-top: 14px; }
 button:disabled { opacity: .5; cursor: not-allowed; }
+.danger-button { background: #47241d; color: #ffbd90; border: 1px solid rgba(255,189,144,.35); }
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 14px; }
 .card p { color: #d2c3b6; overflow-wrap: anywhere; }
 .row, .actions { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
