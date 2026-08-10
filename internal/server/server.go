@@ -249,6 +249,7 @@ func openCodeRootProxyPaths() []string {
 	return []string{
 		"/agent", "/agent/",
 		"/api", "/api/",
+		"/assets", "/assets/",
 		"/command", "/command/",
 		"/event", "/event/",
 		"/file", "/file/",
@@ -304,6 +305,12 @@ func (s *Server) proxyOpenCodeWithID(w http.ResponseWriter, r *http.Request, id 
 		writeError(w, http.StatusInternalServerError, "invalid opencode web url")
 		return
 	}
+	if isOpenCodeRootRequest(r.URL.Path, prefix) && session.Sandbox.OpenCodeSessionID != "" {
+		serverURL := publicURL(r, prefix)
+		encodedServer := base64.StdEncoding.EncodeToString([]byte(serverURL))
+		http.Redirect(w, r, prefix+"/server/"+encodedServer+"/session/"+session.Sandbox.OpenCodeSessionID, http.StatusFound)
+		return
+	}
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	originalDirector := proxy.Director
 	proxy.Director = func(req *http.Request) {
@@ -343,13 +350,12 @@ func rewriteOpenCodeHTML(body []byte, prefix string, r *http.Request) []byte {
 	for old, next := range replacements {
 		body = bytes.ReplaceAll(body, []byte(old), []byte(next))
 	}
-	serverURL := publicURL(r, prefix)
-	encodedServer := base64.StdEncoding.EncodeToString([]byte(serverURL))
-	route := prefix + "/server/" + encodedServer
-	if !bytes.Contains(body, []byte(route)) {
-		body = bytes.Replace(body, []byte(`<div id="root"`), []byte(`<script>history.replaceState(null,"","`+route+`")</script><div id="root"`), 1)
-	}
 	return body
+}
+
+func isOpenCodeRootRequest(path string, prefix string) bool {
+	trimmed := strings.TrimPrefix(path, prefix)
+	return trimmed == "" || trimmed == "/"
 }
 
 func publicURL(r *http.Request, prefix string) string {
