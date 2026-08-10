@@ -88,19 +88,30 @@ func (s *SBX) CreateSession(ctx context.Context, spec SessionSpec) error {
 	return nil
 }
 
-func (s *SBX) StartOpenCodeWeb(ctx context.Context, id string, workspacePath string, port string) error {
+func (s *SBX) StartOpenCodeWeb(ctx context.Context, id string, workspacePath string, model string, port string) error {
 	if port == "" {
 		port = "4096"
 	}
 	cmd := exec.CommandContext(ctx, "sbx", "exec", Name(id), "--", "sh", "-lc", "cd "+shellQuote(workspacePath)+" && exec opencode web --hostname 0.0.0.0 --port "+shellQuote(port))
 	cmd.Stdout = s.stdout
 	cmd.Stderr = s.stderr
-	cmd.Env = os.Environ()
+	cmd.Env = append(os.Environ(), openCodeConfigEnv(model))
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start opencode web: %w", err)
 	}
 	go func() { _ = cmd.Wait() }()
 	return nil
+}
+
+func openCodeConfigEnv(model string) string {
+	if strings.TrimSpace(model) == "" {
+		return "OPENCODE_CONFIG_CONTENT={}"
+	}
+	content, err := json.Marshal(map[string]string{"model": model, "small_model": model})
+	if err != nil {
+		return "OPENCODE_CONFIG_CONTENT={}"
+	}
+	return "OPENCODE_CONFIG_CONTENT=" + string(content)
 }
 
 func shellQuote(value string) string {

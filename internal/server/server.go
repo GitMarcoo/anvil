@@ -69,6 +69,7 @@ type CreateSessionRequest struct {
 	RepositoryURL string   `json:"repo"`
 	BaseBranch    string   `json:"baseBranch,omitempty"`
 	Template      string   `json:"template,omitempty"`
+	Model         string   `json:"model,omitempty"`
 	Mode          string   `json:"mode,omitempty"`
 	Agent         string   `json:"agent,omitempty"`
 	WorkspaceRoot string   `json:"workspaceRoot,omitempty"`

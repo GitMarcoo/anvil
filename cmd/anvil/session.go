@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	"anvil/internal/config"
 	gitpkg "anvil/internal/git"
 	"anvil/internal/sandbox"
 	"anvil/internal/server"
@@ -71,7 +72,14 @@ func createSession(ctx context.Context, req server.CreateSessionRequest, id stri
 	webURL := ""
 	openCodeSessionID := ""
 	if mode == "opencode-web" {
-		if err := sbx.StartOpenCodeWeb(ctx, id, repositoryPath, "4096"); err != nil {
+		model := strings.TrimSpace(req.Model)
+		if model == "" {
+			model = strings.TrimSpace(os.Getenv("ANVIL_MODEL"))
+		}
+		if model == "" {
+			model = config.DefaultModel
+		}
+		if err := sbx.StartOpenCodeWeb(ctx, id, repositoryPath, model, "4096"); err != nil {
 			return nil, err
 		}
 		hostPort, err := sbx.PublishedHostPort(ctx, id, "4096")
