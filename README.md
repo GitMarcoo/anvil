@@ -206,7 +206,7 @@ Use a dedicated Git/Forgejo bot account or deploy key with the minimum repositor
 This milestone assumes Docker Sandboxes supports the OpenCode agent and invokes it through `sbx` as:
 
 ```bash
-sbx run --name <task-sandbox> [--template <template-image>] opencode <repository-path> -- run --model <configured-model> <prompt>
+sbx run --name <task-sandbox> [--template <template-image>] opencode <repository-path> -- run --auto --model <configured-model> <prompt>
 ```
 
 Docker Sandboxes runs the agent inside an isolated microVM sandbox with its own Docker daemon, filesystem, and network.
@@ -229,9 +229,10 @@ Build and publish or load the template with Docker Sandboxes, then pass it to An
 ## Failure Recovery
 
 - If validation fails, Anvil does not stage, commit, push, or create a PR.
+- If the coding agent exits with an error but leaves meaningful repository changes, Anvil logs a warning and continues with validation, commit, push, and PR creation.
 - If commit succeeds but push fails, Anvil preserves the workspace and prints the branch and commit SHA.
 - If push succeeds but pull-request creation fails, Anvil preserves the workspace and prints the branch and commit.
-- Use `--keep-workspace` during rollout to inspect failed runs.
+- Use `--keep-workspace` during rollout to inspect failed runs. Use both `--keep-workspace` and `--keep-sandbox` when you need to enter the sandbox after a failure.
 
 ## Security Limitations
 
@@ -246,6 +247,8 @@ Build and publish or load the template with Docker Sandboxes, then pass it to An
 - Sign in with `sbx login`.
 - Confirm OpenCode sandboxes work manually with `sbx run opencode <repo>`.
 - If a task times out, retry with a longer `--timeout` and `--keep-workspace` for inspection.
+- Docker Sandboxes may report `ERROR: inspect exec: context deadline exceeded` even when the agent created useful repository changes. Check `git status` in the workspace. If changes exist, Anvil treats the agent error as non-fatal and continues with validation and publishing.
+- If you keep a sandbox for debugging, keep the workspace too. A sandbox whose host workspace was deleted cannot be entered and should be removed with `sbx rm --force <sandbox>`.
 
 ## Planned Work
 
