@@ -44,12 +44,13 @@ type Task struct {
 }
 
 type Sandbox struct {
-	Name           string   `json:"name"`
-	SSHHost        string   `json:"sshHost"`
-	AttachCommand  string   `json:"attachCommand"`
-	ShellCommand   string   `json:"shellCommand"`
-	WebURL         string   `json:"webURL,omitempty"`
-	PublishedPorts []string `json:"publishedPorts,omitempty"`
+	Name              string   `json:"name"`
+	SSHHost           string   `json:"sshHost"`
+	AttachCommand     string   `json:"attachCommand"`
+	ShellCommand      string   `json:"shellCommand"`
+	WebURL            string   `json:"webURL,omitempty"`
+	OpenCodeSessionID string   `json:"openCodeSessionId,omitempty"`
+	PublishedPorts    []string `json:"publishedPorts,omitempty"`
 }
 
 type Session struct {

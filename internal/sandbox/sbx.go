@@ -1,14 +1,18 @@
 package sandbox
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"regexp"
 	"strings"
+	"time"
 )
 
 const sbxOpenCodeAgent = "opencode"
@@ -114,6 +118,71 @@ func (s *SBX) PublishedHostPort(ctx context.Context, id string, sandboxPort stri
 		return "", fmt.Errorf("list docker sandbox ports: %w", err)
 	}
 	return parsePublishedHostPort(string(out), sandboxPort), nil
+}
+
+func (s *SBX) CreateOpenCodeSession(ctx context.Context, hostPort string, title string) (string, error) {
+	if hostPort == "" {
+		return "", nil
+	}
+	baseURL := "http://127.0.0.1:" + hostPort
+	client := &http.Client{Timeout: 2 * time.Second}
+	if err := waitForOpenCodeWeb(ctx, client, baseURL); err != nil {
+		return "", err
+	}
+	body, err := json.Marshal(map[string]string{"title": title})
+	if err != nil {
+		return "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/session", bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("create opencode web session: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("create opencode web session: status %s", resp.Status)
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
+		return "", fmt.Errorf("decode opencode web session: %w", err)
+	}
+	return created.ID, nil
+}
+
+func waitForOpenCodeWeb(ctx context.Context, client *http.Client, baseURL string) error {
+	deadline := time.Now().Add(15 * time.Second)
+	var lastErr error
+	for time.Now().Before(deadline) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/global/health", nil)
+		if err != nil {
+			return err
+		}
+		resp, err := client.Do(req)
+		if err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+				return nil
+			}
+			lastErr = fmt.Errorf("status %s", resp.Status)
+		} else {
+			lastErr = err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+	if lastErr != nil {
+		return fmt.Errorf("wait for opencode web: %w", lastErr)
+	}
+	return fmt.Errorf("wait for opencode web: timed out")
 }
 
 func parsePublishedHostPort(output string, sandboxPort string) string {

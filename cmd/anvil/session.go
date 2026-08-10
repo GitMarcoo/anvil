@@ -69,6 +69,7 @@ func createSession(ctx context.Context, req server.CreateSessionRequest, id stri
 		return nil, err
 	}
 	webURL := ""
+	openCodeSessionID := ""
 	if mode == "opencode-web" {
 		if err := sbx.StartOpenCodeWeb(ctx, id, repositoryPath, "4096"); err != nil {
 			return nil, err
@@ -79,10 +80,14 @@ func createSession(ctx context.Context, req server.CreateSessionRequest, id stri
 		}
 		if hostPort != "" {
 			webURL = "http://localhost:" + hostPort
+			openCodeSessionID, err = sbx.CreateOpenCodeSession(ctx, hostPort, "Anvil session "+id)
+			if err != nil {
+				logger.Warn("create opencode web session", "error", err)
+			}
 		}
 	}
 	cleanupWorkspace = false
-	return &server.Session{ID: id, Status: "running", Mode: mode, RepositoryURL: req.RepositoryURL, WorkspacePath: repositoryPath, Sandbox: sessionSandboxInfo(id, ports, webURL)}, nil
+	return &server.Session{ID: id, Status: "running", Mode: mode, RepositoryURL: req.RepositoryURL, WorkspacePath: repositoryPath, Sandbox: sessionSandboxInfo(id, ports, webURL, openCodeSessionID)}, nil
 }
 
 func removeSession(ctx context.Context, id string, logger *slog.Logger) error {
@@ -115,14 +120,15 @@ func hasSandboxPort(ports []string, sandboxPort string) bool {
 	return false
 }
 
-func sessionSandboxInfo(id string, ports []string, webURL string) *server.Sandbox {
+func sessionSandboxInfo(id string, ports []string, webURL string, openCodeSessionID string) *server.Sandbox {
 	name := sandbox.Name(id)
 	return &server.Sandbox{
-		Name:           name,
-		SSHHost:        name + ".sbx",
-		AttachCommand:  "sbx run --name " + name,
-		ShellCommand:   "sbx exec -it " + name + " bash",
-		WebURL:         webURL,
-		PublishedPorts: ports,
+		Name:              name,
+		SSHHost:           name + ".sbx",
+		AttachCommand:     "sbx run --name " + name,
+		ShellCommand:      "sbx exec -it " + name + " bash",
+		WebURL:            webURL,
+		OpenCodeSessionID: openCodeSessionID,
+		PublishedPorts:    ports,
 	}
 }
