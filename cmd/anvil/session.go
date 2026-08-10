@@ -65,7 +65,7 @@ func createSession(ctx context.Context, req server.CreateSessionRequest, id stri
 		ports = append(ports, "4096")
 	}
 	sbx := sandbox.NewSBX(os.Stdout, os.Stderr)
-	if err := sbx.CreateSession(ctx, sandbox.SessionSpec{ID: id, Agent: agent, AgentArgs: sessionAgentArgs(mode, agent), Template: req.Template, WorkspacePath: repositoryPath, PublishPorts: ports}); err != nil {
+	if err := sbx.CreateSession(ctx, sandbox.SessionSpec{ID: id, Agent: agent, Template: req.Template, WorkspacePath: repositoryPath, PublishPorts: ports}); err != nil {
 		return nil, err
 	}
 	webURL := ""
@@ -103,18 +103,6 @@ func sessionAgent(mode, agent string) (string, error) {
 		return "shell", nil
 	default:
 		return "", fmt.Errorf("unsupported session mode %q", mode)
-	}
-}
-
-func sessionAgentArgs(mode, agent string) []string {
-	if agent != "" && agent != "opencode" {
-		return nil
-	}
-	switch mode {
-	case "opencode-tui", "opencode-web":
-		return []string{"--auto"}
-	default:
-		return nil
 	}
 }
 

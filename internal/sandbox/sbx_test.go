@@ -49,16 +49,3 @@ func TestBuildSBXRunArgsWithPublishPorts(t *testing.T) {
 		t.Fatalf("args = %#v, want %#v", got, want)
 	}
 }
-
-func TestBuildSBXCreateSessionArgsPassesAgentArgs(t *testing.T) {
-	spec := SessionSpec{
-		ID:            "session-1",
-		WorkspacePath: "/repo",
-		AgentArgs:     []string{"--auto"},
-	}
-	want := []string{"create", "--name", "anvil-session-1", "opencode", "/repo", "--", "--auto"}
-	got := buildSBXCreateSessionArgs(Name(spec.ID), spec, "opencode")
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("args = %#v, want %#v", got, want)
-	}
-}
