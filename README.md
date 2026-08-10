@@ -150,6 +150,7 @@ curl -X POST http://localhost:8080/sessions \
 - `--model`: OpenCode model used for execution. Default `opencode/deepseek-v4-flash-free`.
 - `--timeout`: maximum task duration. Default `30m`.
 - `--workspace-root`: parent directory for task workspaces. Default OS temp directory.
+- `--db-path`: SQLite database path for persistent Anvil state. Default `/var/lib/anvil/anvil.db`.
 - `--keep-workspace`: preserve workspace after execution.
 - `--verbose`: enable debug logging.
 - `--validation-command`: required validation command; may be supplied multiple times. Parsed into program and arguments, not executed through `sh -c`.
@@ -170,6 +171,7 @@ Configuration precedence is CLI flags, then environment variables, then defaults
 - `ANVIL_TEMPLATE`: default Docker Sandboxes template image.
 - `ANVIL_TIMEOUT`: default timeout, such as `45m`.
 - `ANVIL_WORKSPACE_ROOT`: default workspace parent directory.
+- `ANVIL_DB_PATH`: SQLite database path for persistent Anvil state.
 - `ANVIL_AUTHOR_NAME`: default commit author name.
 - `ANVIL_AUTHOR_EMAIL`: default commit author email.
 - `ANVIL_FORGE_PROVIDER`: default forge provider. Currently only `forgejo` is supported.
@@ -233,6 +235,14 @@ Build and publish or load the template with Docker Sandboxes, then pass it to An
 - If commit succeeds but push fails, Anvil preserves the workspace and prints the branch and commit SHA.
 - If push succeeds but pull-request creation fails, Anvil preserves the workspace and prints the branch and commit.
 - Use `--keep-workspace` during rollout to inspect failed runs. Use both `--keep-workspace` and `--keep-sandbox` when you need to enter the sandbox after a failure.
+
+## Persistent State
+
+`anvil serve` stores session metadata in SQLite so running sessions remain visible after an Anvil restart. The default database path is `/var/lib/anvil/anvil.db`; override it with `--db-path` or `ANVIL_DB_PATH`.
+
+Persisted session records include the repository URL, workspace path, sandbox name, web URL, OpenCode session ID, published ports, status, timestamps, and errors. On startup, Anvil reloads these sessions. If a session was marked running but its workspace path no longer exists, Anvil marks it `stale` instead of silently dropping it.
+
+SQLite is intended for the single-runner VM deployment. A future Postgres backend can be added if Anvil needs multiple API servers or distributed runners.
 
 ## Security Limitations
 

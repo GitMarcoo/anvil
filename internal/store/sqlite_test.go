@@ -1,0 +1,56 @@
+package store
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"anvil/internal/server"
+)
+
+func TestSQLiteSessionRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "anvil.db")
+	store, err := OpenSQLite(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	createdAt := time.Date(2026, 8, 10, 21, 0, 0, 0, time.UTC)
+	session := &server.Session{
+		ID:            "session-1",
+		Status:        "running",
+		Mode:          "opencode-web",
+		RepositoryURL: "ssh://git@example.com/owner/repo.git",
+		WorkspacePath: "/var/lib/anvil/workspaces/anvil-session-1/repo",
+		Sandbox: &server.Sandbox{
+			Name:              "anvil-session-1",
+			SSHHost:           "anvil-session-1.sbx",
+			AttachCommand:     "sbx run --name anvil-session-1",
+			ShellCommand:      "sbx exec -it anvil-session-1 bash",
+			WebURL:            "http://localhost:32768",
+			OpenCodeSessionID: "ses_123",
+			PublishedPorts:    []string{"4096"},
+		},
+		CreatedAt: createdAt,
+	}
+	if err := store.SaveSession(context.Background(), session); err != nil {
+		t.Fatal(err)
+	}
+
+	loaded, err := store.LoadSessions(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded) != 1 {
+		t.Fatalf("loaded sessions = %d, want 1", len(loaded))
+	}
+	got := loaded[0]
+	if got.ID != session.ID || got.Status != session.Status || got.WorkspacePath != session.WorkspacePath {
+		t.Fatalf("loaded session = %+v", got)
+	}
+	if got.Sandbox == nil || got.Sandbox.WebURL != session.Sandbox.WebURL || got.Sandbox.OpenCodeSessionID != session.Sandbox.OpenCodeSessionID || len(got.Sandbox.PublishedPorts) != 1 {
+		t.Fatalf("loaded sandbox = %+v", got.Sandbox)
+	}
+}

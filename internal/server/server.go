@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -18,13 +19,21 @@ import (
 type Executor func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error
 type SessionCreator func(ctx context.Context, req CreateSessionRequest, id string, logger *slog.Logger) (*Session, error)
 type SessionRemover func(ctx context.Context, id string, logger *slog.Logger) error
+type SessionPublisher func(ctx context.Context, session *Session, req PublishSessionRequest, logger *slog.Logger) (PublishSessionResponse, error)
+
+type SessionStore interface {
+	LoadSessions(ctx context.Context) ([]*Session, error)
+	SaveSession(ctx context.Context, session *Session) error
+}
 
 type Server struct {
-	executor Executor
-	creator  SessionCreator
-	remover  SessionRemover
-	logger   *slog.Logger
-	token    string
+	executor  Executor
+	creator   SessionCreator
+	remover   SessionRemover
+	publisher SessionPublisher
+	store     SessionStore
+	logger    *slog.Logger
+	token     string
 
 	mu       sync.RWMutex
 	tasks    map[string]*Task
@@ -100,15 +109,78 @@ type CreateTaskRequest struct {
 	AuthorEmail        string   `json:"authorEmail,omitempty"`
 }
 
+type PublishSessionRequest struct {
+	BaseBranch         string   `json:"baseBranch,omitempty"`
+	ValidationCommands []string `json:"validationCommands,omitempty"`
+	CommitMessage      string   `json:"commitMessage,omitempty"`
+	CreatePR           bool     `json:"createPR,omitempty"`
+	ForgeProvider      string   `json:"forgeProvider,omitempty"`
+	ForgejoURL         string   `json:"forgejoURL,omitempty"`
+	ForgejoToken       string   `json:"forgejoToken,omitempty"`
+	PRReviewers        []string `json:"prReviewers,omitempty"`
+	AuthorName         string   `json:"authorName,omitempty"`
+	AuthorEmail        string   `json:"authorEmail,omitempty"`
+}
+
+type PublishSessionResponse struct {
+	SessionID      string `json:"sessionId"`
+	Status         string `json:"status"`
+	Branch         string `json:"branch,omitempty"`
+	Commit         string `json:"commit,omitempty"`
+	PullRequestURL string `json:"pullRequestUrl,omitempty"`
+	ChangedFiles   int    `json:"changedFiles,omitempty"`
+}
+
 func New(executor Executor, logger *slog.Logger, token string) *Server {
 	return NewWithSessions(executor, nil, nil, logger, token)
 }
 
 func NewWithSessions(executor Executor, creator SessionCreator, remover SessionRemover, logger *slog.Logger, token string) *Server {
+	return NewWithSessionPublisher(executor, creator, remover, nil, logger, token)
+}
+
+func NewWithSessionPublisher(executor Executor, creator SessionCreator, remover SessionRemover, publisher SessionPublisher, logger *slog.Logger, token string) *Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Server{executor: executor, creator: creator, remover: remover, logger: logger, token: token, tasks: map[string]*Task{}, sessions: map[string]*Session{}, runs: make(chan struct{}, 1)}
+	return &Server{executor: executor, creator: creator, remover: remover, publisher: publisher, logger: logger, token: token, tasks: map[string]*Task{}, sessions: map[string]*Session{}, runs: make(chan struct{}, 1)}
+}
+
+func (s *Server) SetSessionStore(store SessionStore) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.store = store
+}
+
+func (s *Server) LoadSessions(ctx context.Context, store SessionStore) error {
+	sessions, err := store.LoadSessions(ctx)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, session := range sessions {
+		if reconcileSession(session) {
+			if err := store.SaveSession(ctx, session); err != nil {
+				return err
+			}
+		}
+		s.sessions[session.ID] = session
+	}
+	return nil
+}
+
+func reconcileSession(session *Session) bool {
+	if session == nil || (session.Status != "running" && session.Status != "creating") || session.WorkspacePath == "" {
+		return false
+	}
+	if _, err := os.Stat(session.WorkspacePath); err != nil {
+		session.Status = "stale"
+		session.Error = "workspace no longer exists"
+		session.EndedAt = time.Now().UTC()
+		return true
+	}
+	return false
 }
 
 func (s *Server) Handler() http.Handler {
@@ -118,9 +190,42 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /sessions", s.createSession)
 	mux.HandleFunc("GET /sessions", s.listSessions)
 	mux.HandleFunc("GET /sessions/{id}", s.getSession)
+	mux.HandleFunc("POST /sessions/{id}/publish", s.publishSession)
 	mux.HandleFunc("DELETE /sessions/{id}", s.deleteSession)
 	mux.HandleFunc("GET /healthz", s.healthz)
 	return s.auth(mux)
+}
+
+func (s *Server) publishSession(w http.ResponseWriter, r *http.Request) {
+	if s.publisher == nil {
+		writeError(w, http.StatusNotImplemented, "session publishing is not configured")
+		return
+	}
+	id := r.PathValue("id")
+	s.mu.RLock()
+	session := s.sessions[id]
+	s.mu.RUnlock()
+	if session == nil {
+		writeError(w, http.StatusNotFound, "session not found")
+		return
+	}
+	if session.Status != "running" {
+		writeError(w, http.StatusConflict, "session is not running")
+		return
+	}
+	var req PublishSessionRequest
+	if r.Body != nil {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid json")
+			return
+		}
+	}
+	result, err := s.publisher(r.Context(), session, req, s.logger.With("session_id", id))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
@@ -339,6 +444,7 @@ func (s *Server) setSession(session *Session) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sessions[session.ID] = session
+	s.saveSessionLocked(session)
 }
 
 func (s *Server) updateSession(id string, fn func(*Session)) {
@@ -346,6 +452,21 @@ func (s *Server) updateSession(id string, fn func(*Session)) {
 	defer s.mu.Unlock()
 	if session := s.sessions[id]; session != nil {
 		fn(session)
+		s.saveSessionLocked(session)
+	}
+}
+
+func (s *Server) saveSessionLocked(session *Session) {
+	if s.store == nil || session == nil {
+		return
+	}
+	copy := *session
+	if session.Sandbox != nil {
+		sandbox := *session.Sandbox
+		copy.Sandbox = &sandbox
+	}
+	if err := s.store.SaveSession(context.Background(), &copy); err != nil {
+		s.logger.Warn("save session", "session_id", copy.ID, "error", err)
 	}
 }
 

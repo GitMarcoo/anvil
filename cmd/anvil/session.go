@@ -11,6 +11,7 @@ import (
 	gitpkg "anvil/internal/git"
 	"anvil/internal/sandbox"
 	"anvil/internal/server"
+	taskpkg "anvil/internal/task"
 	"anvil/internal/workspace"
 )
 
@@ -101,6 +102,66 @@ func createSession(ctx context.Context, req server.CreateSessionRequest, id stri
 func removeSession(ctx context.Context, id string, logger *slog.Logger) error {
 	sbx := sandbox.NewSBX(os.Stdout, os.Stderr)
 	return sbx.Remove(ctx, id)
+}
+
+func publishSession(ctx context.Context, session *server.Session, req server.PublishSessionRequest, logger *slog.Logger) (server.PublishSessionResponse, error) {
+	if session.WorkspacePath == "" {
+		return server.PublishSessionResponse{}, fmt.Errorf("session workspace is not available")
+	}
+	cfg, err := config.LoadRunConfig(config.RunFlags{
+		TaskID:             "session-" + session.ID,
+		RepositoryURL:      session.RepositoryURL,
+		Task:               "Publish interactive Anvil session " + session.ID,
+		BaseBranch:         req.BaseBranch,
+		ValidationCommands: req.ValidationCommands,
+		CommitMessage:      req.CommitMessage,
+		CreatePR:           req.CreatePR,
+		ForgeProvider:      req.ForgeProvider,
+		ForgejoURL:         req.ForgejoURL,
+		ForgejoToken:       req.ForgejoToken,
+		PRReviewers:        req.PRReviewers,
+		AuthorName:         req.AuthorName,
+		AuthorEmail:        req.AuthorEmail,
+	})
+	if err != nil {
+		return server.PublishSessionResponse{}, err
+	}
+
+	gitClient := gitpkg.NewClient()
+	baseBranch := cfg.BaseBranch
+	if baseBranch == "" {
+		baseBranch, err = gitClient.DetectDefaultBranch(ctx, session.WorkspacePath)
+		if err != nil {
+			return server.PublishSessionResponse{}, fmt.Errorf("detect default branch: %w", err)
+		}
+	}
+	if err := gitClient.Checkout(ctx, session.WorkspacePath, baseBranch); err != nil {
+		return server.PublishSessionResponse{}, fmt.Errorf("checkout base branch %q: %w", baseBranch, err)
+	}
+	workingBranch := taskpkg.WorkingBranch("session-" + session.ID)
+	if err := gitClient.CreateBranch(ctx, session.WorkspacePath, workingBranch); err != nil {
+		return server.PublishSessionResponse{}, fmt.Errorf("create branch %q: %w", workingBranch, err)
+	}
+
+	status, err := gitClient.Status(ctx, session.WorkspacePath)
+	if err != nil {
+		return server.PublishSessionResponse{}, fmt.Errorf("get git status: %w", err)
+	}
+	summary, err := gitClient.ChangeSummary(ctx, session.WorkspacePath)
+	if err != nil {
+		return server.PublishSessionResponse{}, fmt.Errorf("get git change summary: %w", err)
+	}
+	fmt.Fprintln(os.Stdout, "\nSession git status:")
+	fmt.Fprint(os.Stdout, status)
+	printChangeSummary(os.Stdout, summary)
+
+	cleanupWorkspace := false
+	result, err := handleRepositoryChanges(ctx, cfg, gitClient, session.WorkspacePath, taskpkg.Task{ID: "session-" + session.ID, RepositoryURL: session.RepositoryURL, Description: cfg.Task, WorkingBranch: workingBranch, BaseBranch: baseBranch}, summary, &cleanupWorkspace)
+	if err != nil {
+		logger.Error("session publish failed", "error", err)
+		return server.PublishSessionResponse{}, err
+	}
+	return server.PublishSessionResponse{SessionID: session.ID, Status: result.Status, Branch: result.Branch, Commit: result.Commit, PullRequestURL: result.PullRequestURL, ChangedFiles: result.ChangedFiles}, nil
 }
 
 func sessionAgent(mode, agent string) (string, error) {

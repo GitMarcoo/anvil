@@ -85,3 +85,15 @@ func TestLoadRunConfigCreatePRWithForgejoConfig(t *testing.T) {
 		t.Fatalf("ForgeProvider = %q", cfg.ForgeProvider)
 	}
 }
+
+func TestLoadServeConfigDBPath(t *testing.T) {
+	t.Setenv("ANVIL_DB_PATH", "/tmp/anvil-test.db")
+	cfg := LoadServeConfig(ServeFlags{})
+	if cfg.DBPath != "/tmp/anvil-test.db" {
+		t.Fatalf("DBPath = %q", cfg.DBPath)
+	}
+	cfg = LoadServeConfig(ServeFlags{DBPath: "/flag/anvil.db"})
+	if cfg.DBPath != "/flag/anvil.db" {
+		t.Fatalf("DBPath = %q", cfg.DBPath)
+	}
+}

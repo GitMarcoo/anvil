@@ -17,18 +17,21 @@ const (
 	DefaultAuthorEmail   = "anvil@example.invalid"
 	DefaultForgeProvider = "forgejo"
 	DefaultServeAddress  = ":8080"
+	DefaultDBPath        = "/var/lib/anvil/anvil.db"
 	DefaultExecutionMode = "run"
 )
 
 type ServeFlags struct {
 	Address string
 	Token   string
+	DBPath  string
 	Verbose bool
 }
 
 type ServeConfig struct {
 	Address string
 	Token   string
+	DBPath  string
 	Verbose bool
 }
 
@@ -175,6 +178,7 @@ func LoadServeConfig(flags ServeFlags) ServeConfig {
 	return ServeConfig{
 		Address: firstNonEmpty(flags.Address, os.Getenv("ANVIL_SERVE_ADDRESS"), DefaultServeAddress),
 		Token:   firstNonEmpty(flags.Token, os.Getenv("ANVIL_API_TOKEN")),
+		DBPath:  firstNonEmpty(flags.DBPath, os.Getenv("ANVIL_DB_PATH"), DefaultDBPath),
 		Verbose: flags.Verbose,
 	}
 }

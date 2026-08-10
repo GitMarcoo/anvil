@@ -21,7 +21,7 @@ func TestNoPushWhenValidationFails(t *testing.T) {
 	repo := initRepo(t)
 	writeTestFile(t, repo, "change.txt", "change\n")
 	cleanup := true
-	err := handleRepositoryChanges(context.Background(), config.RunConfig{
+	_, err := handleRepositoryChanges(context.Background(), config.RunConfig{
 		CreatePR:           true,
 		ValidationCommands: []string{"go test ./missing"},
 		Timeout:            time.Minute,
@@ -45,7 +45,7 @@ func TestPreservesWorkspaceWhenPushFails(t *testing.T) {
 	runGitMain(t, repo, "checkout", "-b", "agent/test")
 	writeTestFile(t, repo, "change.txt", "change\n")
 	cleanup := true
-	err := handleRepositoryChanges(context.Background(), config.RunConfig{
+	_, err := handleRepositoryChanges(context.Background(), config.RunConfig{
 		CreatePR:    true,
 		Timeout:     time.Minute,
 		AuthorName:  "Anvil Bot",

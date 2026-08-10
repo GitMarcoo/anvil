@@ -149,3 +149,57 @@ func TestCreateGetAndDeleteSession(t *testing.T) {
 		t.Fatal("session remover was not called")
 	}
 }
+
+func TestPublishSession(t *testing.T) {
+	createCh := make(chan string, 1)
+	publishCh := make(chan PublishSessionRequest, 1)
+	srv := NewWithSessionPublisher(
+		func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error { return nil },
+		func(ctx context.Context, req CreateSessionRequest, id string, logger *slog.Logger) (*Session, error) {
+			createCh <- id
+			return &Session{ID: id, Status: "running", Mode: "opencode-web", RepositoryURL: req.RepositoryURL, WorkspacePath: "/workspace/repo", Sandbox: sandboxInfo(id, req.PublishPorts)}, nil
+		},
+		nil,
+		func(ctx context.Context, session *Session, req PublishSessionRequest, logger *slog.Logger) (PublishSessionResponse, error) {
+			publishCh <- req
+			return PublishSessionResponse{SessionID: session.ID, Status: "published", Branch: "agent/session-" + session.ID, Commit: "abc123", PullRequestURL: "https://forgejo.example.com/pulls/1", ChangedFiles: 1}, nil
+		},
+		slog.Default(),
+		"",
+	)
+
+	body := `{"repo":"https://forgejo.example.com/owner/repo.git","mode":"opencode-web"}`
+	req := httptest.NewRequest(http.MethodPost, "/sessions", strings.NewReader(body))
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
+	}
+	var created Session
+	if err := json.NewDecoder(w.Body).Decode(&created); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-createCh:
+	case <-time.After(time.Second):
+		t.Fatal("session creator was not called")
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/sessions/"+created.ID+"/publish", strings.NewReader(`{"createPR":true,"validationCommands":["go test ./..."]}`))
+	w = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
+	}
+	select {
+	case got := <-publishCh:
+		if !got.CreatePR || len(got.ValidationCommands) != 1 || got.ValidationCommands[0] != "go test ./..." {
+			t.Fatalf("publish request = %+v", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("session publisher was not called")
+	}
+	if !strings.Contains(w.Body.String(), "https://forgejo.example.com/pulls/1") {
+		t.Fatalf("response body = %s", w.Body.String())
+	}
+}

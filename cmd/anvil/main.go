@@ -8,6 +8,7 @@ import (
 
 	"anvil/internal/config"
 	"anvil/internal/server"
+	"anvil/internal/store"
 
 	"github.com/spf13/cobra"
 )
@@ -40,7 +41,16 @@ func newServeCommand() *cobra.Command {
 				level = slog.LevelDebug
 			}
 			logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
-			srv := server.NewWithSessions(executeRun, createSession, removeSession, logger, cfg.Token)
+			sessionStore, err := store.OpenSQLite(cfg.DBPath)
+			if err != nil {
+				return fmt.Errorf("open store: %w", err)
+			}
+			defer sessionStore.Close()
+			srv := server.NewWithSessionPublisher(executeRun, createSession, removeSession, publishSession, logger, cfg.Token)
+			if err := srv.LoadSessions(cmd.Context(), sessionStore); err != nil {
+				return fmt.Errorf("load sessions: %w", err)
+			}
+			srv.SetSessionStore(sessionStore)
 			logger.Info("starting api server", "address", cfg.Address)
 			return server.ListenAndServe(cmd.Context(), cfg.Address, srv.Handler())
 		},
@@ -48,6 +58,7 @@ func newServeCommand() *cobra.Command {
 
 	cmd.Flags().StringVar(&flags.Address, "address", "", "HTTP listen address")
 	cmd.Flags().StringVar(&flags.Token, "api-token", "", "Bearer token required for API requests")
+	cmd.Flags().StringVar(&flags.DBPath, "db-path", "", "SQLite database path for persistent Anvil state")
 	cmd.Flags().BoolVar(&flags.Verbose, "verbose", false, "Enable debug logging")
 	return cmd
 }
