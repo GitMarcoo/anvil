@@ -43,6 +43,7 @@ function App() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [config, setConfig] = useState<PublicConfig | null>(null);
+  const [selectedSessionIds, setSelectedSessionIds] = useState<string[]>([]);
   const [repo, setRepo] = useState("ssh://git@git.example.com:30222/marco/test-anvil-project-01.git");
   const [taskPrompt, setTaskPrompt] = useState("Make a small useful change and run tests.");
   const [busy, setBusy] = useState(false);
@@ -80,6 +81,7 @@ function App() {
       ]);
       setSessions(stableNewestFirst(sessionData.sessions));
       setTasks(stableNewestFirst(taskData.tasks));
+      setSelectedSessionIds((ids) => ids.filter((id) => sessionData.sessions.some((session) => session.id === id)));
       setConfig(configData);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
@@ -147,10 +149,32 @@ function App() {
     setBusy(true);
     try {
       await request(`/sessions/${id}`, { method: "DELETE" });
+      setSelectedSessionIds((ids) => ids.filter((selectedID) => selectedID !== id));
       await refresh();
     } finally {
       setBusy(false);
     }
+  }
+
+  async function deleteSelectedSessions() {
+    if (selectedSessionIds.length === 0) return;
+    if (!confirm(`Delete ${selectedSessionIds.length} selected session(s), sandboxes, and workspaces?`)) return;
+    setBusy(true);
+    try {
+      await Promise.all(selectedSessionIds.map((id) => request(`/sessions/${id}`, { method: "DELETE" })));
+      setSelectedSessionIds([]);
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function toggleSessionSelected(id: string) {
+    setSelectedSessionIds((ids) => ids.includes(id) ? ids.filter((selectedID) => selectedID !== id) : [...ids, id]);
+  }
+
+  function toggleAllSessionsSelected(checked: boolean) {
+    setSelectedSessionIds(checked ? sessions.map((session) => session.id) : []);
   }
 
   function sessionUrl(session: Session) {
@@ -222,20 +246,39 @@ function App() {
       </section>
 
       <section>
-        <h2>Sessions</h2>
-        <div className="cards">
-          {sessions.map((session) => (
-            <article className="card" key={session.id}>
-              <div className="row"><strong>{session.mode}</strong><span className="pill">{session.status}</span></div>
-              <p>{session.repo}</p>
-              {session.error && <p className="error">{session.error}</p>}
-              <div className="actions">
-                {session.sandbox?.openCodeSessionId && <a className="button" href={sessionUrl(session)} target="_blank">Open</a>}
-                <button disabled={busy || session.status !== "running"} onClick={() => void publishSession(session.id)}>Publish PR</button>
-                <button className="danger-button" disabled={busy} onClick={() => void deleteSession(session.id)}>Delete</button>
-              </div>
-            </article>
-          ))}
+        <div className="section-title">
+          <h2>Sessions</h2>
+          <button className="danger-button" disabled={busy || selectedSessionIds.length === 0} onClick={() => void deleteSelectedSessions()}>Delete selected</button>
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th><input aria-label="Select all sessions" type="checkbox" checked={sessions.length > 0 && selectedSessionIds.length === sessions.length} onChange={(event) => toggleAllSessionsSelected(event.target.checked)} /></th>
+                <th>Mode</th>
+                <th>Status</th>
+                <th>Repository</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {sessions.map((session) => (
+                <tr key={session.id}>
+                  <td><input aria-label={`Select session ${session.id}`} type="checkbox" checked={selectedSessionIds.includes(session.id)} onChange={() => toggleSessionSelected(session.id)} /></td>
+                  <td><strong>{session.mode}</strong><small>{session.id}</small></td>
+                  <td><span className="pill">{session.status}</span>{session.error && <small className="error">{session.error}</small>}</td>
+                  <td className="repo-cell">{session.repo}</td>
+                  <td>
+                    <div className="actions">
+                      {session.sandbox?.openCodeSessionId && <a className="button" href={sessionUrl(session)} target="_blank">Open</a>}
+                      <button disabled={busy || session.status !== "running"} onClick={() => void publishSession(session.id)}>Publish PR</button>
+                      <button className="danger-button" disabled={busy} onClick={() => void deleteSession(session.id)}>Delete</button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </section>
 

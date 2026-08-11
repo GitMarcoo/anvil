@@ -321,10 +321,11 @@ func (s *Server) proxyOpenCodeWithID(w http.ResponseWriter, r *http.Request, id 
 		}
 		req.URL.RawQuery = r.URL.RawQuery
 		req.Host = target.Host
+		req.Header.Del("Accept-Encoding")
 	}
 	proxy.ModifyResponse = func(resp *http.Response) error {
 		contentType := resp.Header.Get("Content-Type")
-		if !strings.Contains(contentType, "text/html") && !strings.Contains(contentType, "text/css") {
+		if !isRewritableOpenCodeResponse(contentType) {
 			return nil
 		}
 		body, err := io.ReadAll(resp.Body)
@@ -335,8 +336,10 @@ func (s *Server) proxyOpenCodeWithID(w http.ResponseWriter, r *http.Request, id 
 		if strings.Contains(contentType, "text/html") {
 			resp.Header.Del("Content-Security-Policy")
 			body = rewriteOpenCodeHTML(body, prefix)
-		} else {
+		} else if strings.Contains(contentType, "text/css") {
 			body = rewriteOpenCodeCSS(body, prefix)
+		} else {
+			body = rewriteOpenCodeJS(body, prefix)
 		}
 		resp.Body = io.NopCloser(bytes.NewReader(body))
 		resp.ContentLength = int64(len(body))
@@ -344,6 +347,13 @@ func (s *Server) proxyOpenCodeWithID(w http.ResponseWriter, r *http.Request, id 
 		return nil
 	}
 	proxy.ServeHTTP(w, r)
+}
+
+func isRewritableOpenCodeResponse(contentType string) bool {
+	return strings.Contains(contentType, "text/html") ||
+		strings.Contains(contentType, "text/css") ||
+		strings.Contains(contentType, "javascript") ||
+		strings.Contains(contentType, "application/json")
 }
 
 func rewriteOpenCodeHTML(body []byte, prefix string) []byte {
@@ -362,6 +372,21 @@ func rewriteOpenCodeCSS(body []byte, prefix string) []byte {
 	body = bytes.ReplaceAll(body, []byte(`url(/`), []byte(`url(`+prefix+`/`))
 	body = bytes.ReplaceAll(body, []byte(`url("/`), []byte(`url("`+prefix+`/`))
 	body = bytes.ReplaceAll(body, []byte(`url('/`), []byte(`url('`+prefix+`/`))
+	return body
+}
+
+func rewriteOpenCodeJS(body []byte, prefix string) []byte {
+	replacements := map[string]string{
+		`"/assets/`: `"` + prefix + `/assets/`,
+		`'/assets/`: `'` + prefix + `/assets/`,
+		"`/assets/": "`" + prefix + "/assets/",
+		`"/api/`:    `"` + prefix + `/api/`,
+		`'/api/`:    `'` + prefix + `/api/`,
+		"`/api/":    "`" + prefix + "/api/",
+	}
+	for old, next := range replacements {
+		body = bytes.ReplaceAll(body, []byte(old), []byte(next))
+	}
 	return body
 }
 
@@ -510,16 +535,22 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "session not found")
 		return
 	}
-	if s.remover != nil {
-		if err := s.remover(r.Context(), session, s.logger.With("session_id", id)); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-	}
 	s.updateSession(id, func(session *Session) {
 		session.Status = "deleted"
 		session.EndedAt = time.Now().UTC()
 	})
+	if s.remover != nil {
+		sessionCopy := *session
+		if session.Sandbox != nil {
+			sandboxCopy := *session.Sandbox
+			sessionCopy.Sandbox = &sandboxCopy
+		}
+		go func() {
+			if err := s.remover(context.Background(), &sessionCopy, s.logger.With("session_id", id)); err != nil {
+				s.logger.Warn("delete session cleanup", "session_id", id, "error", err)
+			}
+		}()
+	}
 	writeJSON(w, http.StatusOK, session)
 }
 

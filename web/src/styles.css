@@ -20,6 +20,7 @@ h2 { margin: 0 0 16px; }
 .token { margin-bottom: 16px; }
 label { display: block; color: #cab8a4; font-size: .85rem; margin-bottom: 8px; }
 input, textarea { width: 100%; border: 1px solid rgba(255,255,255,.16); background: rgba(0,0,0,.28); color: #fffaf3; border-radius: 16px; padding: 13px 14px; font: inherit; outline: none; }
+input[type="checkbox"] { width: 18px; height: 18px; accent-color: #f0a65a; }
 textarea { min-height: 108px; resize: vertical; }
 button, .button { display: inline-flex; justify-content: center; align-items: center; border: 0; border-radius: 999px; background: #f0a65a; color: #1b120b; padding: 12px 16px; font-weight: 800; text-decoration: none; cursor: pointer; margin-top: 14px; }
 button:disabled { opacity: .5; cursor: not-allowed; }
@@ -32,10 +33,25 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .pill.ok { color: #9cf0bc; }
 .pill.warn, .error { color: #ffbd90; }
 .notice { margin: 16px 0; color: #f7d29f; }
+.section-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 22px 0 12px; }
+.section-title h2 { margin: 0; }
+.section-title button { margin-top: 0; }
+.table-wrap { overflow-x: auto; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.12); border-radius: 24px; box-shadow: 0 24px 80px rgba(0,0,0,.24); backdrop-filter: blur(18px); }
+table { width: 100%; border-collapse: collapse; min-width: 820px; }
+th, td { padding: 14px; border-bottom: 1px solid rgba(255,255,255,.08); text-align: left; vertical-align: top; }
+th { color: #cab8a4; font-size: .78rem; text-transform: uppercase; letter-spacing: .12em; }
+tr:last-child td { border-bottom: 0; }
+td small { display: block; margin-top: 6px; color: #a99582; overflow-wrap: anywhere; }
+.repo-cell { max-width: 360px; color: #d2c3b6; overflow-wrap: anywhere; }
 
 @media (max-width: 760px) {
   main { padding: 16px; }
   header, .grid { display: block; }
   header .pill { display: inline-flex; margin-top: 16px; }
   .panel { margin-bottom: 14px; }
+  .section-title { align-items: stretch; flex-direction: column; }
+  .section-title button { width: 100%; }
+  table { min-width: 700px; }
+  th, td { padding: 12px 10px; }
+  .actions .button, .actions button { padding: 10px 12px; margin-top: 8px; }
 }
