@@ -260,6 +260,7 @@ func openCodeRootProxyPaths() []string {
 		"/path", "/path/",
 		"/project", "/project/",
 		"/provider", "/provider/",
+		"/server", "/server/",
 		"/session", "/session/",
 		"/tui", "/tui/",
 		"/vcs", "/vcs/",
@@ -789,7 +790,7 @@ func isOpenCodeRootProxyRequest(r *http.Request) bool {
 		return false
 	}
 	path := r.URL.Path
-	for _, prefix := range []string{"/agent", "/api", "/assets", "/command", "/config", "/event", "/file", "/find", "/global", "/lsp", "/mcp", "/path", "/project", "/provider", "/session", "/tui", "/vcs"} {
+	for _, prefix := range []string{"/agent", "/api", "/assets", "/command", "/config", "/event", "/file", "/find", "/global", "/lsp", "/mcp", "/path", "/project", "/provider", "/server", "/session", "/tui", "/vcs"} {
 		if path == prefix || strings.HasPrefix(path, prefix+"/") {
 			return true
 		}
