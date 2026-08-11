@@ -3,7 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -305,12 +304,6 @@ func (s *Server) proxyOpenCodeWithID(w http.ResponseWriter, r *http.Request, id 
 		writeError(w, http.StatusInternalServerError, "invalid opencode web url")
 		return
 	}
-	if isOpenCodeRootRequest(r.URL.Path, prefix) && session.Sandbox.OpenCodeSessionID != "" {
-		serverURL := publicURL(r, prefix)
-		encodedServer := base64.StdEncoding.EncodeToString([]byte(serverURL))
-		http.Redirect(w, r, prefix+"/server/"+encodedServer+"/session/"+session.Sandbox.OpenCodeSessionID, http.StatusFound)
-		return
-	}
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	originalDirector := proxy.Director
 	proxy.Director = func(req *http.Request) {
@@ -373,11 +366,6 @@ func rewriteOpenCodeCSS(body []byte, prefix string) []byte {
 	body = bytes.ReplaceAll(body, []byte(`url("/`), []byte(`url("`+prefix+`/`))
 	body = bytes.ReplaceAll(body, []byte(`url('/`), []byte(`url('`+prefix+`/`))
 	return body
-}
-
-func isOpenCodeRootRequest(path string, prefix string) bool {
-	trimmed := strings.TrimPrefix(path, prefix)
-	return trimmed == "" || trimmed == "/"
 }
 
 func publicURL(r *http.Request, prefix string) string {

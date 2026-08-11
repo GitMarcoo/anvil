@@ -178,12 +178,7 @@ function App() {
   }
 
   function sessionUrl(session: Session) {
-    const id = session.sandbox?.openCodeSessionId;
-    if (!id) return session.sandbox?.webURL || "#";
-    const origin = window.location.origin;
-    const proxyBase = `${origin}/opencode/${session.id}`;
-    const encoded = btoa(proxyBase);
-    return `${proxyBase}/server/${encoded}/session/${id}`;
+    return `${window.location.origin}/opencode/${session.id}/`;
   }
 
   function stableNewestFirst<T extends { id: string; createdAt?: string }>(items: T[]) {
