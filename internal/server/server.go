@@ -273,6 +273,9 @@ func (s *Server) proxyOpenCodeFromReferer(w http.ResponseWriter, r *http.Request
 		id = openCodeSessionIDFromCookie(r)
 	}
 	if id == "" {
+		id = s.anvilSessionIDFromOpenCodeRoute(r.URL.Path)
+	}
+	if id == "" {
 		writeError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
@@ -285,6 +288,9 @@ func (s *Server) proxyOpenCodeFromReferer(w http.ResponseWriter, r *http.Request
 
 func (s *Server) proxyOpenCodeFromCookie(w http.ResponseWriter, r *http.Request) {
 	id := openCodeSessionIDFromCookie(r)
+	if id == "" {
+		id = s.anvilSessionIDFromOpenCodeRoute(r.URL.Path)
+	}
 	if id == "" {
 		writeError(w, http.StatusNotFound, "not found")
 		return
@@ -310,6 +316,30 @@ func openCodeSessionIDFromCookie(r *http.Request) string {
 		return ""
 	}
 	return strings.TrimSpace(cookie.Value)
+}
+
+func (s *Server) anvilSessionIDFromOpenCodeRoute(path string) string {
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	for index, part := range parts {
+		if part == "session" && index+1 < len(parts) {
+			return s.anvilSessionIDFromOpenCodeSessionID(parts[index+1])
+		}
+	}
+	return ""
+}
+
+func (s *Server) anvilSessionIDFromOpenCodeSessionID(openCodeSessionID string) string {
+	if openCodeSessionID == "" {
+		return ""
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for id, session := range s.sessions {
+		if session != nil && session.Sandbox != nil && session.Sandbox.OpenCodeSessionID == openCodeSessionID {
+			return id
+		}
+	}
+	return ""
 }
 
 func (s *Server) proxyOpenCode(w http.ResponseWriter, r *http.Request) {
@@ -769,7 +799,7 @@ func (s *Server) auth(next http.Handler) http.Handler {
 			s.proxyOpenCodeFromCookie(w, r)
 			return
 		}
-		if isOpenCodeRootProxyRequest(r) {
+		if s.isOpenCodeRootProxyRequest(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -784,9 +814,9 @@ func (s *Server) auth(next http.Handler) http.Handler {
 	})
 }
 
-func isOpenCodeRootProxyRequest(r *http.Request) bool {
+func (s *Server) isOpenCodeRootProxyRequest(r *http.Request) bool {
 	referer := r.Header.Get("Referer")
-	if openCodeSessionIDFromReferer(referer) == "" && openCodeSessionIDFromCookie(r) == "" {
+	if openCodeSessionIDFromReferer(referer) == "" && openCodeSessionIDFromCookie(r) == "" && s.anvilSessionIDFromOpenCodeRoute(r.URL.Path) == "" {
 		return false
 	}
 	if r.URL.Path == "/config" && strings.Contains(referer, "/ui/") {
