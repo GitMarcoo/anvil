@@ -786,7 +786,10 @@ func (s *Server) auth(next http.Handler) http.Handler {
 
 func isOpenCodeRootProxyRequest(r *http.Request) bool {
 	referer := r.Header.Get("Referer")
-	if openCodeSessionIDFromReferer(referer) == "" && (openCodeSessionIDFromCookie(r) == "" || strings.Contains(referer, "/ui/")) {
+	if openCodeSessionIDFromReferer(referer) == "" && openCodeSessionIDFromCookie(r) == "" {
+		return false
+	}
+	if r.URL.Path == "/config" && strings.Contains(referer, "/ui/") {
 		return false
 	}
 	path := r.URL.Path
