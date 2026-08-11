@@ -336,24 +336,24 @@ func (s *Server) proxyOpenCodeWithID(w http.ResponseWriter, r *http.Request, id 
 		if strings.Contains(contentType, "text/html") {
 			resp.Header.Del("Content-Security-Policy")
 			body = rewriteOpenCodeHTML(body, prefix)
-		} else if strings.Contains(contentType, "text/css") {
-			body = rewriteOpenCodeCSS(body, prefix)
 		} else {
-			body = rewriteOpenCodeJS(body, prefix)
+			body = rewriteOpenCodeCSS(body, prefix)
 		}
 		resp.Body = io.NopCloser(bytes.NewReader(body))
 		resp.ContentLength = int64(len(body))
 		resp.Header.Set("Content-Length", fmt.Sprint(len(body)))
 		return nil
 	}
+	proxy.ErrorHandler = func(w http.ResponseWriter, req *http.Request, err error) {
+		s.logger.Warn("opencode proxy", "session_id", id, "path", req.URL.Path, "error", err)
+		writeError(w, http.StatusBadGateway, "opencode proxy: "+err.Error())
+	}
 	proxy.ServeHTTP(w, r)
 }
 
 func isRewritableOpenCodeResponse(contentType string) bool {
 	return strings.Contains(contentType, "text/html") ||
-		strings.Contains(contentType, "text/css") ||
-		strings.Contains(contentType, "javascript") ||
-		strings.Contains(contentType, "application/json")
+		strings.Contains(contentType, "text/css")
 }
 
 func rewriteOpenCodeHTML(body []byte, prefix string) []byte {
@@ -372,21 +372,6 @@ func rewriteOpenCodeCSS(body []byte, prefix string) []byte {
 	body = bytes.ReplaceAll(body, []byte(`url(/`), []byte(`url(`+prefix+`/`))
 	body = bytes.ReplaceAll(body, []byte(`url("/`), []byte(`url("`+prefix+`/`))
 	body = bytes.ReplaceAll(body, []byte(`url('/`), []byte(`url('`+prefix+`/`))
-	return body
-}
-
-func rewriteOpenCodeJS(body []byte, prefix string) []byte {
-	replacements := map[string]string{
-		`"/assets/`: `"` + prefix + `/assets/`,
-		`'/assets/`: `'` + prefix + `/assets/`,
-		"`/assets/": "`" + prefix + "/assets/",
-		`"/api/`:    `"` + prefix + `/api/`,
-		`'/api/`:    `'` + prefix + `/api/`,
-		"`/api/":    "`" + prefix + "/api/",
-	}
-	for old, next := range replacements {
-		body = bytes.ReplaceAll(body, []byte(old), []byte(next))
-	}
 	return body
 }
 
