@@ -2,13 +2,29 @@ package server
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"time"
 )
+
+type openCodeDebugResponse struct {
+	AnvilSessionID     string            `json:"anvilSessionId"`
+	WebURL             string            `json:"webURL"`
+	OpenCodeSessionID  string            `json:"openCodeSessionId,omitempty"`
+	ProjectStatus      int               `json:"projectStatus,omitempty"`
+	ProjectBody        any               `json:"projectBody,omitempty"`
+	SessionStatus      int               `json:"sessionStatus,omitempty"`
+	SessionBody        any               `json:"sessionBody,omitempty"`
+	GlobalHealthStatus int               `json:"globalHealthStatus,omitempty"`
+	GlobalHealthBody   any               `json:"globalHealthBody,omitempty"`
+	Errors             map[string]string `json:"errors,omitempty"`
+}
 
 func openCodeRootProxyPaths() []string {
 	return []string{
@@ -30,6 +46,57 @@ func openCodeRootProxyPaths() []string {
 		"/tui", "/tui/",
 		"/vcs", "/vcs/",
 	}
+}
+
+func (s *Server) debugOpenCodeSession(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.mu.RLock()
+	session := s.sessions[id]
+	s.mu.RUnlock()
+	if session == nil || session.Sandbox == nil || session.Sandbox.WebURL == "" {
+		writeError(w, http.StatusNotFound, "opencode web session not found")
+		return
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	result := openCodeDebugResponse{
+		AnvilSessionID:    id,
+		WebURL:            session.Sandbox.WebURL,
+		OpenCodeSessionID: session.Sandbox.OpenCodeSessionID,
+		Errors:            map[string]string{},
+	}
+	result.ProjectStatus, result.ProjectBody, result.Errors["project"] = fetchOpenCodeDebugJSON(r.Context(), client, session.Sandbox.WebURL+"/project")
+	result.SessionStatus, result.SessionBody, result.Errors["session"] = fetchOpenCodeDebugJSON(r.Context(), client, session.Sandbox.WebURL+"/session")
+	result.GlobalHealthStatus, result.GlobalHealthBody, result.Errors["globalHealth"] = fetchOpenCodeDebugJSON(r.Context(), client, session.Sandbox.WebURL+"/global/health")
+	for key, value := range result.Errors {
+		if value == "" {
+			delete(result.Errors, key)
+		}
+	}
+	if len(result.Errors) == 0 {
+		result.Errors = nil
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func fetchOpenCodeDebugJSON(ctx context.Context, client *http.Client, endpoint string) (int, any, string) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return 0, nil, err.Error()
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, nil, err.Error()
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return resp.StatusCode, nil, err.Error()
+	}
+	var decoded any
+	if err := json.Unmarshal(body, &decoded); err != nil {
+		return resp.StatusCode, string(body), "decode json: " + err.Error()
+	}
+	return resp.StatusCode, decoded, ""
 }
 
 func (s *Server) proxyOpenCodeFromReferer(w http.ResponseWriter, r *http.Request) {
