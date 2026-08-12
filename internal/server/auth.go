@@ -19,6 +19,10 @@ func (s *Server) auth(next http.Handler) http.Handler {
 			s.proxyOpenCodeFromCookie(w, r)
 			return
 		}
+		if isOpenCodeCookieRoute(r) {
+			s.proxyOpenCodeFromCookie(w, r)
+			return
+		}
 		if s.isOpenCodeRootProxyRequest(r) {
 			next.ServeHTTP(w, r)
 			return
@@ -32,6 +36,18 @@ func (s *Server) auth(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func isOpenCodeCookieRoute(r *http.Request) bool {
+	if openCodeSessionIDFromCookie(r) == "" {
+		return false
+	}
+	for _, prefix := range []string{"/ui", "/opencode", "/sessions", "/tasks", "/config", "/healthz", "/openapi.json"} {
+		if r.URL.Path == prefix || strings.HasPrefix(r.URL.Path, prefix+"/") {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) isOpenCodeRootProxyRequest(r *http.Request) bool {
