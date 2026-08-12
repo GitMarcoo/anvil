@@ -62,6 +62,7 @@ function App() {
   const [repositories, setRepositories] = useState<RepositoryOption[]>([]);
   const [config, setConfig] = useState<PublicConfig | null>(null);
   const [selectedSessionIds, setSelectedSessionIds] = useState<string[]>([]);
+  const [embeddedSessionId, setEmbeddedSessionId] = useState<string | null>(null);
   const [repo, setRepo] = useState("ssh://git@git.example.com:30222/marco/test-anvil-project-01.git");
   const [manualRepo, setManualRepo] = useState(false);
   const [taskPrompt, setTaskPrompt] = useState("Make a small useful change and run tests.");
@@ -100,6 +101,7 @@ function App() {
       setSessions(stableNewestFirst(sessionData.sessions));
       setTasks(stableNewestFirst(taskData.tasks));
       setSelectedSessionIds((ids) => ids.filter((id) => sessionData.sessions.some((session) => session.id === id)));
+      setEmbeddedSessionId((id) => id && sessionData.sessions.some((session) => session.id === id) ? id : null);
       setConfig(configData);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
@@ -297,6 +299,30 @@ function App() {
 
       {message && <section className="notice">{message}</section>}
 
+      {(() => {
+        const embeddedSession = sessions.find((session) => session.id === embeddedSessionId && session.sandbox?.webURL);
+        if (!embeddedSession) return null;
+        return (
+          <section className="workspace-panel">
+            <div className="section-title">
+              <div>
+                <p className="eyebrow">Live workspace</p>
+                <h2>{embeddedSession.title || "OpenCode session"}</h2>
+              </div>
+              <div className="workspace-actions">
+                <a className="button secondary-button" href={sessionUrl(embeddedSession)} target="_blank" rel="noreferrer">Open in tab</a>
+                <button className="secondary-button" type="button" onClick={() => setEmbeddedSessionId(null)}>Close</button>
+              </div>
+            </div>
+            <iframe
+              className="opencode-frame"
+              title={`OpenCode session ${embeddedSession.title || embeddedSession.id}`}
+              src={sessionUrl(embeddedSession)}
+            />
+          </section>
+        );
+      })()}
+
       <section className="grid">
         <div className="panel">
           <h2>New Web Session</h2>
@@ -361,7 +387,8 @@ function App() {
                   </td>
                   <td>
                     <div className="actions">
-                      {session.sandbox?.webURL && <a className="button" href={sessionUrl(session)} target="_blank">Open</a>}
+                      {session.sandbox?.webURL && <button className="button" type="button" onClick={() => setEmbeddedSessionId(session.id)}>View</button>}
+                      {session.sandbox?.webURL && <a className="button secondary-button" href={sessionUrl(session)} target="_blank" rel="noreferrer">Open</a>}
                       {session.status === "running" && <button className="secondary-button" disabled={busy} onClick={() => void stopSession(session.id)}>Stop</button>}
                       {canRestart(session) && <button disabled={busy} onClick={() => void restartSession(session.id)}>Restart</button>}
                       <button disabled={busy || !canPublish(session)} onClick={() => void publishSession(session.id)}>Publish PR</button>
