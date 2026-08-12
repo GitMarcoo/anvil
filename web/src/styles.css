@@ -32,6 +32,13 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .section-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 22px 0 12px; }
 .section-title h2 { margin: 0; }
 .section-title button { margin-top: 0; }
+.workspace-panel { margin: 22px 0 28px; background: rgba(8, 7, 6, .7); border: 1px solid rgba(255,255,255,.14); border-radius: 24px; padding: 18px; box-shadow: 0 24px 80px rgba(0,0,0,.3); }
+.workspace-panel .section-title { margin: 0 0 14px; }
+.workspace-panel h2 { margin: 0; }
+.workspace-panel .eyebrow { margin: 0 0 8px; }
+.workspace-actions { display: flex; align-items: center; gap: 10px; }
+.workspace-actions button, .workspace-actions .button { margin-top: 0; }
+.opencode-frame { display: block; width: 100%; height: min(72vh, 820px); border: 1px solid rgba(255,255,255,.12); border-radius: 16px; background: #161311; }
 .table-wrap { overflow-x: auto; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.12); border-radius: 24px; box-shadow: 0 24px 80px rgba(0,0,0,.24); backdrop-filter: blur(18px); }
 .table-wrap { margin-bottom: 28px; }
 .tasks-section { margin-top: 36px; }
@@ -50,6 +57,9 @@ td small { display: block; margin-top: 6px; color: #a99582; overflow-wrap: anywh
   .panel { margin-bottom: 14px; }
   .section-title { align-items: stretch; flex-direction: column; }
   .section-title button { width: 100%; }
+  .workspace-actions { flex-direction: column; align-items: stretch; }
+  .workspace-actions .button, .workspace-actions button { width: 100%; }
+  .opencode-frame { height: 72vh; min-height: 520px; }
   table { min-width: 820px; }
   th, td { padding: 12px 10px; }
   .actions .button, .actions button { padding: 10px 12px; margin-top: 8px; }

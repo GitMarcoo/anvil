@@ -331,6 +331,7 @@ func (s *Server) proxyOpenCodeWithID(w http.ResponseWriter, r *http.Request, id 
 		contentType := resp.Header.Get("Content-Type")
 		if strings.Contains(contentType, "text/html") && isOpenCodeRootPath(r.URL.Path, prefix) {
 			resp.Header.Del("Content-Security-Policy")
+			resp.Header.Del("X-Frame-Options")
 			return nil
 		}
 		if !isRewritableOpenCodeResponse(contentType) {
@@ -343,6 +344,7 @@ func (s *Server) proxyOpenCodeWithID(w http.ResponseWriter, r *http.Request, id 
 		_ = resp.Body.Close()
 		if strings.Contains(contentType, "text/html") {
 			resp.Header.Del("Content-Security-Policy")
+			resp.Header.Del("X-Frame-Options")
 			body = rewriteOpenCodeHTML(body, prefix)
 		} else {
 			body = rewriteOpenCodeCSS(body, prefix)
@@ -376,7 +378,7 @@ func (s *Server) serveOpenCodeRoot(w http.ResponseWriter, r *http.Request, id st
 		return
 	}
 	for key, values := range header {
-		if strings.EqualFold(key, "Content-Security-Policy") || strings.EqualFold(key, "Content-Length") {
+		if strings.EqualFold(key, "Content-Security-Policy") || strings.EqualFold(key, "X-Frame-Options") || strings.EqualFold(key, "Content-Length") {
 			continue
 		}
 		for _, value := range values {
