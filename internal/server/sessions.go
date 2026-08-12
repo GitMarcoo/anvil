@@ -1,0 +1,187 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"time"
+
+	taskpkg "anvil/internal/task"
+)
+
+func (s *Server) publishSession(w http.ResponseWriter, r *http.Request) {
+	if s.publisher == nil {
+		writeError(w, http.StatusNotImplemented, "session publishing is not configured")
+		return
+	}
+	id := r.PathValue("id")
+	s.mu.RLock()
+	session := s.sessions[id]
+	s.mu.RUnlock()
+	if session == nil {
+		writeError(w, http.StatusNotFound, "session not found")
+		return
+	}
+	if session.Status != "running" {
+		writeError(w, http.StatusConflict, "session is not running")
+		return
+	}
+	var req PublishSessionRequest
+	if r.Body != nil {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid json")
+			return
+		}
+	}
+	result, err := s.publisher(r.Context(), session, req, s.logger.With("session_id", id))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	sessions := make([]*Session, 0, len(s.sessions))
+	for _, session := range s.sessions {
+		if session.Status == "deleted" {
+			continue
+		}
+		sessions = append(sessions, session)
+	}
+	s.mu.RUnlock()
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": sessions})
+}
+
+func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
+	if s.creator == nil {
+		writeError(w, http.StatusNotImplemented, "sessions are not configured")
+		return
+	}
+	var req CreateSessionRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	id, err := taskpkg.NewID()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "create session id")
+		return
+	}
+	session := &Session{ID: id, Status: "creating", Mode: sessionMode(req.Mode), RepositoryURL: req.RepositoryURL, CreatedAt: time.Now().UTC(), Sandbox: sandboxInfo(id, req.PublishPorts)}
+	s.setSession(session)
+	go s.runSessionCreate(id, req)
+	writeJSON(w, http.StatusAccepted, session)
+}
+
+func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.mu.RLock()
+	session := s.sessions[id]
+	s.mu.RUnlock()
+	if session == nil {
+		writeError(w, http.StatusNotFound, "session not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, session)
+}
+
+func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.mu.RLock()
+	session := s.sessions[id]
+	s.mu.RUnlock()
+	if session == nil {
+		writeError(w, http.StatusNotFound, "session not found")
+		return
+	}
+	s.updateSession(id, func(session *Session) {
+		session.Status = "deleted"
+		session.EndedAt = time.Now().UTC()
+	})
+	if s.remover != nil {
+		sessionCopy := *session
+		if session.Sandbox != nil {
+			sandboxCopy := *session.Sandbox
+			sessionCopy.Sandbox = &sandboxCopy
+		}
+		go func() {
+			if err := s.remover(context.Background(), &sessionCopy, s.logger.With("session_id", id)); err != nil {
+				s.logger.Warn("delete session cleanup", "session_id", id, "error", err)
+			}
+		}()
+	}
+	writeJSON(w, http.StatusOK, session)
+}
+
+func sandboxInfo(id string, ports []string) *Sandbox {
+	name := "anvil-" + id
+	return &Sandbox{
+		Name:           name,
+		SSHHost:        name + ".sbx",
+		AttachCommand:  "sbx run --name " + name,
+		ShellCommand:   "sbx exec -it " + name + " bash",
+		PublishedPorts: ports,
+	}
+}
+
+func sessionMode(mode string) string {
+	mode = strings.TrimSpace(mode)
+	if mode == "" {
+		return "opencode-tui"
+	}
+	return mode
+}
+
+func (s *Server) runSessionCreate(id string, req CreateSessionRequest) {
+	s.runs <- struct{}{}
+	defer func() { <-s.runs }()
+
+	session, err := s.creator(context.Background(), req, id, s.logger.With("session_id", id))
+	s.updateSession(id, func(current *Session) {
+		if err != nil {
+			current.Status = "failed"
+			current.Error = err.Error()
+			current.EndedAt = time.Now().UTC()
+			return
+		}
+		current.Status = "running"
+		current.WorkspacePath = session.WorkspacePath
+		current.Sandbox = session.Sandbox
+	})
+	if err != nil {
+		s.logger.Error("session create failed", "session_id", id, "error", err)
+	}
+}
+
+func (s *Server) setSession(session *Session) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sessions[session.ID] = session
+	s.saveSessionLocked(session)
+}
+
+func (s *Server) updateSession(id string, fn func(*Session)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if session := s.sessions[id]; session != nil {
+		fn(session)
+		s.saveSessionLocked(session)
+	}
+}
+
+func (s *Server) saveSessionLocked(session *Session) {
+	if s.store == nil || session == nil {
+		return
+	}
+	copy := *session
+	if session.Sandbox != nil {
+		sandbox := *session.Sandbox
+		copy.Sandbox = &sandbox
+	}
+	if err := s.store.SaveSession(context.Background(), &copy); err != nil {
+		s.logger.Warn("save session", "session_id", copy.ID, "error", err)
+	}
+}

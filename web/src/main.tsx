@@ -35,11 +35,7 @@ type PublicConfig = {
   forgejoConfigured: boolean;
 };
 
-const apiTokenKey = "anvil.apiToken";
-
 function App() {
-  const [token, setToken] = useState(localStorage.getItem(apiTokenKey) || "");
-  const [draftToken, setDraftToken] = useState(localStorage.getItem(apiTokenKey) || "");
   const [sessions, setSessions] = useState<Session[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [config, setConfig] = useState<PublicConfig | null>(null);
@@ -50,21 +46,16 @@ function App() {
   const [message, setMessage] = useState("");
 
   useEffect(() => {
-    localStorage.setItem(apiTokenKey, token);
-  }, [token]);
-
-  useEffect(() => {
     void refresh();
     const interval = setInterval(() => void refresh(), 4000);
     return () => clearInterval(interval);
-  }, [token]);
+  }, []);
 
   async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const response = await fetch(path, {
       ...init,
       headers: {
         "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(init.headers || {})
       }
     });
@@ -190,21 +181,6 @@ function App() {
     });
   }
 
-  if (!token) {
-    return (
-      <main className="login-page">
-        <section className="login-card">
-          <p className="eyebrow">Anvil Runner</p>
-          <h1>Unlock your runner.</h1>
-          <p>Enter the API token from `ANVIL_API_TOKEN`. It is stored only in this browser.</p>
-          <label>API token</label>
-          <input value={draftToken} onChange={(event) => setDraftToken(event.target.value)} placeholder="Bearer token" type="password" autoFocus />
-          <button onClick={() => setToken(draftToken.trim())} disabled={!draftToken.trim()}>Continue</button>
-        </section>
-      </main>
-    );
-  }
-
   return (
     <main>
       <header>
@@ -214,14 +190,6 @@ function App() {
         </div>
         <span className={config?.forgejoConfigured ? "pill ok" : "pill warn"}>{config?.forgejoConfigured ? "Forgejo ready" : "Forgejo missing"}</span>
       </header>
-
-      <section className="panel token row">
-        <div>
-          <label>API token</label>
-          <p>Stored in this browser. API requests use bearer auth.</p>
-        </div>
-        <button onClick={() => { localStorage.removeItem(apiTokenKey); setToken(""); setDraftToken(""); }}>Log out</button>
-      </section>
 
       {message && <section className="notice">{message}</section>}
 

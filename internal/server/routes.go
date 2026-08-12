@@ -1,0 +1,32 @@
+package server
+
+import "net/http"
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /tasks", s.createTask)
+	mux.HandleFunc("GET /tasks", s.listTasks)
+	mux.HandleFunc("GET /tasks/{id}", s.getTask)
+	mux.HandleFunc("POST /sessions", s.createSession)
+	mux.HandleFunc("GET /sessions", s.listSessions)
+	mux.HandleFunc("GET /sessions/{id}", s.getSession)
+	mux.HandleFunc("POST /sessions/{id}/publish", s.publishSession)
+	mux.HandleFunc("DELETE /sessions/{id}", s.deleteSession)
+	mux.HandleFunc("/opencode/{id}", s.proxyOpenCode)
+	mux.HandleFunc("/opencode/{id}/{path...}", s.proxyOpenCode)
+	for _, path := range openCodeRootProxyPaths() {
+		mux.HandleFunc(path, s.proxyOpenCodeFromReferer)
+	}
+	mux.HandleFunc("GET /healthz", s.healthz)
+	mux.HandleFunc("GET /config", s.getConfig)
+	mux.HandleFunc("GET /openapi.json", s.openapi)
+	if s.uiDir != "" {
+		mux.Handle("GET /ui/", http.StripPrefix("/ui/", spaFileServer(s.uiDir)))
+		mux.Handle("GET /ui", http.RedirectHandler("/ui/", http.StatusFound))
+	}
+	return s.auth(mux)
+}
+
+func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
