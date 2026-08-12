@@ -130,7 +130,7 @@ function App() {
     try {
       const result = await request<{ branch?: string; changedFiles?: number; pullRequestUrl?: string; status: string }>(`/sessions/${id}/publish`, {
         method: "POST",
-        body: JSON.stringify({ createPR: true, validationCommands: ["go test ./..."] })
+        body: JSON.stringify({ createPR: true })
       });
       setMessage(result.pullRequestUrl || `Publish status: ${result.status}${result.branch ? ` on ${result.branch}` : ""}${typeof result.changedFiles === "number" ? ` (${result.changedFiles} changed file${result.changedFiles === 1 ? "" : "s"})` : ""}`);
       await refresh();
