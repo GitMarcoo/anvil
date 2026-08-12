@@ -126,36 +126,10 @@ func fetchOpenCodeDebugJSON(ctx context.Context, client *http.Client, endpoint s
 func (s *Server) proxyOpenCodeFromReferer(w http.ResponseWriter, r *http.Request) {
 	id := openCodeSessionIDFromReferer(r.Header.Get("Referer"))
 	if id == "" {
-		id = openCodeSessionIDFromCookie(r)
-	}
-	if id == "" {
-		id = s.anvilSessionIDFromOpenCodeRoute(r.URL.Path)
-	}
-	if id == "" {
 		writeError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	prefix := "/opencode/" + id
-	if openCodeSessionIDFromCookie(r) == id {
-		prefix = ""
-	}
-	s.proxyOpenCodeWithID(w, r, id, prefix)
-}
-
-func (s *Server) proxyOpenCodeFromCookie(w http.ResponseWriter, r *http.Request) {
-	id := openCodeSessionIDFromCookie(r)
-	if id == "" {
-		id = s.anvilSessionIDFromOpenCodeRoute(r.URL.Path)
-	}
-	if id == "" {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
-	s.proxyOpenCodeWithID(w, r, id, "")
-}
-
-func clearOpenCodeSessionCookie(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{Name: "anvil_opencode_session", Value: "", Path: "/", MaxAge: -1, SameSite: http.SameSiteLaxMode})
+	s.proxyOpenCodeWithID(w, r, id, "/opencode/"+id)
 }
 
 func openCodeSessionIDFromReferer(referer string) string {
@@ -170,45 +144,8 @@ func openCodeSessionIDFromReferer(referer string) string {
 	return parts[1]
 }
 
-func openCodeSessionIDFromCookie(r *http.Request) string {
-	cookie, err := r.Cookie("anvil_opencode_session")
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(cookie.Value)
-}
-
-func (s *Server) anvilSessionIDFromOpenCodeRoute(path string) string {
-	parts := strings.Split(strings.Trim(path, "/"), "/")
-	for index, part := range parts {
-		if part == "session" && index+1 < len(parts) {
-			return s.anvilSessionIDFromOpenCodeSessionID(parts[index+1])
-		}
-	}
-	return ""
-}
-
-func (s *Server) anvilSessionIDFromOpenCodeSessionID(openCodeSessionID string) string {
-	if openCodeSessionID == "" {
-		return ""
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	for id, session := range s.sessions {
-		if session != nil && session.Sandbox != nil && session.Sandbox.OpenCodeSessionID == openCodeSessionID {
-			return id
-		}
-	}
-	return ""
-}
-
 func (s *Server) proxyOpenCode(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if r.URL.Path == "/opencode/"+id || r.URL.Path == "/opencode/"+id+"/" {
-		http.SetCookie(w, &http.Cookie{Name: "anvil_opencode_session", Value: id, Path: "/", SameSite: http.SameSiteLaxMode})
-		http.Redirect(w, r, "/", http.StatusFound)
-		return
-	}
 	s.proxyOpenCodeWithID(w, r, id, "/opencode/"+id)
 }
 
