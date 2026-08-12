@@ -11,6 +11,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /sessions", s.listSessions)
 	mux.HandleFunc("GET /sessions/{id}", s.getSession)
 	mux.HandleFunc("POST /sessions/{id}/publish", s.publishSession)
+	mux.HandleFunc("POST /sessions/{id}/restart", s.restartSession)
 	mux.HandleFunc("GET /sessions/{id}/opencode/debug", s.debugOpenCodeSession)
 	mux.HandleFunc("DELETE /sessions/{id}", s.deleteSession)
 	mux.HandleFunc("/opencode/{id}", s.proxyOpenCode)

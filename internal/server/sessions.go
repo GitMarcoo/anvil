@@ -53,6 +53,40 @@ func (s *Server) publishSession(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, result)
 }
 
+func (s *Server) restartSession(w http.ResponseWriter, r *http.Request) {
+	if s.restarter == nil {
+		writeError(w, http.StatusNotImplemented, "session restart is not configured")
+		return
+	}
+	id := r.PathValue("id")
+	s.mu.RLock()
+	session := s.sessions[id]
+	s.mu.RUnlock()
+	if session == nil {
+		writeError(w, http.StatusNotFound, "session not found")
+		return
+	}
+	if session.Mode != "opencode-web" {
+		writeError(w, http.StatusConflict, "only opencode-web sessions can be restarted")
+		return
+	}
+	if session.WorkspacePath == "" {
+		writeError(w, http.StatusConflict, "session workspace is not available")
+		return
+	}
+	s.updateSession(id, func(session *Session) {
+		session.Status = "restoring"
+		session.Error = ""
+	})
+	sessionCopy := *session
+	if session.Sandbox != nil {
+		sandboxCopy := *session.Sandbox
+		sessionCopy.Sandbox = &sandboxCopy
+	}
+	go s.restarter(context.Background(), &sessionCopy, s.logger.With("session_id", id))
+	writeJSON(w, http.StatusAccepted, session)
+}
+
 func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	sessions := make([]*Session, 0, len(s.sessions))

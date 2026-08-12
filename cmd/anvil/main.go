@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -47,6 +48,9 @@ func newServeCommand() *cobra.Command {
 			}
 			defer sessionStore.Close()
 			srv := server.NewWithSessionPublisher(executeRun, createSession, removeSession, publishSession, logger, cfg.Token)
+			srv.SetSessionRestarter(func(ctx context.Context, session *server.Session, logger *slog.Logger) {
+				restoreOpenCodeWebSession(ctx, srv, session, logger)
+			})
 			if err := srv.LoadSessions(cmd.Context(), sessionStore); err != nil {
 				return fmt.Errorf("load sessions: %w", err)
 			}

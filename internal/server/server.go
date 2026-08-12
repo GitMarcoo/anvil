@@ -17,6 +17,7 @@ type Executor func(ctx context.Context, cfg config.RunConfig, logger *slog.Logge
 type SessionCreator func(ctx context.Context, req CreateSessionRequest, id string, logger *slog.Logger) (*Session, error)
 type SessionRemover func(ctx context.Context, session *Session, logger *slog.Logger) error
 type SessionPublisher func(ctx context.Context, session *Session, req PublishSessionRequest, logger *slog.Logger) (PublishSessionResponse, error)
+type SessionRestarter func(ctx context.Context, session *Session, logger *slog.Logger)
 
 type SessionStore interface {
 	LoadSessions(ctx context.Context) ([]*Session, error)
@@ -28,6 +29,7 @@ type Server struct {
 	creator   SessionCreator
 	remover   SessionRemover
 	publisher SessionPublisher
+	restarter SessionRestarter
 	store     SessionStore
 	logger    *slog.Logger
 	token     string
@@ -158,6 +160,10 @@ func NewWithSessionPublisher(executor Executor, creator SessionCreator, remover 
 		logger = slog.Default()
 	}
 	return &Server{executor: executor, creator: creator, remover: remover, publisher: publisher, logger: logger, token: token, tasks: map[string]*Task{}, sessions: map[string]*Session{}, runs: make(chan struct{}, 1)}
+}
+
+func (s *Server) SetSessionRestarter(restarter SessionRestarter) {
+	s.restarter = restarter
 }
 
 func (s *Server) SetSessionStore(store SessionStore) {

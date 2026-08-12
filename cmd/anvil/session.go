@@ -117,30 +117,20 @@ func restoreOpenCodeWebSessions(ctx context.Context, srv *server.Server, logger 
 
 func restoreOpenCodeWebSession(ctx context.Context, srv *server.Server, session *server.Session, logger *slog.Logger) {
 	sbx := sandbox.NewSBX(os.Stdout, os.Stderr)
-	if err := sbx.PublishPort(ctx, sandbox.Name(session.ID), "4096"); err != nil {
-		logger.Warn("restore opencode web port publish", "error", err)
+	hostPort, err := restoreOpenCodeWebRuntime(ctx, sbx, session)
+	if err != nil && isMissingSandboxRuntime(err) {
+		logger.Warn("restore opencode web runtime missing; recreating sandbox", "error", err)
+		if recreateErr := sbx.CreateSession(ctx, sandbox.SessionSpec{ID: session.ID, Agent: "opencode", Template: os.Getenv("ANVIL_TEMPLATE"), WorkspacePath: session.WorkspacePath, PublishPorts: []string{"4096"}}); recreateErr != nil {
+			err = fmt.Errorf("recreate sandbox: %w", recreateErr)
+		} else {
+			hostPort, err = restoreOpenCodeWebRuntime(ctx, sbx, session)
+		}
 	}
-	if err := sbx.StartOpenCodeWeb(ctx, session.ID, session.WorkspacePath, defaultSessionModel(""), "4096"); err != nil {
+	if err != nil {
 		logger.Warn("restore opencode web", "error", err)
 		srv.UpdateSession(session.ID, func(current *server.Session) {
 			current.Status = "stale"
 			current.Error = "restore opencode web: " + err.Error()
-		})
-		return
-	}
-	hostPort, err := sbx.PublishedHostPort(ctx, session.ID, "4096")
-	if err != nil {
-		logger.Warn("restore opencode web port", "error", err)
-		srv.UpdateSession(session.ID, func(current *server.Session) {
-			current.Status = "stale"
-			current.Error = "restore opencode web port: " + err.Error()
-		})
-		return
-	}
-	if hostPort == "" {
-		srv.UpdateSession(session.ID, func(current *server.Session) {
-			current.Status = "stale"
-			current.Error = "restore opencode web port: no published port"
 		})
 		return
 	}
@@ -152,6 +142,27 @@ func restoreOpenCodeWebSession(ctx context.Context, srv *server.Server, session 
 		}
 		current.Sandbox.WebURL = "http://localhost:" + hostPort
 	})
+}
+
+func restoreOpenCodeWebRuntime(ctx context.Context, sbx *sandbox.SBX, session *server.Session) (string, error) {
+	if err := sbx.PublishPort(ctx, sandbox.Name(session.ID), "4096"); err != nil {
+		return "", fmt.Errorf("publish port: %w", err)
+	}
+	if err := sbx.StartOpenCodeWeb(ctx, session.ID, session.WorkspacePath, defaultSessionModel(""), "4096"); err != nil {
+		return "", err
+	}
+	hostPort, err := sbx.PublishedHostPort(ctx, session.ID, "4096")
+	if err != nil {
+		return "", fmt.Errorf("published port: %w", err)
+	}
+	if hostPort == "" {
+		return "", fmt.Errorf("published port: no published port")
+	}
+	return hostPort, nil
+}
+
+func isMissingSandboxRuntime(err error) bool {
+	return strings.Contains(err.Error(), "runtime not found")
 }
 
 func defaultSessionModel(model string) string {
