@@ -61,7 +61,7 @@ func TestCreateAndGetTask(t *testing.T) {
 }
 
 func TestConfigAndOpenAPI(t *testing.T) {
-	t.Setenv("ANVIL_MODEL", "openai/gpt-5.5")
+	t.Setenv("ANVIL_MODEL", "opencode/gpt-5.6-luna")
 	t.Setenv("ANVIL_SMALL_MODEL", "opencode/deepseek-v4-flash-free")
 	srv := New(func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error { return nil }, slog.Default(), "")
 	for _, path := range []string{"/config", "/repositories", "/openapi.json"} {

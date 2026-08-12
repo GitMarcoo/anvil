@@ -5,7 +5,7 @@ import "testing"
 func TestAggregateUsage(t *testing.T) {
 	messages := []openCodeMessageResponse{
 		{Info: openCodeMessageInfo{ID: "usr", Role: "user"}},
-		{Info: openCodeMessageInfo{ID: "msg1", Role: "assistant", Agent: "build", ProviderID: "opencode", ModelID: "gpt-5.5", Cost: 1.25, Tokens: openCodeTokenCounts{Input: 100, Output: 50, Reasoning: 25}}},
+		{Info: openCodeMessageInfo{ID: "msg1", Role: "assistant", Agent: "build", ProviderID: "opencode", ModelID: "gpt-5.6-luna", Cost: 1.25, Tokens: openCodeTokenCounts{Input: 100, Output: 50, Reasoning: 25}}},
 		{Info: openCodeMessageInfo{ID: "msg2", Role: "assistant", Agent: "title", ProviderID: "opencode", ModelID: "deepseek-v4-flash-free", Tokens: openCodeTokenCounts{Input: 10, Output: 5}}},
 	}
 	messages[1].Info.Tokens.Cache.Read = 30

@@ -127,7 +127,7 @@ function App() {
           template: config?.defaultTemplate || "docker/sandbox-templates:opencode-docker",
           workspaceRoot: config?.defaultWorkspaceRoot || "/var/lib/anvil/workspaces",
           keepWorkspace: true,
-          model: config?.defaultModel || "openai/gpt-5.5"
+          model: config?.defaultModel || "opencode/gpt-5.6-luna"
         })
       });
       await refresh();
@@ -146,7 +146,7 @@ function App() {
         body: JSON.stringify({
           repo,
           task: taskPrompt,
-          model: config?.defaultModel || "openai/gpt-5.5",
+          model: config?.defaultModel || "opencode/gpt-5.6-luna",
           template: config?.defaultTemplate || "docker/sandbox-templates:opencode-docker",
           workspaceRoot: config?.defaultWorkspaceRoot || "/var/lib/anvil/workspaces",
           validationCommands: ["go test ./..."],

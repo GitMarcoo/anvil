@@ -226,7 +226,7 @@ OpenCode web sessions receive an `OPENCODE_CONFIG_CONTENT` value with separate p
 Use a cheaper `ANVIL_SMALL_MODEL` when the primary model is expensive. OpenCode Zen model IDs use the `opencode/<model-id>` format. For example:
 
 ```text
-ANVIL_MODEL=opencode/gpt-5.5
+ANVIL_MODEL=opencode/gpt-5.6-luna
 ANVIL_SMALL_MODEL=opencode/deepseek-v4-flash-free
 ```
 

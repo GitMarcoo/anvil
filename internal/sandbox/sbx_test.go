@@ -71,7 +71,7 @@ func TestParsePublishedHostPortTableFormat(t *testing.T) {
 }
 
 func TestOpenCodeConfigEnvUsesSeparateSmallModel(t *testing.T) {
-	env := openCodeConfigEnv("opencode/gpt-5.5", "opencode/deepseek-v4-flash-free")
+	env := openCodeConfigEnv("opencode/gpt-5.6-luna", "opencode/deepseek-v4-flash-free")
 	const prefix = "OPENCODE_CONFIG_CONTENT="
 	if !strings.HasPrefix(env, prefix) {
 		t.Fatalf("env = %q", env)
@@ -90,7 +90,7 @@ func TestOpenCodeConfigEnvUsesSeparateSmallModel(t *testing.T) {
 	if err := json.Unmarshal([]byte(strings.TrimPrefix(env, prefix)), &config); err != nil {
 		t.Fatal(err)
 	}
-	if config.Model != "opencode/gpt-5.5" || config.SmallModel != "opencode/deepseek-v4-flash-free" {
+	if config.Model != "opencode/gpt-5.6-luna" || config.SmallModel != "opencode/deepseek-v4-flash-free" {
 		t.Fatalf("config = %#v", config)
 	}
 	for _, agent := range []string{"title", "summary", "compaction"} {
@@ -98,7 +98,7 @@ func TestOpenCodeConfigEnvUsesSeparateSmallModel(t *testing.T) {
 			t.Fatalf("agent %s model = %q", agent, config.Agent[agent].Model)
 		}
 	}
-	if !reflect.DeepEqual(config.Provider["opencode"].Whitelist, []string{"gpt-5.5", "deepseek-v4-flash-free"}) {
+	if !reflect.DeepEqual(config.Provider["opencode"].Whitelist, []string{"gpt-5.6-luna", "deepseek-v4-flash-free"}) {
 		t.Fatalf("whitelist = %#v", config.Provider["opencode"].Whitelist)
 	}
 	if !reflect.DeepEqual(config.Provider["opencode"].Blacklist, []string{"gpt-5.5-pro", "gpt-5.4-pro"}) {
