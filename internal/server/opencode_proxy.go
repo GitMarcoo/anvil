@@ -260,11 +260,6 @@ func (s *Server) proxyOpenCodeWithID(w http.ResponseWriter, r *http.Request, id 
 	}
 	proxy.ErrorHandler = func(w http.ResponseWriter, req *http.Request, err error) {
 		s.logger.Warn("opencode proxy", "session_id", id, "path", req.URL.Path, "error", err)
-		if prefix == "" && req.URL.Path == "/" {
-			clearOpenCodeSessionCookie(w)
-			http.Redirect(w, req, "/ui/", http.StatusFound)
-			return
-		}
 		writeError(w, http.StatusBadGateway, "opencode proxy: "+err.Error())
 	}
 	proxy.ServeHTTP(w, r)
