@@ -2,7 +2,6 @@ package server
 
 import (
 	"bytes"
-	"encoding/base64"
 	"fmt"
 	"io"
 	"net/http"
@@ -45,6 +44,11 @@ func (s *Server) proxyOpenCodeFromReferer(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
+	if isOpenCodeSessionPageRequest(r) {
+		http.SetCookie(w, &http.Cookie{Name: "anvil_opencode_session", Value: id, Path: "/", SameSite: http.SameSiteLaxMode})
+		http.Redirect(w, r, "/", http.StatusFound)
+		return
+	}
 	prefix := "/opencode/" + id
 	if openCodeSessionIDFromCookie(r) == id {
 		prefix = ""
@@ -61,7 +65,16 @@ func (s *Server) proxyOpenCodeFromCookie(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
+	if isOpenCodeSessionPageRequest(r) {
+		http.SetCookie(w, &http.Cookie{Name: "anvil_opencode_session", Value: id, Path: "/", SameSite: http.SameSiteLaxMode})
+		http.Redirect(w, r, "/", http.StatusFound)
+		return
+	}
 	s.proxyOpenCodeWithID(w, r, id, "")
+}
+
+func isOpenCodeSessionPageRequest(r *http.Request) bool {
+	return strings.HasPrefix(r.URL.Path, "/server/") && strings.Contains(r.URL.Path, "/session/") && strings.Contains(r.Header.Get("Accept"), "text/html")
 }
 
 func openCodeSessionIDFromReferer(referer string) string {
@@ -112,15 +125,6 @@ func (s *Server) proxyOpenCode(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if r.URL.Path == "/opencode/"+id || r.URL.Path == "/opencode/"+id+"/" {
 		http.SetCookie(w, &http.Cookie{Name: "anvil_opencode_session", Value: id, Path: "/", SameSite: http.SameSiteLaxMode})
-		s.mu.RLock()
-		session := s.sessions[id]
-		s.mu.RUnlock()
-		if session != nil && session.Sandbox != nil && session.Sandbox.OpenCodeSessionID != "" {
-			serverURL := publicURL(r, "")
-			encodedServer := base64.StdEncoding.EncodeToString([]byte(serverURL))
-			http.Redirect(w, r, "/server/"+encodedServer+"/session/"+session.Sandbox.OpenCodeSessionID, http.StatusFound)
-			return
-		}
 		http.Redirect(w, r, "/", http.StatusFound)
 		return
 	}
@@ -202,15 +206,4 @@ func rewriteOpenCodeCSS(body []byte, prefix string) []byte {
 	body = bytes.ReplaceAll(body, []byte(`url("/`), []byte(`url("`+prefix+`/`))
 	body = bytes.ReplaceAll(body, []byte(`url('/`), []byte(`url('`+prefix+`/`))
 	return body
-}
-
-func publicURL(r *http.Request, prefix string) string {
-	scheme := "http"
-	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
-		scheme = "https"
-	}
-	if forwardedHost := r.Header.Get("X-Forwarded-Host"); forwardedHost != "" {
-		return scheme + "://" + forwardedHost + prefix
-	}
-	return scheme + "://" + r.Host + prefix
 }
