@@ -171,6 +171,10 @@ func (s *Server) proxyOpenCodeFromCookie(w http.ResponseWriter, r *http.Request)
 	s.proxyOpenCodeWithID(w, r, id, "")
 }
 
+func clearOpenCodeSessionCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{Name: "anvil_opencode_session", Value: "", Path: "/", MaxAge: -1, SameSite: http.SameSiteLaxMode})
+}
+
 func openCodeSessionIDFromReferer(referer string) string {
 	parsed, err := url.Parse(referer)
 	if err != nil {
@@ -278,6 +282,11 @@ func (s *Server) proxyOpenCodeWithID(w http.ResponseWriter, r *http.Request, id 
 	session := s.sessions[id]
 	s.mu.RUnlock()
 	if session == nil || session.Sandbox == nil || session.Sandbox.WebURL == "" {
+		if prefix == "" {
+			clearOpenCodeSessionCookie(w)
+			http.Redirect(w, r, "/ui/", http.StatusFound)
+			return
+		}
 		writeError(w, http.StatusNotFound, "opencode web session not found")
 		return
 	}
@@ -330,9 +339,18 @@ func (s *Server) proxyOpenCodeWithID(w http.ResponseWriter, r *http.Request, id 
 	}
 	proxy.ErrorHandler = func(w http.ResponseWriter, req *http.Request, err error) {
 		s.logger.Warn("opencode proxy", "session_id", id, "path", req.URL.Path, "error", err)
+		if prefix == "" && isConnectionRefused(err) {
+			clearOpenCodeSessionCookie(w)
+			http.Redirect(w, req, "/ui/", http.StatusFound)
+			return
+		}
 		writeError(w, http.StatusBadGateway, "opencode proxy: "+err.Error())
 	}
 	proxy.ServeHTTP(w, r)
+}
+
+func isConnectionRefused(err error) bool {
+	return strings.Contains(err.Error(), "connection refused")
 }
 
 func (s *Server) serveOpenCodeRoot(w http.ResponseWriter, r *http.Request, id string, target *url.URL) {
