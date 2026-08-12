@@ -102,6 +102,18 @@ func removeSession(ctx context.Context, session *server.Session, logger *slog.Lo
 	return nil
 }
 
+func stopSessionSandbox(ctx context.Context, session *server.Session, logger *slog.Logger) error {
+	sbx := sandbox.NewSBX(os.Stdout, os.Stderr)
+	if err := sbx.Remove(ctx, session.ID); err != nil {
+		if isMissingSandboxRuntime(err) {
+			logger.Warn("stop session sandbox already missing", "error", err)
+			return nil
+		}
+		return fmt.Errorf("stop session sandbox: %w", err)
+	}
+	return nil
+}
+
 func restoreOpenCodeWebSessions(ctx context.Context, srv *server.Server, logger *slog.Logger) {
 	for _, session := range srv.SessionsSnapshot() {
 		if session.Status != "running" || session.Mode != "opencode-web" || session.WorkspacePath == "" {
@@ -184,7 +196,7 @@ func publishSession(ctx context.Context, session *server.Session, req server.Pub
 	cfg, err := config.LoadRunConfig(config.RunFlags{
 		TaskID:             "session-" + session.ID,
 		RepositoryURL:      session.RepositoryURL,
-		Task:               "Publish interactive Anvil session " + session.ID,
+		Task:               sessionPublishDescription(session),
 		BaseBranch:         req.BaseBranch,
 		ValidationCommands: req.ValidationCommands,
 		CommitMessage:      req.CommitMessage,
@@ -246,6 +258,14 @@ func publishSession(ctx context.Context, session *server.Session, req server.Pub
 		pullRequestURL = session.PullRequestURL
 	}
 	return server.PublishSessionResponse{SessionID: session.ID, Status: result.Status, Branch: result.Branch, Commit: result.Commit, PullRequestURL: pullRequestURL, ChangedFiles: result.ChangedFiles}, nil
+}
+
+func sessionPublishDescription(session *server.Session) string {
+	description := "Publish interactive Anvil session " + session.ID
+	if publicURL := strings.TrimRight(os.Getenv("ANVIL_PUBLIC_URL"), "/"); publicURL != "" {
+		description += "\n\nAnvil session: " + publicURL + "/ui/?session=" + session.ID
+	}
+	return description
 }
 
 func sessionAgent(mode, agent string) (string, error) {

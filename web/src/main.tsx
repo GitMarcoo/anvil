@@ -193,6 +193,20 @@ function App() {
     }
   }
 
+  async function stopSession(id: string) {
+    if (!confirm("Stop this sandbox? The workspace and session record will be kept.")) return;
+    setBusy(true);
+    try {
+      await request(`/sessions/${id}/stop`, { method: "POST" });
+      setMessage("Sandbox stopped. Workspace kept.");
+      await refresh();
+    } catch (error) {
+      setMessage(error instanceof Error ? `Stop failed: ${error.message}` : `Stop failed: ${String(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function deleteSelectedSessions() {
     if (selectedSessionIds.length === 0) return;
     if (!confirm(`Delete ${selectedSessionIds.length} selected session(s), sandboxes, and workspaces?`)) return;
@@ -223,6 +237,14 @@ function App() {
   function repositoryName(repositoryUrl?: string) {
     if (!repositoryUrl) return "";
     return repositories.find((repository) => repository.cloneUrl === repositoryUrl)?.fullName || repositoryUrl;
+  }
+
+  function canPublish(session: Session) {
+    return ["running", "stopped", "stale"].includes(session.status);
+  }
+
+  function canRestart(session: Session) {
+    return session.mode === "opencode-web" && ["stopped", "stale", "failed"].includes(session.status);
   }
 
   function stableNewestFirst<T extends { id: string; createdAt?: string }>(items: T[]) {
@@ -299,8 +321,10 @@ function App() {
                   <td>
                     <div className="actions">
                       {session.sandbox?.webURL && <a className="button" href={sessionUrl(session)} target="_blank">Open</a>}
-                      {session.mode === "opencode-web" && ["stale", "failed"].includes(session.status) && <button disabled={busy} onClick={() => void restartSession(session.id)}>Restart</button>}
-                      <button disabled={busy || session.status !== "running"} onClick={() => void publishSession(session.id)}>Publish PR</button>
+                      {session.status === "running" && <button className="secondary-button" disabled={busy} onClick={() => void stopSession(session.id)}>Stop</button>}
+                      {canRestart(session) && <button disabled={busy} onClick={() => void restartSession(session.id)}>Restart</button>}
+                      <button disabled={busy || !canPublish(session)} onClick={() => void publishSession(session.id)}>Publish PR</button>
+                      {session.pullRequestUrl && <a className="button secondary-button" href={session.pullRequestUrl} target="_blank">Open PR</a>}
                       <button className="danger-button" disabled={busy} onClick={() => void deleteSession(session.id)}>Delete</button>
                     </div>
                   </td>

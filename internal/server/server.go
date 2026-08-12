@@ -18,6 +18,7 @@ type SessionCreator func(ctx context.Context, req CreateSessionRequest, id strin
 type SessionRemover func(ctx context.Context, session *Session, logger *slog.Logger) error
 type SessionPublisher func(ctx context.Context, session *Session, req PublishSessionRequest, logger *slog.Logger) (PublishSessionResponse, error)
 type SessionRestarter func(ctx context.Context, session *Session, logger *slog.Logger)
+type SessionStopper func(ctx context.Context, session *Session, logger *slog.Logger) error
 
 type SessionStore interface {
 	LoadSessions(ctx context.Context) ([]*Session, error)
@@ -30,6 +31,7 @@ type Server struct {
 	remover   SessionRemover
 	publisher SessionPublisher
 	restarter SessionRestarter
+	stopper   SessionStopper
 	store     SessionStore
 	logger    *slog.Logger
 	token     string
@@ -164,6 +166,10 @@ func NewWithSessionPublisher(executor Executor, creator SessionCreator, remover 
 
 func (s *Server) SetSessionRestarter(restarter SessionRestarter) {
 	s.restarter = restarter
+}
+
+func (s *Server) SetSessionStopper(stopper SessionStopper) {
+	s.stopper = stopper
 }
 
 func (s *Server) SetSessionStore(store SessionStore) {

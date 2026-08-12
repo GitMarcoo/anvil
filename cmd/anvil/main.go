@@ -51,6 +51,7 @@ func newServeCommand() *cobra.Command {
 			srv.SetSessionRestarter(func(ctx context.Context, session *server.Session, logger *slog.Logger) {
 				restoreOpenCodeWebSession(ctx, srv, session, logger)
 			})
+			srv.SetSessionStopper(stopSessionSandbox)
 			if err := srv.LoadSessions(cmd.Context(), sessionStore); err != nil {
 				return fmt.Errorf("load sessions: %w", err)
 			}

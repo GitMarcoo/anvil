@@ -23,8 +23,8 @@ func (s *Server) publishSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "session not found")
 		return
 	}
-	if session.Status != "running" {
-		writeError(w, http.StatusConflict, "session is not running")
+	if !canPublishSession(session) {
+		writeError(w, http.StatusConflict, "session cannot be published")
 		return
 	}
 	var req PublishSessionRequest
@@ -51,6 +51,46 @@ func (s *Server) publishSession(w http.ResponseWriter, r *http.Request) {
 		}
 	})
 	writeJSON(w, http.StatusOK, result)
+}
+
+func canPublishSession(session *Session) bool {
+	if session == nil || session.WorkspacePath == "" {
+		return false
+	}
+	return session.Status == "running" || session.Status == "stopped" || session.Status == "stale"
+}
+
+func (s *Server) stopSession(w http.ResponseWriter, r *http.Request) {
+	if s.stopper == nil {
+		writeError(w, http.StatusNotImplemented, "session stop is not configured")
+		return
+	}
+	id := r.PathValue("id")
+	s.mu.RLock()
+	session := s.sessions[id]
+	s.mu.RUnlock()
+	if session == nil {
+		writeError(w, http.StatusNotFound, "session not found")
+		return
+	}
+	if session.Status != "running" && session.Status != "restoring" {
+		writeError(w, http.StatusConflict, "session is not running")
+		return
+	}
+	if err := s.stopper(r.Context(), session, s.logger.With("session_id", id)); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.updateSession(id, func(session *Session) {
+		session.Status = "stopped"
+		session.Error = ""
+		session.EndedAt = time.Now().UTC()
+		if session.Sandbox != nil {
+			session.Sandbox.WebURL = ""
+			session.Sandbox.OpenCodeSessionID = ""
+		}
+	})
+	writeJSON(w, http.StatusOK, session)
 }
 
 func (s *Server) restartSession(w http.ResponseWriter, r *http.Request) {
