@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -111,7 +112,7 @@ func (s *Server) proxyOpenCodeFromReferer(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	if isOpenCodeSessionPageRequest(r) {
+	if isOpenCodeSessionPageRequest(r) && !strings.Contains(r.URL.Path, "/project/") {
 		http.SetCookie(w, &http.Cookie{Name: "anvil_opencode_session", Value: id, Path: "/", SameSite: http.SameSiteLaxMode})
 		http.Redirect(w, r, "/", http.StatusFound)
 		return
@@ -132,7 +133,7 @@ func (s *Server) proxyOpenCodeFromCookie(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
-	if isOpenCodeSessionPageRequest(r) {
+	if isOpenCodeSessionPageRequest(r) && !strings.Contains(r.URL.Path, "/project/") {
 		http.SetCookie(w, &http.Cookie{Name: "anvil_opencode_session", Value: id, Path: "/", SameSite: http.SameSiteLaxMode})
 		http.Redirect(w, r, "/", http.StatusFound)
 		return
@@ -192,10 +193,60 @@ func (s *Server) proxyOpenCode(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if r.URL.Path == "/opencode/"+id || r.URL.Path == "/opencode/"+id+"/" {
 		http.SetCookie(w, &http.Cookie{Name: "anvil_opencode_session", Value: id, Path: "/", SameSite: http.SameSiteLaxMode})
+		if route := s.openCodeSessionRoute(r, id); route != "" {
+			http.Redirect(w, r, route, http.StatusFound)
+			return
+		}
 		http.Redirect(w, r, "/", http.StatusFound)
 		return
 	}
 	s.proxyOpenCodeWithID(w, r, id, "/opencode/"+id)
+}
+
+func (s *Server) openCodeSessionRoute(r *http.Request, id string) string {
+	s.mu.RLock()
+	session := s.sessions[id]
+	s.mu.RUnlock()
+	if session == nil || session.Sandbox == nil || session.Sandbox.WebURL == "" || session.Sandbox.OpenCodeSessionID == "" {
+		return ""
+	}
+	projectID, err := fetchOpenCodeSessionProjectID(r.Context(), session.Sandbox.WebURL, session.Sandbox.OpenCodeSessionID)
+	if err != nil {
+		s.logger.Warn("resolve opencode session project", "session_id", id, "opencode_session_id", session.Sandbox.OpenCodeSessionID, "error", err)
+		return ""
+	}
+	serverURL := publicURL(r, "")
+	encodedServer := base64.StdEncoding.EncodeToString([]byte(serverURL))
+	return "/server/" + encodedServer + "/project/" + projectID + "/session/" + session.Sandbox.OpenCodeSessionID
+}
+
+func fetchOpenCodeSessionProjectID(ctx context.Context, webURL string, openCodeSessionID string) (string, error) {
+	client := &http.Client{Timeout: 5 * time.Second}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, webURL+"/session", nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("session status %s", resp.Status)
+	}
+	var sessions []struct {
+		ID        string `json:"id"`
+		ProjectID string `json:"projectID"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&sessions); err != nil {
+		return "", err
+	}
+	for _, session := range sessions {
+		if session.ID == openCodeSessionID && session.ProjectID != "" {
+			return session.ProjectID, nil
+		}
+	}
+	return "", fmt.Errorf("opencode session %q has no project", openCodeSessionID)
 }
 
 func (s *Server) proxyOpenCodeWithID(w http.ResponseWriter, r *http.Request, id string, prefix string) {
@@ -273,4 +324,15 @@ func rewriteOpenCodeCSS(body []byte, prefix string) []byte {
 	body = bytes.ReplaceAll(body, []byte(`url("/`), []byte(`url("`+prefix+`/`))
 	body = bytes.ReplaceAll(body, []byte(`url('/`), []byte(`url('`+prefix+`/`))
 	return body
+}
+
+func publicURL(r *http.Request, prefix string) string {
+	scheme := "http"
+	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+		scheme = "https"
+	}
+	if forwardedHost := r.Header.Get("X-Forwarded-Host"); forwardedHost != "" {
+		return scheme + "://" + forwardedHost + prefix
+	}
+	return scheme + "://" + r.Host + prefix
 }
