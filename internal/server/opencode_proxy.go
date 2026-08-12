@@ -10,9 +10,12 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
+
+var openCodeDefaultTitlePattern = regexp.MustCompile(`^(New session|Child session) - \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$`)
 
 type retryTransport struct {
 	base http.RoundTripper
@@ -20,6 +23,7 @@ type retryTransport struct {
 
 type openCodeSessionSummary struct {
 	ID        string `json:"id"`
+	Title     string `json:"title"`
 	Directory string `json:"directory"`
 	Time      struct {
 		Created int64 `json:"created"`
@@ -125,6 +129,17 @@ func openCodeCandidateRoutes(sessionBody any, openCodeSessionID string) []string
 	return nil
 }
 
+func openCodeSessionTitle(ctx context.Context, webURL string, workspacePath string) (string, error) {
+	summary, err := latestOpenCodeSessionSummary(ctx, webURL, workspacePath)
+	if err != nil {
+		return "", err
+	}
+	if openCodeDefaultTitlePattern.MatchString(summary.Title) {
+		return "", nil
+	}
+	return summary.Title, nil
+}
+
 func fetchOpenCodeDebugJSON(ctx context.Context, client *http.Client, endpoint string) (int, any, string) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -220,38 +235,38 @@ func (s *Server) openCodeProjectSessionRoute(ctx context.Context, id string) str
 	if session.Sandbox == nil || session.Sandbox.WebURL == "" {
 		return route
 	}
-	openCodeSessionID, err := latestOpenCodeSessionID(ctx, session.Sandbox.WebURL, session.WorkspacePath)
+	latest, err := latestOpenCodeSessionSummary(ctx, session.Sandbox.WebURL, session.WorkspacePath)
 	if err != nil {
 		s.logger.Warn("resolve latest opencode session", "session_id", id, "error", err)
 		return route
 	}
-	if openCodeSessionID == "" {
+	if latest.ID == "" {
 		return route
 	}
-	return route + "/" + openCodeSessionID
+	return route + "/" + latest.ID
 }
 
 func openCodePathSlug(path string) string {
 	return base64.RawURLEncoding.EncodeToString([]byte(path))
 }
 
-func latestOpenCodeSessionID(ctx context.Context, webURL string, workspacePath string) (string, error) {
+func latestOpenCodeSessionSummary(ctx context.Context, webURL string, workspacePath string) (openCodeSessionSummary, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(webURL, "/")+"/session", nil)
 	if err != nil {
-		return "", err
+		return openCodeSessionSummary{}, err
 	}
 	client := &http.Client{Timeout: 5 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", err
+		return openCodeSessionSummary{}, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("list sessions: status %s", resp.Status)
+		return openCodeSessionSummary{}, fmt.Errorf("list sessions: status %s", resp.Status)
 	}
 	var sessions []openCodeSessionSummary
 	if err := json.NewDecoder(resp.Body).Decode(&sessions); err != nil {
-		return "", err
+		return openCodeSessionSummary{}, err
 	}
 	var latest openCodeSessionSummary
 	found := false
@@ -265,9 +280,9 @@ func latestOpenCodeSessionID(ctx context.Context, webURL string, workspacePath s
 		}
 	}
 	if !found {
-		return "", nil
+		return openCodeSessionSummary{}, nil
 	}
-	return latest.ID, nil
+	return latest, nil
 }
 
 func sessionTime(session openCodeSessionSummary) int64 {

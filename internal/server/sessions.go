@@ -134,9 +134,27 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 		if session.Status == "deleted" {
 			continue
 		}
-		sessions = append(sessions, session)
+		copy := *session
+		if session.Sandbox != nil {
+			sandbox := *session.Sandbox
+			copy.Sandbox = &sandbox
+		}
+		sessions = append(sessions, &copy)
 	}
 	s.mu.RUnlock()
+	for _, session := range sessions {
+		if session.Mode != "opencode-web" || session.WorkspacePath == "" || session.Sandbox == nil || session.Sandbox.WebURL == "" {
+			continue
+		}
+		title, err := openCodeSessionTitle(r.Context(), session.Sandbox.WebURL, session.WorkspacePath)
+		if err != nil || title == "" || title == session.Title {
+			continue
+		}
+		session.Title = title
+		s.updateSession(session.ID, func(current *Session) {
+			current.Title = title
+		})
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"sessions": sessions})
 }
 

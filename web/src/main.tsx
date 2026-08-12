@@ -14,6 +14,7 @@ type Session = {
   status: string;
   error?: string;
   mode: string;
+  title?: string;
   repo?: string;
   workspacePath?: string;
   sandbox?: Sandbox;
@@ -300,6 +301,7 @@ function App() {
             <thead>
               <tr>
                 <th><input aria-label="Select all sessions" type="checkbox" checked={sessions.length > 0 && selectedSessionIds.length === sessions.length} onChange={(event) => toggleAllSessionsSelected(event.target.checked)} /></th>
+                <th>About</th>
                 <th>Mode</th>
                 <th>Status</th>
                 <th>Repository</th>
@@ -310,7 +312,8 @@ function App() {
               {sessions.map((session) => (
                 <tr key={session.id}>
                   <td><input aria-label={`Select session ${session.id}`} type="checkbox" checked={selectedSessionIds.includes(session.id)} onChange={() => toggleSessionSelected(session.id)} /></td>
-                  <td><strong>{session.mode}</strong><small>{session.id}</small></td>
+                  <td><strong>{session.title || session.id}</strong><small>{session.id}</small></td>
+                  <td><span className="pill">{session.mode}</span></td>
                   <td>
                     <span className="pill">{session.status}</span>
                     {session.publishBranch && <small>{session.publishBranch}</small>}
