@@ -177,6 +177,10 @@ func (s *Server) proxyOpenCodeWithID(w http.ResponseWriter, r *http.Request, id 
 	}
 	proxy.ModifyResponse = func(resp *http.Response) error {
 		contentType := resp.Header.Get("Content-Type")
+		if strings.Contains(contentType, "text/html") && isOpenCodeRootPath(r.URL.Path, prefix) {
+			resp.Header.Del("Content-Security-Policy")
+			return nil
+		}
 		if !isRewritableOpenCodeResponse(contentType) {
 			return nil
 		}
@@ -201,6 +205,11 @@ func (s *Server) proxyOpenCodeWithID(w http.ResponseWriter, r *http.Request, id 
 		writeError(w, http.StatusBadGateway, "opencode proxy: "+err.Error())
 	}
 	proxy.ServeHTTP(w, r)
+}
+
+func isOpenCodeRootPath(path string, prefix string) bool {
+	trimmed := strings.TrimPrefix(path, prefix)
+	return trimmed == "" || trimmed == "/"
 }
 
 func openCodeProxyTransport() http.RoundTripper {
