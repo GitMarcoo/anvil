@@ -233,7 +233,7 @@ function App() {
                   <td className="repo-cell">{session.repo}</td>
                   <td>
                     <div className="actions">
-                      {session.sandbox?.openCodeSessionId && <a className="button" href={sessionUrl(session)} target="_blank">Open</a>}
+                      {session.sandbox?.webURL && <a className="button" href={sessionUrl(session)} target="_blank">Open</a>}
                       <button disabled={busy || session.status !== "running"} onClick={() => void publishSession(session.id)}>Publish PR</button>
                       <button className="danger-button" disabled={busy} onClick={() => void deleteSession(session.id)}>Delete</button>
                     </div>

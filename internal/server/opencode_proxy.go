@@ -3,7 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -203,26 +202,10 @@ func (s *Server) proxyOpenCode(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if r.URL.Path == "/opencode/"+id || r.URL.Path == "/opencode/"+id+"/" {
 		http.SetCookie(w, &http.Cookie{Name: "anvil_opencode_session", Value: id, Path: "/", SameSite: http.SameSiteLaxMode})
-		if route := s.openCodeSessionRoute(r, id); route != "" {
-			http.Redirect(w, r, route, http.StatusFound)
-			return
-		}
 		http.Redirect(w, r, "/", http.StatusFound)
 		return
 	}
 	s.proxyOpenCodeWithID(w, r, id, "/opencode/"+id)
-}
-
-func (s *Server) openCodeSessionRoute(r *http.Request, id string) string {
-	s.mu.RLock()
-	session := s.sessions[id]
-	s.mu.RUnlock()
-	if session == nil || session.Sandbox == nil || session.Sandbox.WebURL == "" || session.Sandbox.OpenCodeSessionID == "" {
-		return ""
-	}
-	serverURL := publicURL(r, "")
-	encodedServer := base64.StdEncoding.EncodeToString([]byte(serverURL))
-	return "/server/" + encodedServer + "/session/" + session.Sandbox.OpenCodeSessionID
 }
 
 func (s *Server) proxyOpenCodeWithID(w http.ResponseWriter, r *http.Request, id string, prefix string) {

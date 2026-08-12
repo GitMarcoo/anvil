@@ -83,10 +83,6 @@ func createSession(ctx context.Context, req server.CreateSessionRequest, id stri
 		}
 		if hostPort != "" {
 			webURL = "http://localhost:" + hostPort
-			openCodeSessionID, err = sbx.CreateOpenCodeSession(ctx, hostPort, "Anvil session "+id)
-			if err != nil {
-				logger.Warn("create opencode web session", "error", err)
-			}
 		}
 	}
 	cleanupWorkspace = false
