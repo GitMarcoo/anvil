@@ -10,6 +10,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /sessions", s.createSession)
 	mux.HandleFunc("GET /sessions", s.listSessions)
 	mux.HandleFunc("GET /sessions/{id}", s.getSession)
+	mux.HandleFunc("GET /sessions/{id}/usage", s.getSessionUsage)
 	mux.HandleFunc("POST /sessions/{id}/publish", s.publishSession)
 	mux.HandleFunc("POST /sessions/{id}/stop", s.stopSession)
 	mux.HandleFunc("POST /sessions/{id}/restart", s.restartSession)

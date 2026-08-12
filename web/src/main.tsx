@@ -21,7 +21,17 @@ type Session = {
   publishBranch?: string;
   pullRequestUrl?: string;
   lastPublishedCommit?: string;
+  usage?: Usage;
   createdAt?: string;
+};
+
+type Usage = {
+  cost?: number;
+  input?: number;
+  output?: number;
+  reasoning?: number;
+  cacheRead?: number;
+  cacheWrite?: number;
 };
 
 type Task = {
@@ -258,6 +268,23 @@ function App() {
     });
   }
 
+  function formatCost(value?: number) {
+    if (!value) return "$0.00";
+    return value < 0.01 ? `<$0.01` : `$${value.toFixed(2)}`;
+  }
+
+  function formatTokens(value?: number) {
+    if (!value) return "0";
+    if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
+    if (value >= 1_000) return `${(value / 1_000).toFixed(1)}k`;
+    return String(value);
+  }
+
+  function totalTokens(usage?: Usage) {
+    if (!usage) return 0;
+    return (usage.input || 0) + (usage.output || 0) + (usage.reasoning || 0) + (usage.cacheRead || 0) + (usage.cacheWrite || 0);
+  }
+
   return (
     <main>
       <header>
@@ -306,6 +333,7 @@ function App() {
                 <th>Mode</th>
                 <th>Status</th>
                 <th>Repository</th>
+                <th>Usage</th>
                 <th>Actions</th>
               </tr>
             </thead>
@@ -322,6 +350,15 @@ function App() {
                     {session.error && <small className="error">{session.error}</small>}
                   </td>
                   <td className="repo-cell">{repositoryName(session.repo)}</td>
+                  <td className="usage-cell">
+                    {session.usage ? (
+                      <>
+                        <strong>{formatCost(session.usage.cost)}</strong>
+                        <small>{formatTokens(totalTokens(session.usage))} tokens</small>
+                        <small>in {formatTokens(session.usage.input)} / out {formatTokens(session.usage.output)}</small>
+                      </>
+                    ) : <small>Not available</small>}
+                  </td>
                   <td>
                     <div className="actions">
                       {session.sandbox?.webURL && <a className="button" href={sessionUrl(session)} target="_blank">Open</a>}

@@ -155,6 +155,7 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 			current.Title = title
 		})
 	}
+	populateSessionUsage(r.Context(), sessions)
 	writeJSON(w, http.StatusOK, map[string]any{"sessions": sessions})
 }
 
@@ -188,7 +189,13 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "session not found")
 		return
 	}
-	writeJSON(w, http.StatusOK, session)
+	copy := *session
+	if session.Sandbox != nil {
+		sandbox := *session.Sandbox
+		copy.Sandbox = &sandbox
+	}
+	populateSessionUsage(r.Context(), []*Session{&copy})
+	writeJSON(w, http.StatusOK, &copy)
 }
 
 func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {

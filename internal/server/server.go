@@ -76,8 +76,51 @@ type Session struct {
 	PublishBranch       string    `json:"publishBranch,omitempty"`
 	PullRequestURL      string    `json:"pullRequestUrl,omitempty"`
 	LastPublishedCommit string    `json:"lastPublishedCommit,omitempty"`
+	Usage               *Usage    `json:"usage,omitempty"`
 	CreatedAt           time.Time `json:"createdAt"`
 	EndedAt             time.Time `json:"endedAt,omitempty"`
+}
+
+type Usage struct {
+	Cost       float64 `json:"cost,omitempty"`
+	Input      int64   `json:"input,omitempty"`
+	Output     int64   `json:"output,omitempty"`
+	Reasoning  int64   `json:"reasoning,omitempty"`
+	CacheRead  int64   `json:"cacheRead,omitempty"`
+	CacheWrite int64   `json:"cacheWrite,omitempty"`
+}
+
+type UsageByModel struct {
+	ProviderID string  `json:"providerId"`
+	ModelID    string  `json:"modelId"`
+	Agent      string  `json:"agent,omitempty"`
+	Cost       float64 `json:"cost,omitempty"`
+	Input      int64   `json:"input,omitempty"`
+	Output     int64   `json:"output,omitempty"`
+	Reasoning  int64   `json:"reasoning,omitempty"`
+	CacheRead  int64   `json:"cacheRead,omitempty"`
+	CacheWrite int64   `json:"cacheWrite,omitempty"`
+}
+
+type UsageMessage struct {
+	MessageID  string  `json:"messageId"`
+	ProviderID string  `json:"providerId,omitempty"`
+	ModelID    string  `json:"modelId,omitempty"`
+	Agent      string  `json:"agent,omitempty"`
+	Cost       float64 `json:"cost,omitempty"`
+	Input      int64   `json:"input,omitempty"`
+	Output     int64   `json:"output,omitempty"`
+	Reasoning  int64   `json:"reasoning,omitempty"`
+	CacheRead  int64   `json:"cacheRead,omitempty"`
+	CacheWrite int64   `json:"cacheWrite,omitempty"`
+}
+
+type UsageReport struct {
+	SessionID         string         `json:"sessionId"`
+	OpenCodeSessionID string         `json:"openCodeSessionId,omitempty"`
+	Totals            Usage          `json:"totals"`
+	ByModel           []UsageByModel `json:"byModel,omitempty"`
+	Messages          []UsageMessage `json:"messages,omitempty"`
 }
 
 type CreateSessionRequest struct {
