@@ -163,6 +163,7 @@ func (s *Server) proxyOpenCodeWithID(w http.ResponseWriter, r *http.Request, id 
 		return
 	}
 	proxy := httputil.NewSingleHostReverseProxy(target)
+	proxy.Transport = openCodeProxyTransport()
 	originalDirector := proxy.Director
 	proxy.Director = func(req *http.Request) {
 		originalDirector(req)
@@ -200,6 +201,16 @@ func (s *Server) proxyOpenCodeWithID(w http.ResponseWriter, r *http.Request, id 
 		writeError(w, http.StatusBadGateway, "opencode proxy: "+err.Error())
 	}
 	proxy.ServeHTTP(w, r)
+}
+
+func openCodeProxyTransport() http.RoundTripper {
+	transport, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return http.DefaultTransport
+	}
+	copy := transport.Clone()
+	copy.DisableKeepAlives = true
+	return copy
 }
 
 func isRewritableOpenCodeResponse(contentType string) bool {
