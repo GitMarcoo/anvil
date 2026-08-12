@@ -13,6 +13,19 @@ import (
 	"time"
 )
 
+type retryTransport struct {
+	base http.RoundTripper
+}
+
+func (t retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(req)
+	if err == nil || !canRetryOpenCodeRequest(req) || !isTransientOpenCodeProxyError(err) {
+		return resp, err
+	}
+	retryReq := req.Clone(req.Context())
+	return t.base.RoundTrip(retryReq)
+}
+
 type openCodeDebugResponse struct {
 	AnvilSessionID     string            `json:"anvilSessionId"`
 	WebURL             string            `json:"webURL"`
@@ -191,6 +204,10 @@ func (s *Server) proxyOpenCodeWithID(w http.ResponseWriter, r *http.Request, id 
 		writeError(w, http.StatusInternalServerError, "invalid opencode web url")
 		return
 	}
+	if r.Method == http.MethodGet && isOpenCodeRootPath(r.URL.Path, prefix) {
+		s.serveOpenCodeRoot(w, r, id, target)
+		return
+	}
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	proxy.Transport = openCodeProxyTransport()
 	originalDirector := proxy.Director
@@ -236,6 +253,66 @@ func (s *Server) proxyOpenCodeWithID(w http.ResponseWriter, r *http.Request, id 
 	proxy.ServeHTTP(w, r)
 }
 
+func (s *Server) serveOpenCodeRoot(w http.ResponseWriter, r *http.Request, id string, target *url.URL) {
+	body, header, status, err := fetchOpenCodeRoot(r.Context(), target)
+	if err != nil {
+		s.logger.Warn("opencode root", "session_id", id, "error", err)
+		writeError(w, http.StatusBadGateway, "opencode proxy: "+err.Error())
+		return
+	}
+	for key, values := range header {
+		if strings.EqualFold(key, "Content-Security-Policy") || strings.EqualFold(key, "Content-Length") {
+			continue
+		}
+		for _, value := range values {
+			w.Header().Add(key, value)
+		}
+	}
+	w.Header().Set("Content-Length", fmt.Sprint(len(body)))
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
+}
+
+func fetchOpenCodeRoot(ctx context.Context, target *url.URL) ([]byte, http.Header, int, error) {
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		body, header, status, err := fetchOpenCodeRootOnce(ctx, target)
+		if err == nil {
+			return body, header, status, nil
+		}
+		lastErr = err
+		if !isTransientOpenCodeProxyError(err) {
+			break
+		}
+		time.Sleep(time.Duration(attempt+1) * 150 * time.Millisecond)
+	}
+	return nil, nil, 0, lastErr
+}
+
+func fetchOpenCodeRootOnce(ctx context.Context, target *url.URL) ([]byte, http.Header, int, error) {
+	endpoint := *target
+	endpoint.Path = "/"
+	endpoint.RawQuery = ""
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+	req.Header.Set("User-Agent", "anvil-opencode-proxy")
+	req.Header.Set("Connection", "close")
+	client := &http.Client{Transport: openCodeProxyTransport(), Timeout: 10 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	return body, resp.Header.Clone(), resp.StatusCode, nil
+}
+
 func isOpenCodeRootPath(path string, prefix string) bool {
 	trimmed := strings.TrimPrefix(path, prefix)
 	return trimmed == "" || trimmed == "/"
@@ -244,11 +321,23 @@ func isOpenCodeRootPath(path string, prefix string) bool {
 func openCodeProxyTransport() http.RoundTripper {
 	transport, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
-		return http.DefaultTransport
+		return retryTransport{base: http.DefaultTransport}
 	}
 	copy := transport.Clone()
 	copy.DisableKeepAlives = true
-	return copy
+	copy.ForceAttemptHTTP2 = false
+	return retryTransport{base: copy}
+}
+
+func canRetryOpenCodeRequest(req *http.Request) bool {
+	return req.Method == http.MethodGet || req.Method == http.MethodHead || req.Method == http.MethodOptions
+}
+
+func isTransientOpenCodeProxyError(err error) bool {
+	message := err.Error()
+	return strings.Contains(message, "connection reset by peer") ||
+		strings.Contains(message, "server closed idle connection") ||
+		strings.Contains(message, "EOF")
 }
 
 func isRewritableOpenCodeResponse(contentType string) bool {
