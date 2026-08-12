@@ -338,7 +338,7 @@ function App() {
         </div>
       </section>
 
-      <section>
+      <section className="tasks-section">
         <h2>Tasks</h2>
         <div className="cards">
           {tasks.map((task) => (
