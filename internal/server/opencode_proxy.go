@@ -22,6 +22,7 @@ type openCodeDebugResponse struct {
 	ProjectBody        any               `json:"projectBody,omitempty"`
 	SessionStatus      int               `json:"sessionStatus,omitempty"`
 	SessionBody        any               `json:"sessionBody,omitempty"`
+	CandidateRoutes    []string          `json:"candidateRoutes,omitempty"`
 	GlobalHealthStatus int               `json:"globalHealthStatus,omitempty"`
 	GlobalHealthBody   any               `json:"globalHealthBody,omitempty"`
 	Errors             map[string]string `json:"errors,omitempty"`
@@ -68,6 +69,7 @@ func (s *Server) debugOpenCodeSession(w http.ResponseWriter, r *http.Request) {
 	result.ProjectStatus, result.ProjectBody, result.Errors["project"] = fetchOpenCodeDebugJSON(r.Context(), client, session.Sandbox.WebURL+"/project")
 	result.SessionStatus, result.SessionBody, result.Errors["session"] = fetchOpenCodeDebugJSON(r.Context(), client, session.Sandbox.WebURL+"/session")
 	result.GlobalHealthStatus, result.GlobalHealthBody, result.Errors["globalHealth"] = fetchOpenCodeDebugJSON(r.Context(), client, session.Sandbox.WebURL+"/global/health")
+	result.CandidateRoutes = openCodeCandidateRoutes(result.SessionBody, session.Sandbox.OpenCodeSessionID)
 	for key, value := range result.Errors {
 		if value == "" {
 			delete(result.Errors, key)
@@ -77,6 +79,28 @@ func (s *Server) debugOpenCodeSession(w http.ResponseWriter, r *http.Request) {
 		result.Errors = nil
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+func openCodeCandidateRoutes(sessionBody any, openCodeSessionID string) []string {
+	sessions, ok := sessionBody.([]any)
+	if !ok {
+		return nil
+	}
+	for _, item := range sessions {
+		session, ok := item.(map[string]any)
+		if !ok || session["id"] != openCodeSessionID {
+			continue
+		}
+		directory, _ := session["directory"].(string)
+		if directory == "" {
+			return nil
+		}
+		return []string{
+			"/" + url.PathEscape(directory) + "/session/" + openCodeSessionID,
+			"/" + strings.TrimPrefix(directory, "/") + "/session/" + openCodeSessionID,
+		}
+	}
+	return nil
 }
 
 func fetchOpenCodeDebugJSON(ctx context.Context, client *http.Client, endpoint string) (int, any, string) {
