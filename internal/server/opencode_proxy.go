@@ -151,37 +151,11 @@ func (s *Server) proxyOpenCodeFromCookie(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
-	if r.URL.Path == "/" && !s.openCodeSessionHealthy(r.Context(), id) {
-		clearOpenCodeSessionCookie(w)
-		http.Redirect(w, r, "/ui/", http.StatusFound)
-		return
-	}
 	s.proxyOpenCodeWithID(w, r, id, "")
 }
 
 func clearOpenCodeSessionCookie(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{Name: "anvil_opencode_session", Value: "", Path: "/", MaxAge: -1, SameSite: http.SameSiteLaxMode})
-}
-
-func (s *Server) openCodeSessionHealthy(ctx context.Context, id string) bool {
-	s.mu.RLock()
-	session := s.sessions[id]
-	s.mu.RUnlock()
-	if session == nil || session.Sandbox == nil || session.Sandbox.WebURL == "" {
-		return false
-	}
-	client := &http.Client{Timeout: 2 * time.Second}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, session.Sandbox.WebURL+"/global/health", nil)
-	if err != nil {
-		return false
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		s.logger.Warn("opencode health check", "session_id", id, "error", err)
-		return false
-	}
-	defer resp.Body.Close()
-	return resp.StatusCode >= 200 && resp.StatusCode < 300
 }
 
 func openCodeSessionIDFromReferer(referer string) string {
