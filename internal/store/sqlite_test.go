@@ -22,6 +22,7 @@ func TestSQLiteSessionRoundTrip(t *testing.T) {
 		ID:            "session-1",
 		Status:        "running",
 		Mode:          "opencode-web",
+		Title:         "Fix flaky tests",
 		RepositoryURL: "ssh://git@example.com/owner/repo.git",
 		WorkspacePath: "/var/lib/anvil/workspaces/anvil-session-1/repo",
 		Sandbox: &server.Sandbox{
@@ -50,7 +51,7 @@ func TestSQLiteSessionRoundTrip(t *testing.T) {
 		t.Fatalf("loaded sessions = %d, want 1", len(loaded))
 	}
 	got := loaded[0]
-	if got.ID != session.ID || got.Status != session.Status || got.WorkspacePath != session.WorkspacePath {
+	if got.ID != session.ID || got.Status != session.Status || got.Title != session.Title || got.WorkspacePath != session.WorkspacePath {
 		t.Fatalf("loaded session = %+v", got)
 	}
 	if got.Sandbox == nil || got.Sandbox.WebURL != session.Sandbox.WebURL || got.Sandbox.OpenCodeSessionID != session.Sandbox.OpenCodeSessionID || len(got.Sandbox.PublishedPorts) != 1 {

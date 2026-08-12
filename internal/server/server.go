@@ -69,6 +69,7 @@ type Session struct {
 	Status              string    `json:"status"`
 	Error               string    `json:"error,omitempty"`
 	Mode                string    `json:"mode"`
+	Title               string    `json:"title,omitempty"`
 	RepositoryURL       string    `json:"repo,omitempty"`
 	WorkspacePath       string    `json:"workspacePath,omitempty"`
 	Sandbox             *Sandbox  `json:"sandbox,omitempty"`
