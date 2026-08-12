@@ -116,11 +116,48 @@ func openCodeConfigEnv(model string, smallModel string) string {
 	if model == "" && smallModel == "" {
 		return "OPENCODE_CONFIG_CONTENT={}"
 	}
-	content, err := json.Marshal(map[string]string{"model": model, "small_model": smallModel})
+	content, err := json.Marshal(openCodeConfig(model, smallModel))
 	if err != nil {
 		return "OPENCODE_CONFIG_CONTENT={}"
 	}
 	return "OPENCODE_CONFIG_CONTENT=" + string(content)
+}
+
+func openCodeConfig(model string, smallModel string) map[string]any {
+	config := map[string]any{
+		"model":       model,
+		"small_model": smallModel,
+	}
+	if smallModel != "" {
+		config["agent"] = map[string]any{
+			"title":      map[string]string{"model": smallModel},
+			"summary":    map[string]string{"model": smallModel},
+			"compaction": map[string]string{"model": smallModel},
+		}
+	}
+	if whitelist := openCodeZenWhitelist(model, smallModel); len(whitelist) > 0 {
+		config["provider"] = map[string]any{
+			"opencode": map[string]any{
+				"whitelist": whitelist,
+				"blacklist": []string{"gpt-5.5-pro", "gpt-5.4-pro"},
+			},
+		}
+	}
+	return config
+}
+
+func openCodeZenWhitelist(models ...string) []string {
+	seen := map[string]bool{}
+	var whitelist []string
+	for _, model := range models {
+		provider, id, ok := strings.Cut(strings.TrimSpace(model), "/")
+		if !ok || provider != "opencode" || id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		whitelist = append(whitelist, id)
+	}
+	return whitelist
 }
 
 func shellQuote(value string) string {

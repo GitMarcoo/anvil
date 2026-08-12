@@ -223,12 +223,14 @@ OpenCode web sessions receive an `OPENCODE_CONFIG_CONTENT` value with separate p
 }
 ```
 
-Use a cheaper `ANVIL_SMALL_MODEL` when the primary model is expensive. For example:
+Use a cheaper `ANVIL_SMALL_MODEL` when the primary model is expensive. OpenCode Zen model IDs use the `opencode/<model-id>` format. For example:
 
 ```text
-ANVIL_MODEL=openai/gpt-5.5
+ANVIL_MODEL=opencode/gpt-5.5
 ANVIL_SMALL_MODEL=opencode/deepseek-v4-flash-free
 ```
+
+For OpenCode web sessions, Anvil also pins the built-in `title`, `summary`, and `compaction` agents to `ANVIL_SMALL_MODEL`. When the primary or small model uses the `opencode` provider, Anvil restricts that provider's web model picker to those configured non-Pro models and blacklists known Pro variants such as `gpt-5.5-pro`.
 
 Anvil currently clones the repository on the host into a temporary workspace, then starts Docker Sandboxes with that repository path as the workspace. The sandbox sees and edits that workspace through Docker Sandboxes workspace mounting. Anvil does not yet use Docker Sandboxes clone mode or pre-copy the repository into a fully separate in-sandbox clone.
 
