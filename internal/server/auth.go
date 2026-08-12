@@ -15,6 +15,10 @@ func (s *Server) auth(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		if r.URL.Path == "/" && openCodeSessionIDFromCookie(r) != "" {
+			s.proxyOpenCodeFromCookie(w, r)
+			return
+		}
 		if s.isOpenCodeRootProxyRequest(r) {
 			next.ServeHTTP(w, r)
 			return
@@ -32,7 +36,7 @@ func (s *Server) auth(next http.Handler) http.Handler {
 
 func (s *Server) isOpenCodeRootProxyRequest(r *http.Request) bool {
 	referer := r.Header.Get("Referer")
-	if openCodeSessionIDFromReferer(referer) == "" {
+	if openCodeSessionIDFromReferer(referer) == "" && openCodeSessionIDFromCookie(r) == "" {
 		return false
 	}
 	if r.URL.Path == "/config" && strings.Contains(referer, "/ui/") {

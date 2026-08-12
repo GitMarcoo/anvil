@@ -126,10 +126,26 @@ func fetchOpenCodeDebugJSON(ctx context.Context, client *http.Client, endpoint s
 func (s *Server) proxyOpenCodeFromReferer(w http.ResponseWriter, r *http.Request) {
 	id := openCodeSessionIDFromReferer(r.Header.Get("Referer"))
 	if id == "" {
+		id = openCodeSessionIDFromCookie(r)
+	}
+	if id == "" {
 		writeError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	s.proxyOpenCodeWithID(w, r, id, "/opencode/"+id)
+	prefix := "/opencode/" + id
+	if openCodeSessionIDFromCookie(r) == id {
+		prefix = ""
+	}
+	s.proxyOpenCodeWithID(w, r, id, prefix)
+}
+
+func (s *Server) proxyOpenCodeFromCookie(w http.ResponseWriter, r *http.Request) {
+	id := openCodeSessionIDFromCookie(r)
+	if id == "" {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	s.proxyOpenCodeWithID(w, r, id, "")
 }
 
 func openCodeSessionIDFromReferer(referer string) string {
@@ -144,8 +160,21 @@ func openCodeSessionIDFromReferer(referer string) string {
 	return parts[1]
 }
 
+func openCodeSessionIDFromCookie(r *http.Request) string {
+	cookie, err := r.Cookie("anvil_opencode_session")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(cookie.Value)
+}
+
 func (s *Server) proxyOpenCode(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if r.URL.Path == "/opencode/"+id || r.URL.Path == "/opencode/"+id+"/" {
+		http.SetCookie(w, &http.Cookie{Name: "anvil_opencode_session", Value: id, Path: "/", SameSite: http.SameSiteLaxMode})
+		http.Redirect(w, r, "/", http.StatusFound)
+		return
+	}
 	s.proxyOpenCodeWithID(w, r, id, "/opencode/"+id)
 }
 
