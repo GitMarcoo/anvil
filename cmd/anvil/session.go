@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"anvil/internal/config"
 	gitpkg "anvil/internal/git"
@@ -200,7 +201,7 @@ func publishSession(ctx context.Context, session *server.Session, req server.Pub
 	if err := gitClient.Checkout(ctx, session.WorkspacePath, baseBranch); err != nil {
 		return server.PublishSessionResponse{}, fmt.Errorf("checkout base branch %q: %w", baseBranch, err)
 	}
-	workingBranch := taskpkg.WorkingBranch("session-" + session.ID)
+	workingBranch := taskpkg.WorkingBranch("session-" + session.ID + "-" + time.Now().UTC().Format("20060102-150405"))
 	if err := gitClient.CreateBranch(ctx, session.WorkspacePath, workingBranch); err != nil {
 		return server.PublishSessionResponse{}, fmt.Errorf("create branch %q: %w", workingBranch, err)
 	}

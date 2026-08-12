@@ -94,6 +94,8 @@ function App() {
         })
       });
       await refresh();
+    } catch (error) {
+      setMessage(error instanceof Error ? `Create session failed: ${error.message}` : `Create session failed: ${String(error)}`);
     } finally {
       setBusy(false);
     }
@@ -116,6 +118,8 @@ function App() {
         })
       });
       await refresh();
+    } catch (error) {
+      setMessage(error instanceof Error ? `Create task failed: ${error.message}` : `Create task failed: ${String(error)}`);
     } finally {
       setBusy(false);
     }
@@ -124,12 +128,14 @@ function App() {
   async function publishSession(id: string) {
     setBusy(true);
     try {
-      const result = await request<{ pullRequestUrl?: string; status: string }>(`/sessions/${id}/publish`, {
+      const result = await request<{ branch?: string; changedFiles?: number; pullRequestUrl?: string; status: string }>(`/sessions/${id}/publish`, {
         method: "POST",
         body: JSON.stringify({ createPR: true, validationCommands: ["go test ./..."] })
       });
-      setMessage(result.pullRequestUrl || `Publish status: ${result.status}`);
+      setMessage(result.pullRequestUrl || `Publish status: ${result.status}${result.branch ? ` on ${result.branch}` : ""}${typeof result.changedFiles === "number" ? ` (${result.changedFiles} changed file${result.changedFiles === 1 ? "" : "s"})` : ""}`);
       await refresh();
+    } catch (error) {
+      setMessage(error instanceof Error ? `Publish failed: ${error.message}` : `Publish failed: ${String(error)}`);
     } finally {
       setBusy(false);
     }
@@ -142,6 +148,8 @@ function App() {
       await request(`/sessions/${id}`, { method: "DELETE" });
       setSelectedSessionIds((ids) => ids.filter((selectedID) => selectedID !== id));
       await refresh();
+    } catch (error) {
+      setMessage(error instanceof Error ? `Delete failed: ${error.message}` : `Delete failed: ${String(error)}`);
     } finally {
       setBusy(false);
     }
@@ -155,6 +163,8 @@ function App() {
       await Promise.all(selectedSessionIds.map((id) => request(`/sessions/${id}`, { method: "DELETE" })));
       setSelectedSessionIds([]);
       await refresh();
+    } catch (error) {
+      setMessage(error instanceof Error ? `Delete selected failed: ${error.message}` : `Delete selected failed: ${String(error)}`);
     } finally {
       setBusy(false);
     }

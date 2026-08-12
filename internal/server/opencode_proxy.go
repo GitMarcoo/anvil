@@ -18,6 +18,15 @@ type retryTransport struct {
 	base http.RoundTripper
 }
 
+type openCodeSessionSummary struct {
+	ID        string `json:"id"`
+	Directory string `json:"directory"`
+	Time      struct {
+		Created int64 `json:"created"`
+		Updated int64 `json:"updated"`
+	} `json:"time"`
+}
+
 func (t retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := t.base.RoundTrip(req)
 	if err == nil || !canRetryOpenCodeRequest(req) || !isTransientOpenCodeProxyError(err) {
@@ -186,7 +195,7 @@ func (s *Server) proxyOpenCode(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if r.URL.Path == "/opencode/"+id || r.URL.Path == "/opencode/"+id+"/" {
 		http.SetCookie(w, &http.Cookie{Name: "anvil_opencode_session", Value: id, Path: "/", SameSite: http.SameSiteLaxMode})
-		if route := s.openCodeProjectSessionRoute(id); route != "" {
+		if route := s.openCodeProjectSessionRoute(r.Context(), id); route != "" {
 			http.Redirect(w, r, route, http.StatusFound)
 			return
 		}
@@ -196,18 +205,72 @@ func (s *Server) proxyOpenCode(w http.ResponseWriter, r *http.Request) {
 	s.proxyOpenCodeWithID(w, r, id, "/opencode/"+id)
 }
 
-func (s *Server) openCodeProjectSessionRoute(id string) string {
+func (s *Server) openCodeProjectSessionRoute(ctx context.Context, id string) string {
 	s.mu.RLock()
 	session := s.sessions[id]
 	s.mu.RUnlock()
 	if session == nil || session.WorkspacePath == "" {
 		return ""
 	}
-	return "/" + openCodePathSlug(session.WorkspacePath) + "/session"
+	route := "/" + openCodePathSlug(session.WorkspacePath) + "/session"
+	if session.Sandbox == nil || session.Sandbox.WebURL == "" {
+		return route
+	}
+	openCodeSessionID, err := latestOpenCodeSessionID(ctx, session.Sandbox.WebURL, session.WorkspacePath)
+	if err != nil {
+		s.logger.Warn("resolve latest opencode session", "session_id", id, "error", err)
+		return route
+	}
+	if openCodeSessionID == "" {
+		return route
+	}
+	return route + "/" + openCodeSessionID
 }
 
 func openCodePathSlug(path string) string {
 	return base64.RawURLEncoding.EncodeToString([]byte(path))
+}
+
+func latestOpenCodeSessionID(ctx context.Context, webURL string, workspacePath string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(webURL, "/")+"/session", nil)
+	if err != nil {
+		return "", err
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("list sessions: status %s", resp.Status)
+	}
+	var sessions []openCodeSessionSummary
+	if err := json.NewDecoder(resp.Body).Decode(&sessions); err != nil {
+		return "", err
+	}
+	var latest openCodeSessionSummary
+	found := false
+	for _, session := range sessions {
+		if session.Directory != workspacePath {
+			continue
+		}
+		if !found || sessionTime(session) > sessionTime(latest) {
+			latest = session
+			found = true
+		}
+	}
+	if !found {
+		return "", nil
+	}
+	return latest.ID, nil
+}
+
+func sessionTime(session openCodeSessionSummary) int64 {
+	if session.Time.Updated != 0 {
+		return session.Time.Updated
+	}
+	return session.Time.Created
 }
 
 func (s *Server) proxyOpenCodeWithID(w http.ResponseWriter, r *http.Request, id string, prefix string) {
