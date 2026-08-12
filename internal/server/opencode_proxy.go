@@ -231,7 +231,7 @@ func (s *Server) openCodeProjectSessionRoute(ctx context.Context, id string) str
 	if session == nil || session.WorkspacePath == "" {
 		return ""
 	}
-	route := "/" + openCodePathSlug(session.WorkspacePath) + "/session"
+	route := "/opencode/" + id + "/" + openCodePathSlug(session.WorkspacePath) + "/session"
 	if session.Sandbox == nil || session.Sandbox.WebURL == "" {
 		return route
 	}

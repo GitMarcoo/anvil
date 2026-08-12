@@ -77,6 +77,27 @@ func TestConfigAndOpenAPI(t *testing.T) {
 	}
 }
 
+func TestOpenCodeRedirectKeepsAnvilSessionPrefix(t *testing.T) {
+	srv := New(func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error { return nil }, slog.Default(), "")
+	srv.setSession(&Session{
+		ID:            "session-one",
+		Status:        "running",
+		Mode:          "opencode-web",
+		WorkspacePath: "/var/lib/anvil/workspaces/anvil-session-one/repo",
+		Sandbox:       &Sandbox{Name: "anvil-session-one"},
+	})
+	req := httptest.NewRequest(http.MethodGet, "/opencode/session-one/", nil)
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusFound {
+		t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
+	}
+	location := w.Header().Get("Location")
+	if !strings.HasPrefix(location, "/opencode/session-one/") {
+		t.Fatalf("location = %q", location)
+	}
+}
+
 func TestAuthRequired(t *testing.T) {
 	srv := New(func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error { return nil }, slog.Default(), "secret")
 	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
