@@ -312,7 +312,7 @@ function App() {
               {sessions.map((session) => (
                 <tr key={session.id}>
                   <td><input aria-label={`Select session ${session.id}`} type="checkbox" checked={selectedSessionIds.includes(session.id)} onChange={() => toggleSessionSelected(session.id)} /></td>
-                  <td><strong>{session.title || session.id}</strong><small>{session.id}</small></td>
+                  <td><strong>{session.title || "No title yet"}</strong><small>{session.id}</small></td>
                   <td><span className="pill">{session.mode}</span></td>
                   <td>
                     <span className="pill">{session.status}</span>
