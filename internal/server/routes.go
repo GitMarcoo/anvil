@@ -20,6 +20,7 @@ func (s *Server) Handler() http.Handler {
 	}
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("GET /config", s.getConfig)
+	mux.HandleFunc("GET /repositories", s.listRepositories)
 	mux.HandleFunc("GET /openapi.json", s.openapi)
 	if s.uiDir != "" {
 		mux.Handle("GET /ui/", http.StripPrefix("/ui/", spaFileServer(s.uiDir)))

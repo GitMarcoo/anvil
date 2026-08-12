@@ -39,6 +39,17 @@ func (s *Server) publishSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.updateSession(id, func(session *Session) {
+		if result.Branch != "" {
+			session.PublishBranch = result.Branch
+		}
+		if result.PullRequestURL != "" {
+			session.PullRequestURL = result.PullRequestURL
+		}
+		if result.Commit != "" {
+			session.LastPublishedCommit = result.Commit
+		}
+	})
 	writeJSON(w, http.StatusOK, result)
 }
 

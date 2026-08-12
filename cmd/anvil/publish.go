@@ -22,7 +22,7 @@ type publishResult struct {
 	ChangedFiles   int
 }
 
-func handleRepositoryChanges(ctx context.Context, cfg config.RunConfig, gitClient *gitpkg.Client, repositoryPath string, t taskpkg.Task, summary gitpkg.ChangeSummary, cleanupWorkspace *bool) (publishResult, error) {
+func handleRepositoryChanges(ctx context.Context, cfg config.RunConfig, gitClient *gitpkg.Client, repositoryPath string, t taskpkg.Task, summary gitpkg.ChangeSummary, cleanupWorkspace *bool, existingPullRequestURL string) (publishResult, error) {
 	result := publishResult{Status: "skipped", Branch: t.WorkingBranch, ChangedFiles: summary.ChangedFileCount()}
 	if noMeaningfulChanges(summary) {
 		fmt.Fprintln(os.Stdout, "No meaningful repository changes detected; skipping validation, commit, push, and pull request.")
@@ -71,6 +71,12 @@ func handleRepositoryChanges(ctx context.Context, cfg config.RunConfig, gitClien
 		return result, fmt.Errorf("push branch: %w", err)
 	}
 	fmt.Fprintf(os.Stdout, "Pushed branch: %s\n", t.WorkingBranch)
+	if existingPullRequestURL != "" {
+		result.Status = "published"
+		result.PullRequestURL = existingPullRequestURL
+		fmt.Fprintf(os.Stdout, "Updated pull request branch: %s\n", existingPullRequestURL)
+		return result, nil
+	}
 	pr, err := createPullRequest(ctx, cfg, t, sha, validationResults, summary.ChangedFileCount())
 	if err != nil {
 		*cleanupWorkspace = false

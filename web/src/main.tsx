@@ -17,6 +17,9 @@ type Session = {
   repo?: string;
   workspacePath?: string;
   sandbox?: Sandbox;
+  publishBranch?: string;
+  pullRequestUrl?: string;
+  lastPublishedCommit?: string;
   createdAt?: string;
 };
 
@@ -35,12 +38,20 @@ type PublicConfig = {
   forgejoConfigured: boolean;
 };
 
+type RepositoryOption = {
+  fullName: string;
+  cloneUrl: string;
+  htmlUrl?: string;
+};
+
 function App() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [repositories, setRepositories] = useState<RepositoryOption[]>([]);
   const [config, setConfig] = useState<PublicConfig | null>(null);
   const [selectedSessionIds, setSelectedSessionIds] = useState<string[]>([]);
   const [repo, setRepo] = useState("ssh://git@git.example.com:30222/marco/test-anvil-project-01.git");
+  const [manualRepo, setManualRepo] = useState(false);
   const [taskPrompt, setTaskPrompt] = useState("Make a small useful change and run tests.");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -50,6 +61,10 @@ function App() {
     const interval = setInterval(() => void refresh(), 4000);
     return () => clearInterval(interval);
   }, []);
+
+  useEffect(() => {
+    if (config?.forgejoConfigured) void refreshRepositories();
+  }, [config?.forgejoConfigured]);
 
   async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const response = await fetch(path, {
@@ -76,6 +91,16 @@ function App() {
       setConfig(configData);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function refreshRepositories() {
+    try {
+      const repoData = await request<{ repositories: RepositoryOption[] }>("/repositories");
+      setRepositories(repoData.repositories);
+      setRepo((current) => current || repoData.repositories[0]?.cloneUrl || "");
+    } catch (error) {
+      setMessage(error instanceof Error ? `Load repositories failed: ${error.message}` : `Load repositories failed: ${String(error)}`);
     }
   }
 
@@ -207,7 +232,14 @@ function App() {
         <div className="panel">
           <h2>New Web Session</h2>
           <label>Repository</label>
-          <input value={repo} onChange={(event) => setRepo(event.target.value)} />
+          {!manualRepo && repositories.length > 0 ? (
+            <select value={repo} onChange={(event) => setRepo(event.target.value)}>
+              {repositories.map((repository) => <option key={repository.cloneUrl} value={repository.cloneUrl}>{repository.fullName}</option>)}
+            </select>
+          ) : (
+            <input value={repo} onChange={(event) => setRepo(event.target.value)} placeholder="ssh://git@.../owner/repo.git" />
+          )}
+          <button className="secondary-button" type="button" onClick={() => setManualRepo((value) => !value)}>{manualRepo ? "Use repository list" : "Enter URL manually"}</button>
           <button disabled={busy} onClick={() => void createSession()}>Start session</button>
         </div>
         <div className="panel">
@@ -239,7 +271,12 @@ function App() {
                 <tr key={session.id}>
                   <td><input aria-label={`Select session ${session.id}`} type="checkbox" checked={selectedSessionIds.includes(session.id)} onChange={() => toggleSessionSelected(session.id)} /></td>
                   <td><strong>{session.mode}</strong><small>{session.id}</small></td>
-                  <td><span className="pill">{session.status}</span>{session.error && <small className="error">{session.error}</small>}</td>
+                  <td>
+                    <span className="pill">{session.status}</span>
+                    {session.publishBranch && <small>{session.publishBranch}</small>}
+                    {session.pullRequestUrl && <small><a href={session.pullRequestUrl} target="_blank">Open PR</a></small>}
+                    {session.error && <small className="error">{session.error}</small>}
+                  </td>
                   <td className="repo-cell">{session.repo}</td>
                   <td>
                     <div className="actions">

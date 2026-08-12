@@ -63,7 +63,7 @@ func TestCreateAndGetTask(t *testing.T) {
 func TestConfigAndOpenAPI(t *testing.T) {
 	t.Setenv("ANVIL_MODEL", "openai/gpt-5.5")
 	srv := New(func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error { return nil }, slog.Default(), "")
-	for _, path := range []string{"/config", "/openapi.json"} {
+	for _, path := range []string{"/config", "/repositories", "/openapi.json"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		w := httptest.NewRecorder()
 		srv.Handler().ServeHTTP(w, req)

@@ -33,7 +33,10 @@ func TestSQLiteSessionRoundTrip(t *testing.T) {
 			OpenCodeSessionID: "ses_123",
 			PublishedPorts:    []string{"4096"},
 		},
-		CreatedAt: createdAt,
+		PublishBranch:       "agent/session-session-1",
+		PullRequestURL:      "https://forgejo.example.com/pulls/1",
+		LastPublishedCommit: "abc123",
+		CreatedAt:           createdAt,
 	}
 	if err := store.SaveSession(context.Background(), session); err != nil {
 		t.Fatal(err)
@@ -52,5 +55,8 @@ func TestSQLiteSessionRoundTrip(t *testing.T) {
 	}
 	if got.Sandbox == nil || got.Sandbox.WebURL != session.Sandbox.WebURL || got.Sandbox.OpenCodeSessionID != session.Sandbox.OpenCodeSessionID || len(got.Sandbox.PublishedPorts) != 1 {
 		t.Fatalf("loaded sandbox = %+v", got.Sandbox)
+	}
+	if got.PublishBranch != session.PublishBranch || got.PullRequestURL != session.PullRequestURL || got.LastPublishedCommit != session.LastPublishedCommit {
+		t.Fatalf("loaded publish metadata = %+v", got)
 	}
 }

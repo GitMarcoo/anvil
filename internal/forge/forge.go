@@ -22,6 +22,13 @@ type Repository struct {
 	Name  string
 }
 
+type RepositoryInfo struct {
+	FullName string
+	CloneURL string
+	SSHURL   string
+	HTMLURL  string
+}
+
 type CreatePullRequestRequest struct {
 	Repository Repository
 	Title      string

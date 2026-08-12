@@ -37,6 +37,34 @@ func (c *ForgejoClient) AuthenticatedUser(ctx context.Context) (User, error) {
 	return User{Username: decoded.Login}, nil
 }
 
+func (c *ForgejoClient) ListRepositories(ctx context.Context) ([]RepositoryInfo, error) {
+	endpoint := c.baseURL + "/api/v1/user/repos?limit=100"
+	req, err := c.newRequest(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	respBody, err := c.do(req, "list forgejo repositories")
+	if err != nil {
+		return nil, err
+	}
+	var decoded []forgejoRepositoryResponse
+	if err := json.Unmarshal(respBody, &decoded); err != nil {
+		return nil, fmt.Errorf("decode forgejo repositories: %w", err)
+	}
+	repos := make([]RepositoryInfo, 0, len(decoded))
+	for _, repo := range decoded {
+		cloneURL := repo.SSHURL
+		if cloneURL == "" {
+			cloneURL = repo.CloneURL
+		}
+		if repo.FullName == "" || cloneURL == "" {
+			continue
+		}
+		repos = append(repos, RepositoryInfo{FullName: repo.FullName, CloneURL: cloneURL, SSHURL: repo.SSHURL, HTMLURL: repo.HTMLURL})
+	}
+	return repos, nil
+}
+
 func NewForgejo(baseURL, token string, httpClient *http.Client) (*ForgejoClient, error) {
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if baseURL == "" {
@@ -153,4 +181,11 @@ type forgejoRequestReviewersRequest struct {
 
 type forgejoUserResponse struct {
 	Login string `json:"login"`
+}
+
+type forgejoRepositoryResponse struct {
+	FullName string `json:"full_name"`
+	CloneURL string `json:"clone_url"`
+	SSHURL   string `json:"ssh_url"`
+	HTMLURL  string `json:"html_url"`
 }

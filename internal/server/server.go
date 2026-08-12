@@ -61,15 +61,18 @@ type Sandbox struct {
 }
 
 type Session struct {
-	ID            string    `json:"id"`
-	Status        string    `json:"status"`
-	Error         string    `json:"error,omitempty"`
-	Mode          string    `json:"mode"`
-	RepositoryURL string    `json:"repo,omitempty"`
-	WorkspacePath string    `json:"workspacePath,omitempty"`
-	Sandbox       *Sandbox  `json:"sandbox,omitempty"`
-	CreatedAt     time.Time `json:"createdAt"`
-	EndedAt       time.Time `json:"endedAt,omitempty"`
+	ID                  string    `json:"id"`
+	Status              string    `json:"status"`
+	Error               string    `json:"error,omitempty"`
+	Mode                string    `json:"mode"`
+	RepositoryURL       string    `json:"repo,omitempty"`
+	WorkspacePath       string    `json:"workspacePath,omitempty"`
+	Sandbox             *Sandbox  `json:"sandbox,omitempty"`
+	PublishBranch       string    `json:"publishBranch,omitempty"`
+	PullRequestURL      string    `json:"pullRequestUrl,omitempty"`
+	LastPublishedCommit string    `json:"lastPublishedCommit,omitempty"`
+	CreatedAt           time.Time `json:"createdAt"`
+	EndedAt             time.Time `json:"endedAt,omitempty"`
 }
 
 type CreateSessionRequest struct {
@@ -134,6 +137,12 @@ type PublicConfig struct {
 	DefaultTemplate      string `json:"defaultTemplate,omitempty"`
 	DefaultWorkspaceRoot string `json:"defaultWorkspaceRoot,omitempty"`
 	ForgejoConfigured    bool   `json:"forgejoConfigured"`
+}
+
+type PublicRepository struct {
+	FullName string `json:"fullName"`
+	CloneURL string `json:"cloneUrl"`
+	HTMLURL  string `json:"htmlUrl,omitempty"`
 }
 
 func New(executor Executor, logger *slog.Logger, token string) *Server {

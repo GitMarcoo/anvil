@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"anvil/internal/config"
 	gitpkg "anvil/internal/git"
@@ -201,9 +200,16 @@ func publishSession(ctx context.Context, session *server.Session, req server.Pub
 	if err := gitClient.Checkout(ctx, session.WorkspacePath, baseBranch); err != nil {
 		return server.PublishSessionResponse{}, fmt.Errorf("checkout base branch %q: %w", baseBranch, err)
 	}
-	workingBranch := taskpkg.WorkingBranch("session-" + session.ID + "-" + time.Now().UTC().Format("20060102-150405"))
-	if err := gitClient.CreateBranch(ctx, session.WorkspacePath, workingBranch); err != nil {
-		return server.PublishSessionResponse{}, fmt.Errorf("create branch %q: %w", workingBranch, err)
+	workingBranch := session.PublishBranch
+	if workingBranch == "" {
+		workingBranch = taskpkg.WorkingBranch("session-" + session.ID)
+	}
+	if session.PublishBranch == "" {
+		if err := gitClient.CreateBranch(ctx, session.WorkspacePath, workingBranch); err != nil {
+			return server.PublishSessionResponse{}, fmt.Errorf("create branch %q: %w", workingBranch, err)
+		}
+	} else if err := gitClient.Checkout(ctx, session.WorkspacePath, workingBranch); err != nil {
+		return server.PublishSessionResponse{}, fmt.Errorf("checkout publish branch %q: %w", workingBranch, err)
 	}
 
 	status, err := gitClient.Status(ctx, session.WorkspacePath)
@@ -219,12 +225,16 @@ func publishSession(ctx context.Context, session *server.Session, req server.Pub
 	printChangeSummary(os.Stdout, summary)
 
 	cleanupWorkspace := false
-	result, err := handleRepositoryChanges(ctx, cfg, gitClient, session.WorkspacePath, taskpkg.Task{ID: "session-" + session.ID, RepositoryURL: session.RepositoryURL, Description: cfg.Task, WorkingBranch: workingBranch, BaseBranch: baseBranch}, summary, &cleanupWorkspace)
+	result, err := handleRepositoryChanges(ctx, cfg, gitClient, session.WorkspacePath, taskpkg.Task{ID: "session-" + session.ID, RepositoryURL: session.RepositoryURL, Description: cfg.Task, WorkingBranch: workingBranch, BaseBranch: baseBranch}, summary, &cleanupWorkspace, session.PullRequestURL)
 	if err != nil {
 		logger.Error("session publish failed", "error", err)
 		return server.PublishSessionResponse{}, err
 	}
-	return server.PublishSessionResponse{SessionID: session.ID, Status: result.Status, Branch: result.Branch, Commit: result.Commit, PullRequestURL: result.PullRequestURL, ChangedFiles: result.ChangedFiles}, nil
+	pullRequestURL := result.PullRequestURL
+	if pullRequestURL == "" {
+		pullRequestURL = session.PullRequestURL
+	}
+	return server.PublishSessionResponse{SessionID: session.ID, Status: result.Status, Branch: result.Branch, Commit: result.Commit, PullRequestURL: pullRequestURL, ChangedFiles: result.ChangedFiles}, nil
 }
 
 func sessionAgent(mode, agent string) (string, error) {
