@@ -74,7 +74,7 @@ func createSession(ctx context.Context, req server.CreateSessionRequest, id stri
 	webURL := ""
 	openCodeSessionID := ""
 	if mode == "opencode-web" {
-		if err := sbx.StartOpenCodeWeb(ctx, id, repositoryPath, defaultSessionModel(req.Model), "4096"); err != nil {
+		if err := sbx.StartOpenCodeWeb(ctx, id, repositoryPath, defaultSessionModel(req.Model), defaultSessionSmallModel(), "4096"); err != nil {
 			return nil, err
 		}
 		hostPort, err := sbx.PublishedHostPort(ctx, id, "4096")
@@ -163,7 +163,7 @@ func restoreOpenCodeWebRuntime(ctx context.Context, sbx *sandbox.SBX, session *s
 	if err := sbx.PublishPort(ctx, sandbox.Name(session.ID), "4096"); err != nil {
 		return "", fmt.Errorf("publish port: %w", err)
 	}
-	if err := sbx.StartOpenCodeWeb(ctx, session.ID, session.WorkspacePath, defaultSessionModel(""), "4096"); err != nil {
+	if err := sbx.StartOpenCodeWeb(ctx, session.ID, session.WorkspacePath, defaultSessionModel(""), defaultSessionSmallModel(), "4096"); err != nil {
 		return "", err
 	}
 	hostPort, err := sbx.PublishedHostPort(ctx, session.ID, "4096")
@@ -190,6 +190,14 @@ func defaultSessionModel(model string) string {
 		return model
 	}
 	return config.DefaultModel
+}
+
+func defaultSessionSmallModel() string {
+	model := strings.TrimSpace(os.Getenv("ANVIL_SMALL_MODEL"))
+	if model != "" {
+		return model
+	}
+	return config.DefaultSmallModel
 }
 
 func publishSession(ctx context.Context, session *server.Session, req server.PublishSessionRequest, logger *slog.Logger) (server.PublishSessionResponse, error) {
@@ -264,11 +272,25 @@ func publishSession(ctx context.Context, session *server.Session, req server.Pub
 }
 
 func sessionPublishDescription(session *server.Session) string {
-	description := "Publish interactive Anvil session " + session.ID
+	var description strings.Builder
+	description.WriteString("Publish interactive Anvil session ")
+	description.WriteString(session.ID)
+	description.WriteString("\n\n## Anvil Session\n\n")
 	if publicURL := strings.TrimRight(os.Getenv("ANVIL_PUBLIC_URL"), "/"); publicURL != "" {
-		description += "\n\nAnvil session: " + publicURL + "/ui/?session=" + session.ID
+		description.WriteString("- Anvil UI: ")
+		description.WriteString(publicURL)
+		description.WriteString("/ui/?session=")
+		description.WriteString(session.ID)
+		description.WriteString("\n")
+		description.WriteString("- OpenCode session: ")
+		description.WriteString(publicURL)
+		description.WriteString("/opencode/")
+		description.WriteString(session.ID)
+		description.WriteString("/\n")
+	} else {
+		description.WriteString("Set `ANVIL_PUBLIC_URL` on the Anvil server to include clickable session links in PRs.\n")
 	}
-	return description
+	return description.String()
 }
 
 func sessionAgent(mode, agent string) (string, error) {

@@ -62,6 +62,7 @@ func TestCreateAndGetTask(t *testing.T) {
 
 func TestConfigAndOpenAPI(t *testing.T) {
 	t.Setenv("ANVIL_MODEL", "openai/gpt-5.5")
+	t.Setenv("ANVIL_SMALL_MODEL", "opencode/deepseek-v4-flash-free")
 	srv := New(func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error { return nil }, slog.Default(), "")
 	for _, path := range []string{"/config", "/repositories", "/openapi.json"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
@@ -69,6 +70,9 @@ func TestConfigAndOpenAPI(t *testing.T) {
 		srv.Handler().ServeHTTP(w, req)
 		if w.Code != http.StatusOK {
 			t.Fatalf("%s status = %d body = %s", path, w.Code, w.Body.String())
+		}
+		if path == "/config" && !strings.Contains(w.Body.String(), `"defaultSmallModel":"opencode/deepseek-v4-flash-free"`) {
+			t.Fatalf("config missing small model: %s", w.Body.String())
 		}
 	}
 }

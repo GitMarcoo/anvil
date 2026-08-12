@@ -1,7 +1,9 @@
 package sandbox
 
 import (
+	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -65,5 +67,26 @@ func TestParsePublishedHostPortTableFormat(t *testing.T) {
 	got := parsePublishedHostPort(output, "4096")
 	if got != "32768" {
 		t.Fatalf("port = %q, want 32768", got)
+	}
+}
+
+func TestOpenCodeConfigEnvUsesSeparateSmallModel(t *testing.T) {
+	env := openCodeConfigEnv("openai/gpt-5.5", "opencode/deepseek-v4-flash-free")
+	const prefix = "OPENCODE_CONFIG_CONTENT="
+	if !strings.HasPrefix(env, prefix) {
+		t.Fatalf("env = %q", env)
+	}
+	var config map[string]string
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(env, prefix)), &config); err != nil {
+		t.Fatal(err)
+	}
+	if config["model"] != "openai/gpt-5.5" || config["small_model"] != "opencode/deepseek-v4-flash-free" {
+		t.Fatalf("config = %#v", config)
+	}
+}
+
+func TestOpenCodeConfigEnvEmpty(t *testing.T) {
+	if got := openCodeConfigEnv("", ""); got != "OPENCODE_CONFIG_CONTENT={}" {
+		t.Fatalf("env = %q", got)
 	}
 }

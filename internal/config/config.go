@@ -11,6 +11,7 @@ import (
 
 const (
 	DefaultModel         = "opencode/deepseek-v4-flash-free"
+	DefaultSmallModel    = "opencode/deepseek-v4-flash-free"
 	DefaultTimeout       = 30 * time.Minute
 	DefaultWorkspaceRoot = ""
 	DefaultAuthorName    = "Anvil Bot"

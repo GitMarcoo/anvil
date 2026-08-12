@@ -95,14 +95,14 @@ func (s *SBX) PublishPort(ctx context.Context, name string, port string) error {
 	return nil
 }
 
-func (s *SBX) StartOpenCodeWeb(ctx context.Context, id string, workspacePath string, model string, port string) error {
+func (s *SBX) StartOpenCodeWeb(ctx context.Context, id string, workspacePath string, model string, smallModel string, port string) error {
 	if port == "" {
 		port = "4096"
 	}
 	cmd := exec.CommandContext(ctx, "sbx", "exec", Name(id), "--", "sh", "-lc", "cd "+shellQuote(workspacePath)+" && exec opencode web --hostname 0.0.0.0 --port "+shellQuote(port))
 	cmd.Stdout = s.stdout
 	cmd.Stderr = s.stderr
-	cmd.Env = append(os.Environ(), openCodeConfigEnv(model))
+	cmd.Env = append(os.Environ(), openCodeConfigEnv(model, smallModel))
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start opencode web: %w", err)
 	}
@@ -110,11 +110,13 @@ func (s *SBX) StartOpenCodeWeb(ctx context.Context, id string, workspacePath str
 	return nil
 }
 
-func openCodeConfigEnv(model string) string {
-	if strings.TrimSpace(model) == "" {
+func openCodeConfigEnv(model string, smallModel string) string {
+	model = strings.TrimSpace(model)
+	smallModel = strings.TrimSpace(smallModel)
+	if model == "" && smallModel == "" {
 		return "OPENCODE_CONFIG_CONTENT={}"
 	}
-	content, err := json.Marshal(map[string]string{"model": model, "small_model": model})
+	content, err := json.Marshal(map[string]string{"model": model, "small_model": smallModel})
 	if err != nil {
 		return "OPENCODE_CONFIG_CONTENT={}"
 	}

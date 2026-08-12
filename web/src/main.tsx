@@ -34,6 +34,7 @@ type Task = {
 
 type PublicConfig = {
   defaultModel: string;
+  defaultSmallModel: string;
   defaultTemplate?: string;
   defaultWorkspaceRoot?: string;
   forgejoConfigured: boolean;

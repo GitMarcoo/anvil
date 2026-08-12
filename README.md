@@ -167,7 +167,8 @@ curl -X POST http://localhost:8080/sessions \
 
 Configuration precedence is CLI flags, then environment variables, then defaults.
 
-- `ANVIL_MODEL`: default OpenCode model.
+- `ANVIL_MODEL`: default primary OpenCode model.
+- `ANVIL_SMALL_MODEL`: default OpenCode small model for lightweight/background OpenCode web work. Defaults to `opencode/deepseek-v4-flash-free` and does not inherit `ANVIL_MODEL`.
 - `ANVIL_TEMPLATE`: default Docker Sandboxes template image.
 - `ANVIL_TIMEOUT`: default timeout, such as `45m`.
 - `ANVIL_WORKSPACE_ROOT`: default workspace parent directory.
@@ -212,6 +213,22 @@ sbx run --name <task-sandbox> [--template <template-image>] opencode <repository
 ```
 
 Docker Sandboxes runs the agent inside an isolated microVM sandbox with its own Docker daemon, filesystem, and network.
+
+OpenCode web sessions receive an `OPENCODE_CONFIG_CONTENT` value with separate primary and small models:
+
+```json
+{
+  "model": "<ANVIL_MODEL>",
+  "small_model": "<ANVIL_SMALL_MODEL>"
+}
+```
+
+Use a cheaper `ANVIL_SMALL_MODEL` when the primary model is expensive. For example:
+
+```text
+ANVIL_MODEL=openai/gpt-5.5
+ANVIL_SMALL_MODEL=opencode/deepseek-v4-flash-free
+```
 
 Anvil currently clones the repository on the host into a temporary workspace, then starts Docker Sandboxes with that repository path as the workspace. The sandbox sees and edits that workspace through Docker Sandboxes workspace mounting. Anvil does not yet use Docker Sandboxes clone mode or pre-copy the repository into a fully separate in-sandbox clone.
 
@@ -306,6 +323,17 @@ Set `ANVIL_API_TOKEN` and enter that token in the UI. OpenCode web sessions are 
 - Verify the `sbx` CLI is installed with `sbx --version`.
 - Sign in with `sbx login`.
 - Confirm OpenCode sandboxes work manually with `sbx run opencode <repo>`.
+- Do not use `/tmp` as the test workspace. Create a tiny workspace instead:
+
+```bash
+mkdir -p ~/sbx-opencode-test
+cd ~/sbx-opencode-test
+printf "test\n" > README.md
+sbx run opencode "$PWD" -- run --model opencode/deepseek-v4-flash-free "Say hello and do not edit files"
+```
+
+- If OpenCode cannot reach model providers, inspect the installed policy syntax with `sbx policy --help` and allow outbound network access for the OpenCode sandbox according to that `sbx` version.
+- If sandbox creation fails during `PREPARE IMAGE` with `No space left on device`, the full disk is likely Docker Sandboxes image/layer storage rather than the repository workspace. Check `df -h`, `df -ih`, `sbx ls`, `sbx template ls`, and `sbx diagnose`. Remove old sandboxes with `sbx rm --force <sandbox>` or use `sbx reset` as a last resort if you are okay removing all Docker Sandboxes state.
 - If a task times out, retry with a longer `--timeout` and `--keep-workspace` for inspection.
 - Docker Sandboxes may report `ERROR: inspect exec: context deadline exceeded` even when the agent created useful repository changes. Check `git status` in the workspace. If changes exist, Anvil treats the agent error as non-fatal and continues with validation and publishing.
 - If you keep a sandbox for debugging, keep the workspace too. A sandbox whose host workspace was deleted cannot be entered and should be removed with `sbx rm --force <sandbox>`.

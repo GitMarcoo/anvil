@@ -139,6 +139,7 @@ type PublishSessionResponse struct {
 
 type PublicConfig struct {
 	DefaultModel         string `json:"defaultModel"`
+	DefaultSmallModel    string `json:"defaultSmallModel"`
 	DefaultTemplate      string `json:"defaultTemplate,omitempty"`
 	DefaultWorkspaceRoot string `json:"defaultWorkspaceRoot,omitempty"`
 	ForgejoConfigured    bool   `json:"forgejoConfigured"`
@@ -240,6 +241,7 @@ func (s *Server) getConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, PublicConfig{
 		DefaultModel:         firstEnv("ANVIL_MODEL", config.DefaultModel),
+		DefaultSmallModel:    firstEnv("ANVIL_SMALL_MODEL", config.DefaultSmallModel),
 		DefaultTemplate:      os.Getenv("ANVIL_TEMPLATE"),
 		DefaultWorkspaceRoot: os.Getenv("ANVIL_WORKSPACE_ROOT"),
 		ForgejoConfigured:    os.Getenv("ANVIL_FORGEJO_URL") != "" && os.Getenv("ANVIL_FORGEJO_TOKEN") != "",
