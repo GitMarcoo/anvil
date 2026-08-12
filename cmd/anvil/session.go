@@ -114,16 +114,19 @@ func stopSessionSandbox(ctx context.Context, session *server.Session, logger *sl
 	return nil
 }
 
-func restoreOpenCodeWebSessions(ctx context.Context, srv *server.Server, logger *slog.Logger) {
+func markOpenCodeWebSessionsStoppedOnStartup(srv *server.Server) {
 	for _, session := range srv.SessionsSnapshot() {
 		if session.Status != "running" || session.Mode != "opencode-web" || session.WorkspacePath == "" {
 			continue
 		}
 		srv.UpdateSession(session.ID, func(current *server.Session) {
-			current.Status = "restoring"
-			current.Error = ""
+			current.Status = "stopped"
+			current.Error = "stopped after Anvil restart; click Restart to resume"
+			if current.Sandbox != nil {
+				current.Sandbox.WebURL = ""
+				current.Sandbox.OpenCodeSessionID = ""
+			}
 		})
-		go restoreOpenCodeWebSession(ctx, srv, session, logger.With("session_id", session.ID))
 	}
 }
 
