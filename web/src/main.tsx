@@ -74,7 +74,6 @@ function App() {
   const [message, setMessage] = useState("");
   const [sessionMode, setSessionMode] = useState<"opencode-web" | "terminal">("opencode-web");
   const [sessionAgent, setSessionAgent] = useState("opencode");
-  const [terminalInput, setTerminalInput] = useState("");
   const [terminalSocket, setTerminalSocket] = useState<WebSocket | null>(null);
   const [terminalElement, setTerminalElement] = useState<HTMLDivElement | null>(null);
   const terminalRef = useRef<Terminal | null>(null);
@@ -90,6 +89,10 @@ function App() {
     fit.fit();
     terminalRef.current = terminal;
     fitRef.current = fit;
+    terminal.onData((data) => {
+      const socket = terminalSocketRef.current;
+      if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "input", data }));
+    });
     const session = sessions.find((item) => item.id === embeddedSessionId);
     if (session) openTerminal(session, terminal, fit);
     const onResize = () => {
@@ -303,12 +306,20 @@ function App() {
 
   function openTerminal(session: Session, terminal?: Terminal, fit?: FitAddon) {
     terminalSocketRef.current?.close();
+    const currentTerminal = terminal || terminalRef.current;
+    if (!currentTerminal) return;
     const socket = new WebSocket(terminalUrl(session));
-    socket.onmessage = (event) => (terminal || terminalRef.current)?.write(String(event.data));
+    socket.binaryType = "arraybuffer";
+    socket.onmessage = (event) => {
+      if (typeof event.data === "string") {
+        currentTerminal.write(event.data);
+      } else if (event.data instanceof ArrayBuffer) {
+        currentTerminal.write(new Uint8Array(event.data));
+      }
+    };
     socket.onopen = () => {
       (fit || fitRef.current)?.fit();
-      const currentTerminal = terminal || terminalRef.current;
-      if (currentTerminal) socket.send(JSON.stringify({ type: "resize", cols: currentTerminal.cols, rows: currentTerminal.rows }));
+      socket.send(JSON.stringify({ type: "resize", cols: currentTerminal.cols, rows: currentTerminal.rows }));
     };
     socket.onclose = () => {
       if (terminalSocketRef.current === socket) {
@@ -318,12 +329,6 @@ function App() {
     };
     terminalSocketRef.current = socket;
     setTerminalSocket(socket);
-  }
-
-  function sendTerminalInput() {
-    if (!terminalSocket || terminalSocket.readyState !== WebSocket.OPEN || !terminalInput) return;
-    terminalSocket.send(JSON.stringify({ type: "input", data: terminalInput + "\n" }));
-    setTerminalInput("");
   }
 
   function repositoryName(repositoryUrl?: string) {
@@ -395,7 +400,6 @@ function App() {
              {embeddedSession.mode === "terminal" ? (
                <div className="terminal">
                  <div className="terminal-screen" ref={setTerminalElement} />
-                 <div className="terminal-input"><input autoFocus value={terminalInput} onChange={(event) => setTerminalInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") sendTerminalInput(); }} placeholder="Type a command or harness prompt" /><button type="button" onClick={sendTerminalInput}>Send</button></div>
                  <button className="secondary-button" type="button" onClick={() => openTerminal(embeddedSession)}>Reconnect</button>
                </div>
              ) : <iframe className="opencode-frame" title={`OpenCode session ${embeddedSession.title || embeddedSession.id}`} src={sessionUrl(embeddedSession)} />}
