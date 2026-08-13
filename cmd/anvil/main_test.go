@@ -37,6 +37,25 @@ func TestNoPushWhenValidationFails(t *testing.T) {
 	}
 }
 
+func TestSessionTemplateDefaultsToAgent(t *testing.T) {
+	tests := []struct {
+		agent string
+		want  string
+	}{
+		{agent: "opencode", want: "docker/sandbox-templates:opencode"},
+		{agent: "claude", want: "docker/sandbox-templates:claude-code"},
+		{agent: "gemini", want: "docker/sandbox-templates:gemini"},
+	}
+	for _, test := range tests {
+		if got := sessionTemplate("", test.agent); got != test.want {
+			t.Errorf("sessionTemplate(%q) = %q, want %q", test.agent, got, test.want)
+		}
+	}
+	if got := sessionTemplate("custom/template:v1", "claude"); got != "custom/template:v1" {
+		t.Fatalf("custom template = %q", got)
+	}
+}
+
 func TestPreservesWorkspaceWhenPushFails(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")

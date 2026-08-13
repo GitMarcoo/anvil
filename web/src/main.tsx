@@ -127,13 +127,14 @@ function App() {
   async function createSession() {
     setBusy(true);
     try {
+      const agent = sessionMode === "terminal" ? sessionAgent : "opencode";
       await request("/sessions", {
         method: "POST",
         body: JSON.stringify({
           repo,
           mode: sessionMode,
-          agent: sessionAgent,
-          template: config?.defaultTemplate || "docker/sandbox-templates:opencode-docker",
+          agent,
+          template: config?.defaultTemplate || defaultTemplate(agent),
           workspaceRoot: config?.defaultWorkspaceRoot || "/var/lib/anvil/workspaces",
           keepWorkspace: true,
           model: config?.defaultModel || "opencode/gpt-5.6-luna"
@@ -156,7 +157,7 @@ function App() {
           repo,
           task: taskPrompt,
           model: config?.defaultModel || "opencode/gpt-5.6-luna",
-          template: config?.defaultTemplate || "docker/sandbox-templates:opencode-docker",
+          template: config?.defaultTemplate || "docker/sandbox-templates:opencode",
           workspaceRoot: config?.defaultWorkspaceRoot || "/var/lib/anvil/workspaces",
           validationCommands: ["go test ./..."],
           createPR: true,
@@ -258,6 +259,14 @@ function App() {
   function terminalUrl(session: Session) {
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     return `${protocol}//${window.location.host}/terminal/${session.id}`;
+  }
+
+  function defaultTemplate(agent: string) {
+    switch (agent) {
+      case "claude": return "docker/sandbox-templates:claude-code";
+      case "gemini": return "docker/sandbox-templates:gemini";
+      default: return "docker/sandbox-templates:opencode";
+    }
   }
 
   function openTerminal(session: Session) {

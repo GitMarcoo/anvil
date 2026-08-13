@@ -150,7 +150,7 @@ curl -X POST http://localhost:8080/sessions \
   -d '{"repo":"ssh://git@git.example.com:30222/owner/repo.git","mode":"terminal","agent":"claude","template":"docker.io/owner/anvil-claude:v1","keepWorkspace":true}'
 ```
 
-The dashboard lets you choose `OpenCode web UI` or `Web terminal`. Terminal sessions use `GET /terminal/<session-id>` over WebSocket and do not require a harness-specific web API. The selected executable must be installed by the sandbox template.
+The dashboard lets you choose `OpenCode web UI` or `Web terminal`. Terminal sessions use `GET /terminal/<session-id>` over WebSocket and do not require a harness-specific web API. When no template is configured, the dashboard selects `docker/sandbox-templates:opencode`, `docker/sandbox-templates:claude-code`, or `docker/sandbox-templates:gemini` to match the selected agent. An explicitly supplied template must extend the corresponding Docker Sandbox agent template.
 
 ## CLI Flags
 

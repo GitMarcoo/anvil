@@ -68,7 +68,7 @@ func createSession(ctx context.Context, req server.CreateSessionRequest, id stri
 		ports = append(ports, "4096")
 	}
 	sbx := sandbox.NewSBX(os.Stdout, os.Stderr)
-	if err := sbx.CreateSession(ctx, sandbox.SessionSpec{ID: id, Agent: agent, Template: req.Template, WorkspacePath: repositoryPath, PublishPorts: ports}); err != nil {
+	if err := sbx.CreateSession(ctx, sandbox.SessionSpec{ID: id, Agent: agent, Template: sessionTemplate(req.Template, agent), WorkspacePath: repositoryPath, PublishPorts: ports}); err != nil {
 		return nil, err
 	}
 	webURL := ""
@@ -135,7 +135,7 @@ func restoreOpenCodeWebSession(ctx context.Context, srv *server.Server, session 
 	hostPort, err := restoreOpenCodeWebRuntime(ctx, sbx, session)
 	if err != nil && isMissingSandboxRuntime(err) {
 		logger.Warn("restore opencode web runtime missing; recreating sandbox", "error", err)
-		if recreateErr := sbx.CreateSession(ctx, sandbox.SessionSpec{ID: session.ID, Agent: "opencode", Template: os.Getenv("ANVIL_TEMPLATE"), WorkspacePath: session.WorkspacePath, PublishPorts: []string{"4096"}}); recreateErr != nil {
+		if recreateErr := sbx.CreateSession(ctx, sandbox.SessionSpec{ID: session.ID, Agent: "opencode", Template: sessionTemplate(os.Getenv("ANVIL_TEMPLATE"), "opencode"), WorkspacePath: session.WorkspacePath, PublishPorts: []string{"4096"}}); recreateErr != nil {
 			err = fmt.Errorf("recreate sandbox: %w", recreateErr)
 		} else {
 			hostPort, err = restoreOpenCodeWebRuntime(ctx, sbx, session)
@@ -165,7 +165,7 @@ func restoreTerminalSession(ctx context.Context, srv *server.Server, session *se
 	if session.Sandbox != nil {
 		ports = session.Sandbox.PublishedPorts
 	}
-	if err := sbx.CreateSession(ctx, sandbox.SessionSpec{ID: session.ID, Agent: session.Agent, Template: os.Getenv("ANVIL_TEMPLATE"), WorkspacePath: session.WorkspacePath, PublishPorts: ports}); err != nil {
+	if err := sbx.CreateSession(ctx, sandbox.SessionSpec{ID: session.ID, Agent: session.Agent, Template: sessionTemplate(os.Getenv("ANVIL_TEMPLATE"), session.Agent), WorkspacePath: session.WorkspacePath, PublishPorts: ports}); err != nil {
 		logger.Warn("restore terminal", "error", err)
 		srv.UpdateSession(session.ID, func(current *server.Session) {
 			current.Status = "stale"
@@ -215,6 +215,20 @@ func defaultSessionSmallModel() string {
 		return model
 	}
 	return config.DefaultSmallModel
+}
+
+func sessionTemplate(template string, agent string) string {
+	if strings.TrimSpace(template) != "" {
+		return strings.TrimSpace(template)
+	}
+	switch agent {
+	case "claude":
+		return "docker/sandbox-templates:claude-code"
+	case "gemini":
+		return "docker/sandbox-templates:gemini"
+	default:
+		return "docker/sandbox-templates:opencode"
+	}
 }
 
 func publishSession(ctx context.Context, session *server.Session, req server.PublishSessionRequest, logger *slog.Logger) (server.PublishSessionResponse, error) {
