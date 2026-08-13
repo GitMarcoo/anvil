@@ -86,7 +86,7 @@ func createSession(ctx context.Context, req server.CreateSessionRequest, id stri
 		}
 	}
 	cleanupWorkspace = false
-	return &server.Session{ID: id, Status: "running", Mode: mode, RepositoryURL: req.RepositoryURL, WorkspacePath: repositoryPath, Sandbox: sessionSandboxInfo(id, ports, webURL, openCodeSessionID)}, nil
+	return &server.Session{ID: id, Status: "running", Mode: mode, Agent: agent, RepositoryURL: req.RepositoryURL, WorkspacePath: repositoryPath, Sandbox: sessionSandboxInfo(id, ports, webURL, openCodeSessionID)}, nil
 }
 
 func removeSession(ctx context.Context, session *server.Session, logger *slog.Logger) error {
