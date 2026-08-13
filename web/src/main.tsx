@@ -1,5 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { Terminal } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
 
 type Sandbox = {
@@ -71,9 +74,38 @@ function App() {
   const [message, setMessage] = useState("");
   const [sessionMode, setSessionMode] = useState<"opencode-web" | "terminal">("opencode-web");
   const [sessionAgent, setSessionAgent] = useState("opencode");
-  const [terminalOutput, setTerminalOutput] = useState("");
   const [terminalInput, setTerminalInput] = useState("");
   const [terminalSocket, setTerminalSocket] = useState<WebSocket | null>(null);
+  const [terminalElement, setTerminalElement] = useState<HTMLDivElement | null>(null);
+  const terminalRef = useRef<Terminal | null>(null);
+  const fitRef = useRef<FitAddon | null>(null);
+  const terminalSocketRef = useRef<WebSocket | null>(null);
+
+  useEffect(() => {
+    if (!terminalElement || !embeddedSessionId) return;
+    const terminal = new Terminal({ convertEol: true, cursorBlink: true, fontSize: 13, theme: { background: "#090b0d", foreground: "#d8f5d0" } });
+    const fit = new FitAddon();
+    terminal.loadAddon(fit);
+    terminal.open(terminalElement);
+    fit.fit();
+    terminalRef.current = terminal;
+    fitRef.current = fit;
+    const session = sessions.find((item) => item.id === embeddedSessionId);
+    if (session) openTerminal(session, terminal, fit);
+    const onResize = () => {
+      fit.fit();
+      const socket = terminalSocketRef.current;
+      if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "resize", cols: terminal.cols, rows: terminal.rows }));
+    };
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      terminalSocketRef.current?.close();
+      terminalRef.current = null;
+      fitRef.current = null;
+      terminal.dispose();
+    };
+  }, [terminalElement, embeddedSessionId]);
 
   useEffect(() => {
     void refresh();
@@ -269,12 +301,22 @@ function App() {
     }
   }
 
-  function openTerminal(session: Session) {
-    terminalSocket?.close();
-    setTerminalOutput("");
+  function openTerminal(session: Session, terminal?: Terminal, fit?: FitAddon) {
+    terminalSocketRef.current?.close();
     const socket = new WebSocket(terminalUrl(session));
-    socket.onmessage = (event) => setTerminalOutput((output) => output + String(event.data));
-    socket.onclose = () => setTerminalSocket(null);
+    socket.onmessage = (event) => (terminal || terminalRef.current)?.write(String(event.data));
+    socket.onopen = () => {
+      (fit || fitRef.current)?.fit();
+      const currentTerminal = terminal || terminalRef.current;
+      if (currentTerminal) socket.send(JSON.stringify({ type: "resize", cols: currentTerminal.cols, rows: currentTerminal.rows }));
+    };
+    socket.onclose = () => {
+      if (terminalSocketRef.current === socket) {
+        terminalSocketRef.current = null;
+        setTerminalSocket(null);
+      }
+    };
+    terminalSocketRef.current = socket;
     setTerminalSocket(socket);
   }
 
@@ -352,7 +394,7 @@ function App() {
             </div>
              {embeddedSession.mode === "terminal" ? (
                <div className="terminal">
-                 <pre>{terminalOutput || "Connecting to terminal..."}</pre>
+                 <div className="terminal-screen" ref={setTerminalElement} />
                  <div className="terminal-input"><input autoFocus value={terminalInput} onChange={(event) => setTerminalInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") sendTerminalInput(); }} placeholder="Type a command or harness prompt" /><button type="button" onClick={sendTerminalInput}>Send</button></div>
                  <button className="secondary-button" type="button" onClick={() => openTerminal(embeddedSession)}>Reconnect</button>
                </div>
