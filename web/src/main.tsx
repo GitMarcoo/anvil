@@ -14,6 +14,7 @@ type Session = {
   status: string;
   error?: string;
   mode: string;
+  agent?: string;
   title?: string;
   repo?: string;
   workspacePath?: string;
@@ -68,6 +69,11 @@ function App() {
   const [taskPrompt, setTaskPrompt] = useState("Make a small useful change and run tests.");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [sessionMode, setSessionMode] = useState<"opencode-web" | "terminal">("opencode-web");
+  const [sessionAgent, setSessionAgent] = useState("opencode");
+  const [terminalOutput, setTerminalOutput] = useState("");
+  const [terminalInput, setTerminalInput] = useState("");
+  const [terminalSocket, setTerminalSocket] = useState<WebSocket | null>(null);
 
   useEffect(() => {
     void refresh();
@@ -125,7 +131,8 @@ function App() {
         method: "POST",
         body: JSON.stringify({
           repo,
-          mode: "opencode-web",
+          mode: sessionMode,
+          agent: sessionAgent,
           template: config?.defaultTemplate || "docker/sandbox-templates:opencode-docker",
           workspaceRoot: config?.defaultWorkspaceRoot || "/var/lib/anvil/workspaces",
           keepWorkspace: true,
@@ -248,6 +255,26 @@ function App() {
     return `${window.location.origin}/opencode/${session.id}/`;
   }
 
+  function terminalUrl(session: Session) {
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    return `${protocol}//${window.location.host}/terminal/${session.id}`;
+  }
+
+  function openTerminal(session: Session) {
+    terminalSocket?.close();
+    setTerminalOutput("");
+    const socket = new WebSocket(terminalUrl(session));
+    socket.onmessage = (event) => setTerminalOutput((output) => output + String(event.data));
+    socket.onclose = () => setTerminalSocket(null);
+    setTerminalSocket(socket);
+  }
+
+  function sendTerminalInput() {
+    if (!terminalSocket || terminalSocket.readyState !== WebSocket.OPEN || !terminalInput) return;
+    terminalSocket.send(JSON.stringify({ type: "input", data: terminalInput + "\n" }));
+    setTerminalInput("");
+  }
+
   function repositoryName(repositoryUrl?: string) {
     if (!repositoryUrl) return "";
     return repositories.find((repository) => repository.cloneUrl === repositoryUrl)?.fullName || repositoryUrl;
@@ -258,7 +285,7 @@ function App() {
   }
 
   function canRestart(session: Session) {
-    return session.mode === "opencode-web" && ["stopped", "stale", "failed"].includes(session.status);
+    return ["opencode-web", "terminal"].includes(session.mode) && ["stopped", "stale", "failed"].includes(session.status);
   }
 
   function stableNewestFirst<T extends { id: string; createdAt?: string }>(items: T[]) {
@@ -300,25 +327,27 @@ function App() {
       {message && <section className="notice">{message}</section>}
 
       {(() => {
-        const embeddedSession = sessions.find((session) => session.id === embeddedSessionId && session.sandbox?.webURL);
+        const embeddedSession = sessions.find((session) => session.id === embeddedSessionId && (session.sandbox?.webURL || session.mode === "terminal"));
         if (!embeddedSession) return null;
         return (
           <section className="workspace-panel">
             <div className="section-title">
               <div>
                 <p className="eyebrow">Live workspace</p>
-                <h2>{embeddedSession.title || "OpenCode session"}</h2>
+                 <h2>{embeddedSession.title || (embeddedSession.mode === "terminal" ? "Web terminal" : "OpenCode session")}</h2>
               </div>
               <div className="workspace-actions">
-                <a className="button secondary-button" href={sessionUrl(embeddedSession)} target="_blank" rel="noreferrer">Open in tab</a>
+                 {embeddedSession.sandbox?.webURL && <a className="button secondary-button" href={sessionUrl(embeddedSession)} target="_blank" rel="noreferrer">Open in tab</a>}
                 <button className="secondary-button" type="button" onClick={() => setEmbeddedSessionId(null)}>Close</button>
               </div>
             </div>
-            <iframe
-              className="opencode-frame"
-              title={`OpenCode session ${embeddedSession.title || embeddedSession.id}`}
-              src={sessionUrl(embeddedSession)}
-            />
+             {embeddedSession.mode === "terminal" ? (
+               <div className="terminal">
+                 <pre>{terminalOutput || "Connecting to terminal..."}</pre>
+                 <div className="terminal-input"><input autoFocus value={terminalInput} onChange={(event) => setTerminalInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") sendTerminalInput(); }} placeholder="Type a command or harness prompt" /><button type="button" onClick={sendTerminalInput}>Send</button></div>
+                 <button className="secondary-button" type="button" onClick={() => openTerminal(embeddedSession)}>Reconnect</button>
+               </div>
+             ) : <iframe className="opencode-frame" title={`OpenCode session ${embeddedSession.title || embeddedSession.id}`} src={sessionUrl(embeddedSession)} />}
           </section>
         );
       })()}
@@ -335,6 +364,17 @@ function App() {
             <input value={repo} onChange={(event) => setRepo(event.target.value)} placeholder="ssh://git@.../owner/repo.git" />
           )}
           <button className="secondary-button" type="button" onClick={() => setManualRepo((value) => !value)}>{manualRepo ? "Use repository list" : "Enter URL manually"}</button>
+          <label>Session interface</label>
+          <select value={sessionMode} onChange={(event) => setSessionMode(event.target.value as "opencode-web" | "terminal")}>
+            <option value="opencode-web">OpenCode web UI</option>
+            <option value="terminal">Web terminal</option>
+          </select>
+          <label>Terminal harness</label>
+          <select value={sessionAgent} onChange={(event) => setSessionAgent(event.target.value)} disabled={sessionMode !== "terminal"}>
+            <option value="opencode">OpenCode</option>
+            <option value="claude">Claude Code</option>
+            <option value="gemini">Gemini CLI</option>
+          </select>
           <button disabled={busy} onClick={() => void createSession()}>Start session</button>
         </div>
         <div className="panel">
@@ -387,7 +427,7 @@ function App() {
                   </td>
                   <td>
                     <div className="actions">
-                      {session.sandbox?.webURL && <button className="button" type="button" onClick={() => setEmbeddedSessionId(session.id)}>View</button>}
+                       {(session.sandbox?.webURL || session.mode === "terminal") && <button className="button" type="button" onClick={() => { setEmbeddedSessionId(session.id); if (session.mode === "terminal") openTerminal(session); }}>View</button>}
                       {session.sandbox?.webURL && <a className="button secondary-button" href={sessionUrl(session)} target="_blank" rel="noreferrer">Open</a>}
                       {session.status === "running" && <button className="secondary-button" disabled={busy} onClick={() => void stopSession(session.id)}>Stop</button>}
                       {canRestart(session) && <button disabled={busy} onClick={() => void restartSession(session.id)}>Restart</button>}

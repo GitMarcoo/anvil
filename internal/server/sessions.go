@@ -106,8 +106,8 @@ func (s *Server) restartSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "session not found")
 		return
 	}
-	if session.Mode != "opencode-web" {
-		writeError(w, http.StatusConflict, "only opencode-web sessions can be restarted")
+	if session.Mode != "opencode-web" && session.Mode != "terminal" {
+		writeError(w, http.StatusConflict, "only web and terminal sessions can be restarted")
 		return
 	}
 	if session.WorkspacePath == "" {
@@ -174,7 +174,7 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "create session id")
 		return
 	}
-	session := &Session{ID: id, Status: "creating", Mode: sessionMode(req.Mode), RepositoryURL: req.RepositoryURL, CreatedAt: time.Now().UTC(), Sandbox: sandboxInfo(id, req.PublishPorts)}
+	session := &Session{ID: id, Status: "creating", Mode: sessionMode(req.Mode), Agent: req.Agent, RepositoryURL: req.RepositoryURL, CreatedAt: time.Now().UTC(), Sandbox: sandboxInfo(id, req.PublishPorts)}
 	s.setSession(session)
 	go s.runSessionCreate(id, req)
 	writeJSON(w, http.StatusAccepted, session)
@@ -259,6 +259,7 @@ func (s *Server) runSessionCreate(id string, req CreateSessionRequest) {
 		}
 		current.Status = "running"
 		current.WorkspacePath = session.WorkspacePath
+		current.Agent = session.Agent
 		current.Sandbox = session.Sandbox
 	})
 	if err != nil {

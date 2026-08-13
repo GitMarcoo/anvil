@@ -49,7 +49,11 @@ func newServeCommand() *cobra.Command {
 			defer sessionStore.Close()
 			srv := server.NewWithSessionPublisher(executeRun, createSession, removeSession, publishSession, logger, cfg.Token)
 			srv.SetSessionRestarter(func(ctx context.Context, session *server.Session, logger *slog.Logger) {
-				restoreOpenCodeWebSession(ctx, srv, session, logger)
+				if session.Mode == "terminal" {
+					restoreTerminalSession(ctx, srv, session, logger)
+				} else {
+					restoreOpenCodeWebSession(ctx, srv, session, logger)
+				}
 			})
 			srv.SetSessionStopper(stopSessionSandbox)
 			if err := srv.LoadSessions(cmd.Context(), sessionStore); err != nil {

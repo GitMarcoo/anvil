@@ -116,7 +116,7 @@ func stopSessionSandbox(ctx context.Context, session *server.Session, logger *sl
 
 func markOpenCodeWebSessionsStoppedOnStartup(srv *server.Server) {
 	for _, session := range srv.SessionsSnapshot() {
-		if session.Status != "running" || session.Mode != "opencode-web" || session.WorkspacePath == "" {
+		if session.Status != "running" || (session.Mode != "opencode-web" && session.Mode != "terminal") || session.WorkspacePath == "" {
 			continue
 		}
 		srv.UpdateSession(session.ID, func(current *server.Session) {
@@ -157,6 +157,23 @@ func restoreOpenCodeWebSession(ctx context.Context, srv *server.Server, session 
 		}
 		current.Sandbox.WebURL = "http://localhost:" + hostPort
 	})
+}
+
+func restoreTerminalSession(ctx context.Context, srv *server.Server, session *server.Session, logger *slog.Logger) {
+	sbx := sandbox.NewSBX(os.Stdout, os.Stderr)
+	var ports []string
+	if session.Sandbox != nil {
+		ports = session.Sandbox.PublishedPorts
+	}
+	if err := sbx.CreateSession(ctx, sandbox.SessionSpec{ID: session.ID, Agent: session.Agent, Template: os.Getenv("ANVIL_TEMPLATE"), WorkspacePath: session.WorkspacePath, PublishPorts: ports}); err != nil {
+		logger.Warn("restore terminal", "error", err)
+		srv.UpdateSession(session.ID, func(current *server.Session) {
+			current.Status = "stale"
+			current.Error = "restore terminal: " + err.Error()
+		})
+		return
+	}
+	srv.UpdateSession(session.ID, func(current *server.Session) { current.Status = "running"; current.Error = "" })
 }
 
 func restoreOpenCodeWebRuntime(ctx context.Context, sbx *sandbox.SBX, session *server.Session) (string, error) {
@@ -301,6 +318,8 @@ func sessionAgent(mode, agent string) (string, error) {
 	case "opencode-tui":
 		return "opencode", nil
 	case "opencode-web":
+		return "opencode", nil
+	case "terminal":
 		return "opencode", nil
 	case "shell":
 		return "shell", nil

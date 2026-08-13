@@ -15,6 +15,10 @@ func (s *Server) auth(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		if strings.HasPrefix(r.URL.Path, "/terminal/") {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if r.URL.Path == "/" && openCodeSessionIDFromCookie(r) != "" {
 			s.proxyOpenCodeFromCookie(w, r)
 			return

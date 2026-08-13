@@ -1,6 +1,6 @@
 # Anvil
 
-Anvil runs coding agents against Git repositories in isolated Docker Sandboxes. It clones a repository, creates an `agent/<task-id>` branch, runs OpenCode through the `sbx` CLI, reports changes, and can validate, commit, push, and create a Forgejo pull request.
+Anvil runs coding agents against Git repositories in isolated Docker Sandboxes. It clones a repository, creates an `agent/<task-id>` branch, runs agents through the `sbx` CLI, reports changes, and can validate, commit, push, and create a Forgejo pull request.
 
 ## Not Included Yet
 
@@ -140,6 +140,17 @@ curl -X POST http://localhost:8080/sessions \
 ```
 
 `opencode-web` publishes sandbox port `4096` automatically if no port is supplied. Anvil asks Docker Sandboxes which host port was assigned and returns `sandbox.webURL` when it can parse the port mapping. Multiple web sessions should use automatic publishing or different host ports to avoid conflicts.
+
+For a harness-agnostic browser terminal, create a terminal session. The terminal connects to the sandbox using a PTY and runs the selected executable:
+
+```bash
+curl -X POST http://localhost:8080/sessions \
+  -H 'Authorization: Bearer change-me' \
+  -H 'Content-Type: application/json' \
+  -d '{"repo":"ssh://git@git.example.com:30222/owner/repo.git","mode":"terminal","agent":"claude","template":"docker.io/owner/anvil-claude:v1","keepWorkspace":true}'
+```
+
+The dashboard lets you choose `OpenCode web UI` or `Web terminal`. Terminal sessions use `GET /terminal/<session-id>` over WebSocket and do not require a harness-specific web API. The selected executable must be installed by the sandbox template.
 
 ## CLI Flags
 

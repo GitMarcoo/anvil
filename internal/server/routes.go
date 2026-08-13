@@ -1,6 +1,10 @@
 package server
 
-import "net/http"
+import (
+	"net/http"
+
+	"golang.org/x/net/websocket"
+)
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -16,6 +20,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /sessions/{id}/restart", s.restartSession)
 	mux.HandleFunc("GET /sessions/{id}/opencode/debug", s.debugOpenCodeSession)
 	mux.HandleFunc("DELETE /sessions/{id}", s.deleteSession)
+	mux.Handle("GET /terminal/{id}", websocket.Handler(s.terminal))
 	mux.HandleFunc("/opencode/{id}", s.proxyOpenCode)
 	mux.HandleFunc("/opencode/{id}/{path...}", s.proxyOpenCode)
 	for _, path := range openCodeRootProxyPaths() {

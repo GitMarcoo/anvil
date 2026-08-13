@@ -1,0 +1,82 @@
+package server
+
+import (
+	"encoding/json"
+	"io"
+	"os/exec"
+	"strings"
+
+	"github.com/creack/pty"
+	"golang.org/x/net/websocket"
+)
+
+type terminalMessage struct {
+	Type string `json:"type"`
+	Data string `json:"data"`
+	Cols uint16 `json:"cols"`
+	Rows uint16 `json:"rows"`
+}
+
+func (s *Server) terminal(ws *websocket.Conn) {
+	id := strings.TrimPrefix(ws.Request().URL.Path, "/terminal/")
+	s.mu.RLock()
+	session := s.sessions[id]
+	s.mu.RUnlock()
+	if session == nil || session.Sandbox == nil || session.WorkspacePath == "" {
+		_ = websocket.Message.Send(ws, "terminal session not found")
+		return
+	}
+	agent := session.Agent
+	if agent == "" {
+		agent = "opencode"
+	}
+	command := exec.Command("sbx", "exec", "-it", "anvil-"+id, "--", "sh", "-lc", "cd "+terminalShellQuote(session.WorkspacePath)+" && exec "+terminalShellQuote(agent))
+	terminal, err := pty.Start(command)
+	if err != nil {
+		_ = websocket.Message.Send(ws, "start terminal: "+err.Error())
+		return
+	}
+	defer func() {
+		_ = terminal.Close()
+		if command.Process != nil {
+			_ = command.Process.Kill()
+		}
+	}()
+
+	go func() {
+		buffer := make([]byte, 32*1024)
+		for {
+			n, readErr := terminal.Read(buffer)
+			if n > 0 {
+				_ = websocket.Message.Send(ws, string(buffer[:n]))
+			}
+			if readErr != nil {
+				return
+			}
+		}
+	}()
+
+	for {
+		var raw []byte
+		if err := websocket.Message.Receive(ws, &raw); err != nil {
+			return
+		}
+		var message terminalMessage
+		if json.Unmarshal(raw, &message) == nil && message.Type != "" {
+			switch message.Type {
+			case "input":
+				_, _ = io.WriteString(terminal, message.Data)
+			case "resize":
+				if message.Cols > 0 && message.Rows > 0 {
+					_ = pty.Setsize(terminal, &pty.Winsize{Cols: message.Cols, Rows: message.Rows})
+				}
+			}
+			continue
+		}
+		_, _ = io.WriteString(terminal, string(raw))
+	}
+}
+
+func terminalShellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
+}
