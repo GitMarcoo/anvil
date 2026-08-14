@@ -172,7 +172,7 @@ function App() {
           template: config?.defaultTemplate || defaultTemplate(agent),
           workspaceRoot: config?.defaultWorkspaceRoot || "/var/lib/anvil/workspaces",
           keepWorkspace: true,
-          model: config?.defaultModel || "opencode/gpt-5.6-luna"
+          model: config?.defaultModel || "opencode/deepseek-v4-flash-free"
         })
       });
       await refresh();
@@ -191,7 +191,7 @@ function App() {
         body: JSON.stringify({
           repo,
           task: taskPrompt,
-          model: config?.defaultModel || "opencode/gpt-5.6-luna",
+          model: config?.defaultModel || "opencode/deepseek-v4-flash-free",
           template: config?.defaultTemplate || "docker/sandbox-templates:opencode",
           workspaceRoot: config?.defaultWorkspaceRoot || "/var/lib/anvil/workspaces",
           validationCommands: ["go test ./..."],

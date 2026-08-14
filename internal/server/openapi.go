@@ -24,7 +24,8 @@ const openAPISpec = `{
   },
   "paths": {
     "/healthz": {"get": {"summary": "Health check", "responses": {"200": {"description": "OK"}}}},
-    "/config": {"get": {"summary": "Safe public configuration", "responses": {"200": {"description": "Config"}}}},
+      "/config": {"get": {"summary": "Safe public configuration", "responses": {"200": {"description": "Config"}}}},
+    "/repositories": {"get": {"summary": "List repositories available for tasks and sessions", "responses": {"200": {"description": "Repositories"}, "500": {"description": "Forgejo repository lookup failed"}}}},
     "/tasks": {
       "get": {"summary": "List tasks", "responses": {"200": {"description": "Tasks"}}},
       "post": {"summary": "Create automated task", "responses": {"202": {"description": "Accepted"}}}

@@ -54,8 +54,8 @@ func TestLoadRunConfigModelDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Model != DefaultModel {
-		t.Fatalf("Model = %q, want %q", cfg.Model, DefaultModel)
+	if cfg.Model != "opencode/deepseek-v4-flash-free" {
+		t.Fatalf("Model = %q, want opencode/deepseek-v4-flash-free", cfg.Model)
 	}
 }
 

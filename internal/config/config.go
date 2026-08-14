@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	DefaultModel         = "opencode/gpt-5.6-luna"
+	DefaultModel         = "opencode/deepseek-v4-flash-free"
 	DefaultSmallModel    = "opencode/deepseek-v4-flash-free"
 	DefaultTimeout       = 30 * time.Minute
 	DefaultWorkspaceRoot = ""

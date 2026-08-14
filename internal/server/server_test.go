@@ -77,6 +77,38 @@ func TestConfigAndOpenAPI(t *testing.T) {
 	}
 }
 
+func TestListRepositories(t *testing.T) {
+	forgejo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/user/repos" || r.URL.Query().Get("limit") != "100" {
+			t.Fatalf("unexpected Forgejo request: %s %s", r.Method, r.URL.String())
+		}
+		if r.Header.Get("Authorization") != "token secret" {
+			t.Fatalf("Authorization = %q", r.Header.Get("Authorization"))
+		}
+		_, _ = w.Write([]byte(`[
+			{"full_name":"zeta/repo","ssh_url":"ssh://git@example.com/zeta/repo.git","html_url":"https://example.com/zeta/repo"},
+			{"full_name":"alpha/repo","clone_url":"https://example.com/alpha/repo.git","html_url":"https://example.com/alpha/repo"}
+		]`))
+	}))
+	defer forgejo.Close()
+	t.Setenv("ANVIL_FORGEJO_URL", forgejo.URL)
+	t.Setenv("ANVIL_FORGEJO_TOKEN", "secret")
+
+	srv := New(func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error { return nil }, slog.Default(), "")
+	req := httptest.NewRequest(http.MethodGet, "/repositories", nil)
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
+	}
+	if got := w.Body.String(); !strings.Contains(got, `"fullName":"alpha/repo"`) || !strings.Contains(got, `"cloneUrl":"https://example.com/alpha/repo.git"`) || !strings.Contains(got, `"fullName":"zeta/repo"`) {
+		t.Fatalf("repositories = %s", got)
+	}
+	if strings.Index(w.Body.String(), "alpha/repo") > strings.Index(w.Body.String(), "zeta/repo") {
+		t.Fatalf("repositories are not sorted: %s", w.Body.String())
+	}
+}
+
 func TestAuthRequired(t *testing.T) {
 	srv := New(func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error { return nil }, slog.Default(), "secret")
 	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
