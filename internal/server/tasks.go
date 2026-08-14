@@ -66,12 +66,17 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cfg.TaskID = id
-	task := &Task{ID: id, Status: "queued", Mode: cfg.ExecutionMode, CreatedAt: time.Now().UTC()}
+	task := &Task{ID: id, ExternalID: strings.TrimSpace(req.ExternalID), Status: "queued", Phase: "queued", Mode: cfg.ExecutionMode, CreatedAt: time.Now().UTC()}
 	if cfg.KeepSandbox {
 		task.Sandbox = sandboxInfo(id, cfg.PublishPorts)
 	}
 	s.setTask(task)
-	go s.runTask(id, cfg)
+	s.emitTaskEvent(id, "task.queued", "queued", "queued", "Task accepted", nil)
+	taskCtx, cancel := context.WithCancel(context.Background())
+	s.mu.Lock()
+	s.taskCancels[id] = cancel
+	s.mu.Unlock()
+	go s.runTask(taskCtx, id, cfg)
 	writeJSON(w, http.StatusAccepted, task)
 }
 
@@ -87,33 +92,83 @@ func (s *Server) getTask(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, task)
 }
 
-func (s *Server) runTask(id string, cfg config.RunConfig) {
+func (s *Server) runTask(ctx context.Context, id string, cfg config.RunConfig) {
 	s.runs <- struct{}{}
-	defer func() { <-s.runs }()
+	defer func() {
+		<-s.runs
+		s.mu.Lock()
+		delete(s.taskCancels, id)
+		s.mu.Unlock()
+	}()
 
 	s.updateTask(id, func(t *Task) {
 		t.Status = "running"
+		t.Phase = "agent"
+		t.Message = "Agent is working"
 		t.StartedAt = time.Now().UTC()
 	})
-	err := s.executor(context.Background(), cfg, s.logger.With("task_id", id))
+	s.emitTaskEvent(id, "task.started", "running", "agent", "Agent is working", nil)
+	err := s.executor(ctx, cfg, s.logger.With("task_id", id))
 	s.updateTask(id, func(t *Task) {
 		t.EndedAt = time.Now().UTC()
+		t.Message = "Task finished"
+		if ctx.Err() != nil {
+			t.Status = "cancelled"
+			t.Phase = "cancelled"
+			t.Message = "Task cancelled"
+			return
+		}
 		if err != nil {
 			t.Status = "failed"
+			t.Phase = "failed"
 			t.Error = err.Error()
 			return
 		}
 		t.Status = "completed"
+		t.Phase = "completed"
 	})
+	if ctx.Err() != nil {
+		s.emitTaskEvent(id, "task.cancelled", "cancelled", "cancelled", "Task cancelled", ctx.Err())
+	} else if err != nil {
+		s.emitTaskEvent(id, "task.failed", "failed", "failed", "Task failed", err)
+	} else {
+		s.emitTaskEvent(id, "task.completed", "completed", "completed", "Task completed", nil)
+	}
 	if err != nil {
 		s.logger.Error("task failed", "task_id", id, "error", err)
 	}
+}
+
+func (s *Server) cancelTask(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.mu.RLock()
+	task := s.tasks[id]
+	cancel := s.taskCancels[id]
+	s.mu.RUnlock()
+	if task == nil {
+		writeError(w, http.StatusNotFound, "task not found")
+		return
+	}
+	if task.Status != "queued" && task.Status != "running" {
+		writeError(w, http.StatusConflict, "task is already finished")
+		return
+	}
+	if cancel != nil {
+		cancel()
+	}
+	s.updateTask(id, func(task *Task) {
+		task.Phase = "cancelling"
+		task.Message = "Cancellation requested"
+	})
+	s.emitTaskEvent(id, "task.cancellation_requested", task.Status, "cancelling", "Cancellation requested", nil)
+	writeJSON(w, http.StatusAccepted, task)
 }
 
 func (s *Server) setTask(task *Task) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.tasks[task.ID] = task
+	s.saveTaskLocked(task)
 }
 
 func (s *Server) updateTask(id string, fn func(*Task)) {
@@ -121,6 +176,16 @@ func (s *Server) updateTask(id string, fn func(*Task)) {
 	defer s.mu.Unlock()
 	if task := s.tasks[id]; task != nil {
 		fn(task)
+		s.saveTaskLocked(task)
+	}
+}
+
+func (s *Server) saveTaskLocked(task *Task) {
+	if s.taskStore == nil || task == nil {
+		return
+	}
+	if err := s.taskStore.SaveTask(context.Background(), task); err != nil {
+		s.logger.Warn("save task", "task_id", task.ID, "error", err)
 	}
 }
 

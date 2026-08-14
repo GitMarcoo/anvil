@@ -64,6 +64,9 @@ func TestConfigAndOpenAPI(t *testing.T) {
 	t.Setenv("ANVIL_MODEL", "opencode/gpt-5.6-luna")
 	t.Setenv("ANVIL_SMALL_MODEL", "opencode/deepseek-v4-flash-free")
 	srv := New(func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error { return nil }, slog.Default(), "")
+	if !json.Valid([]byte(openAPISpec)) || !strings.Contains(openAPISpec, "/tasks/{id}/events") || !strings.Contains(openAPISpec, "externalId") {
+		t.Fatal("OpenAPI spec is invalid or missing Hermes task contract")
+	}
 	for _, path := range []string{"/config", "/repositories", "/openapi.json"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		w := httptest.NewRecorder()
@@ -135,6 +138,45 @@ func TestCreateTaskInvalidTimeout(t *testing.T) {
 	srv.Handler().ServeHTTP(w, req)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
+	}
+}
+
+func TestTaskEventsReplay(t *testing.T) {
+	srv := New(func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error { return nil }, slog.Default(), "")
+	srv.setTask(&Task{ID: "task-1", ExternalID: "hermes-1", Status: "queued"})
+	srv.emitTaskEvent("task-1", "task.queued", "queued", "queued", "Task accepted", nil)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest(http.MethodGet, "/tasks/task-1/events", nil).WithContext(ctx)
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "event: task.queued") || !strings.Contains(w.Body.String(), `"externalId":"hermes-1"`) {
+		t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
+	}
+}
+
+func TestCancelTask(t *testing.T) {
+	srv := New(func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}, slog.Default(), "")
+	srv.setTask(&Task{ID: "task-1", Status: "running"})
+	ctx, cancel := context.WithCancel(context.Background())
+	srv.mu.Lock()
+	srv.taskCancels["task-1"] = cancel
+	srv.mu.Unlock()
+
+	req := httptest.NewRequest(http.MethodPost, "/tasks/task-1/cancel", nil)
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
+	}
+	select {
+	case <-ctx.Done():
+	default:
+		t.Fatal("task context was not cancelled")
 	}
 }
 

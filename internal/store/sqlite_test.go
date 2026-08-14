@@ -61,3 +61,35 @@ func TestSQLiteSessionRoundTrip(t *testing.T) {
 		t.Fatalf("loaded publish metadata = %+v", got)
 	}
 }
+
+func TestSQLiteTaskRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "anvil.db")
+	store, err := OpenSQLite(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	task := &server.Task{
+		ID:         "task-1",
+		ExternalID: "hermes-42",
+		Status:     "completed",
+		Phase:      "completed",
+		Message:    "Task completed",
+		Mode:       "run",
+		Sandbox:    &server.Sandbox{Name: "anvil-task-1"},
+		CreatedAt:  time.Date(2026, 8, 10, 21, 0, 0, 0, time.UTC),
+		StartedAt:  time.Date(2026, 8, 10, 21, 1, 0, 0, time.UTC),
+		EndedAt:    time.Date(2026, 8, 10, 21, 5, 0, 0, time.UTC),
+	}
+	if err := store.SaveTask(context.Background(), task); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := store.LoadTasks(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded) != 1 || loaded[0].ExternalID != task.ExternalID || loaded[0].Status != task.Status || loaded[0].Sandbox == nil || loaded[0].Sandbox.Name != task.Sandbox.Name {
+		t.Fatalf("loaded tasks = %+v", loaded)
+	}
+}

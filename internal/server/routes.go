@@ -11,6 +11,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /tasks", s.createTask)
 	mux.HandleFunc("GET /tasks", s.listTasks)
 	mux.HandleFunc("GET /tasks/{id}", s.getTask)
+	mux.HandleFunc("GET /tasks/{id}/events", s.taskEventsHandler)
+	mux.HandleFunc("POST /tasks/{id}/cancel", s.cancelTask)
 	mux.HandleFunc("POST /sessions", s.createSession)
 	mux.HandleFunc("GET /sessions", s.listSessions)
 	mux.HandleFunc("GET /sessions/{id}", s.getSession)

@@ -7,38 +7,169 @@ func (s *Server) openapi(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(openAPISpec))
 }
 
+// openAPISpec is intentionally self-contained so Hermes can generate an integration skill
+// from GET /openapi.json without needing Anvil-specific documentation.
 const openAPISpec = `{
   "openapi": "3.1.0",
-  "info": {"title": "Anvil API", "version": "0.1.0"},
+  "info": {
+    "title": "Anvil API",
+    "version": "0.2.0",
+    "description": "Anvil runs autonomous coding tasks and interactive coding sessions in isolated sandboxes. Tasks never wait for permission or clarification; use sessions for interactive work."
+  },
+  "servers": [{"url": "/"}],
   "security": [{"bearerAuth": []}],
+  "tags": [
+    {"name": "Hermes", "description": "Recommended autonomous task workflow for Hermes and other orchestrators."},
+    {"name": "Tasks", "description": "Non-interactive coding jobs."},
+    {"name": "Sessions", "description": "Interactive coding workspaces."},
+    {"name": "Repositories", "description": "Repositories available to the authenticated Forgejo account."}
+  ],
+  "x-hermes": {
+    "autonomousTaskRule": "Use POST /tasks when the request is sufficiently specified. Tasks run without asking questions or permission.",
+    "interactiveSessionRule": "Use POST /sessions when human or Hermes clarification is expected.",
+    "completionRule": "For tasks, consume GET /tasks/{id}/events until task.completed, task.failed, or task.cancelled. GET /tasks/{id} is the polling fallback.",
+    "correlationField": "externalId",
+    "webhookRule": "If configured by the Anvil operator, terminal task events are POSTed as JSON and signed with X-Anvil-Signature using HMAC-SHA256. Treat X-Anvil-Delivery as an idempotency key."
+  },
   "components": {
-    "securitySchemes": {"bearerAuth": {"type": "http", "scheme": "bearer"}},
+    "securitySchemes": {
+      "bearerAuth": {"type": "http", "scheme": "bearer", "description": "The ANVIL_API_TOKEN configured on the server."}
+    },
+    "parameters": {
+      "TaskID": {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}},
+      "SessionID": {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}
+    },
     "schemas": {
-      "Task": {"type": "object"},
-      "Session": {"type": "object"},
-      "CreateTaskRequest": {"type": "object"},
-      "CreateSessionRequest": {"type": "object"},
-      "PublishSessionRequest": {"type": "object"},
-      "PublishSessionResponse": {"type": "object"}
+      "Error": {
+        "type": "object",
+        "required": ["error"],
+        "properties": {"error": {"type": "string"}}
+      },
+      "Task": {
+        "type": "object",
+        "required": ["id", "status", "createdAt"],
+        "properties": {
+          "id": {"type": "string", "description": "Anvil-generated task ID."},
+          "externalId": {"type": "string", "description": "Hermes correlation ID, echoed in task events."},
+          "status": {"type": "string", "enum": ["queued", "running", "completed", "failed", "cancelled"]},
+          "phase": {"type": "string", "enum": ["queued", "agent", "cancelling", "cancelled", "failed", "completed"]},
+          "message": {"type": "string"},
+          "error": {"type": "string"},
+          "mode": {"type": "string", "enum": ["run", "session"]},
+          "sandbox": {"$ref": "#/components/schemas/Sandbox"},
+          "createdAt": {"type": "string", "format": "date-time"},
+          "startedAt": {"type": "string", "format": "date-time"},
+          "endedAt": {"type": "string", "format": "date-time"}
+        }
+      },
+      "TaskEvent": {
+        "type": "object",
+        "required": ["type", "taskId", "status", "timestamp"],
+        "properties": {
+          "type": {"type": "string", "enum": ["task.queued", "task.started", "task.cancellation_requested", "task.completed", "task.failed", "task.cancelled"]},
+          "taskId": {"type": "string"},
+          "externalId": {"type": "string"},
+          "status": {"type": "string"},
+          "phase": {"type": "string"},
+          "message": {"type": "string"},
+          "error": {"type": "string"},
+          "timestamp": {"type": "string", "format": "date-time"}
+        }
+      },
+      "Sandbox": {
+        "type": "object",
+        "required": ["name", "sshHost", "attachCommand", "shellCommand"],
+        "properties": {
+          "name": {"type": "string"},
+          "sshHost": {"type": "string"},
+          "attachCommand": {"type": "string"},
+          "shellCommand": {"type": "string"},
+          "webURL": {"type": "string", "format": "uri"},
+          "openCodeSessionId": {"type": "string"},
+          "publishedPorts": {"type": "array", "items": {"type": "string"}}
+        }
+      },
+      "CreateTaskRequest": {
+        "type": "object",
+        "required": ["repo", "task"],
+        "properties": {
+          "externalId": {"type": "string", "description": "Hermes job ID or other caller-defined correlation ID."},
+          "repo": {"type": "string", "format": "uri", "description": "HTTPS or SSH repository URL."},
+          "task": {"type": "string", "description": "Complete autonomous coding instruction. Do not rely on follow-up questions."},
+          "baseBranch": {"type": "string"},
+          "template": {"type": "string"},
+          "model": {"type": "string"},
+          "executionMode": {"type": "string", "enum": ["run", "session"], "default": "run"},
+          "timeout": {"type": "string", "example": "30m"},
+          "workspaceRoot": {"type": "string"},
+          "keepWorkspace": {"type": "boolean", "default": false},
+          "keepSandbox": {"type": "boolean", "default": false},
+          "publishPorts": {"type": "array", "items": {"type": "string"}},
+          "validationCommands": {"type": "array", "items": {"type": "string"}},
+          "commitMessage": {"type": "string"},
+          "createPR": {"type": "boolean", "default": false},
+          "forgeProvider": {"type": "string", "enum": ["forgejo"]},
+          "forgejoURL": {"type": "string", "format": "uri"},
+          "forgejoToken": {"type": "string", "writeOnly": true},
+          "prReviewers": {"type": "array", "items": {"type": "string"}},
+          "authorName": {"type": "string"},
+          "authorEmail": {"type": "string", "format": "email"}
+        }
+      },
+      "CreateSessionRequest": {
+        "type": "object",
+        "required": ["repo"],
+        "properties": {
+          "repo": {"type": "string", "format": "uri"},
+          "baseBranch": {"type": "string"},
+          "template": {"type": "string"},
+          "model": {"type": "string"},
+          "mode": {"type": "string", "enum": ["opencode-tui", "opencode-web", "terminal", "shell"], "default": "opencode-tui"},
+          "agent": {"type": "string", "enum": ["opencode", "claude", "gemini", "shell"]},
+          "workspaceRoot": {"type": "string"},
+          "publishPorts": {"type": "array", "items": {"type": "string"}},
+          "keepWorkspace": {"type": "boolean", "default": false}
+        }
+      },
+      "Repository": {
+        "type": "object",
+        "required": ["fullName", "cloneUrl"],
+        "properties": {
+          "fullName": {"type": "string"},
+          "cloneUrl": {"type": "string", "format": "uri"},
+          "htmlUrl": {"type": "string", "format": "uri"}
+        }
+      },
+      "PublicConfig": {
+        "type": "object",
+        "properties": {
+          "defaultModel": {"type": "string"},
+          "defaultSmallModel": {"type": "string"},
+          "defaultTemplate": {"type": "string"},
+          "defaultWorkspaceRoot": {"type": "string"},
+          "forgejoConfigured": {"type": "boolean"}
+        }
+      }
     }
   },
   "paths": {
-    "/healthz": {"get": {"summary": "Health check", "responses": {"200": {"description": "OK"}}}},
-      "/config": {"get": {"summary": "Safe public configuration", "responses": {"200": {"description": "Config"}}}},
-    "/repositories": {"get": {"summary": "List repositories available for tasks and sessions", "responses": {"200": {"description": "Repositories"}, "500": {"description": "Forgejo repository lookup failed"}}}},
+    "/healthz": {"get": {"tags": ["Hermes"], "summary": "Health check", "security": [], "responses": {"200": {"description": "Healthy"}}}},
+    "/config": {"get": {"tags": ["Hermes"], "summary": "Get safe server defaults", "responses": {"200": {"description": "Configuration", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PublicConfig"}}}}}}},
+    "/repositories": {"get": {"tags": ["Repositories", "Hermes"], "summary": "List repositories available for task or session creation", "responses": {"200": {"description": "Repositories", "content": {"application/json": {"schema": {"type": "object", "required": ["repositories"], "properties": {"repositories": {"type": "array", "items": {"$ref": "#/components/schemas/Repository"}}}}}}}, "500": {"description": "Forgejo lookup failed", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}}},
     "/tasks": {
-      "get": {"summary": "List tasks", "responses": {"200": {"description": "Tasks"}}},
-      "post": {"summary": "Create automated task", "responses": {"202": {"description": "Accepted"}}}
+      "get": {"tags": ["Tasks", "Hermes"], "summary": "List in-memory tasks", "responses": {"200": {"description": "Tasks", "content": {"application/json": {"schema": {"type": "object", "properties": {"tasks": {"type": "array", "items": {"$ref": "#/components/schemas/Task"}}}}}}}}},
+      "post": {"tags": ["Tasks", "Hermes"], "summary": "Start an autonomous coding task", "description": "The task runs OpenCode with automatic approvals. It does not ask questions or wait for permission. Supply a complete instruction; use a session for interactive clarification.", "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CreateTaskRequest"}, "example": {"externalId": "hermes-job-42", "repo": "ssh://git@example.com/owner/repo.git", "task": "Add a health endpoint and tests", "baseBranch": "main", "validationCommands": ["go test ./..."], "createPR": true}}}}, "responses": {"202": {"description": "Task accepted", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Task"}}}}, "400": {"description": "Invalid task request", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}}
     },
-    "/tasks/{id}": {"get": {"summary": "Get task", "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}], "responses": {"200": {"description": "Task"}, "404": {"description": "Not found"}}}},
+    "/tasks/{id}": {"get": {"tags": ["Tasks", "Hermes"], "summary": "Get task status", "parameters": [{"$ref": "#/components/parameters/TaskID"}], "responses": {"200": {"description": "Task", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Task"}}}}, "404": {"description": "Not found"}}}},
+    "/tasks/{id}/events": {"get": {"tags": ["Tasks", "Hermes"], "summary": "Stream task lifecycle events", "description": "Server-sent events. The stream replays known events, then stays open until the task reaches a terminal state.", "parameters": [{"$ref": "#/components/parameters/TaskID"}], "responses": {"200": {"description": "SSE task events", "content": {"text/event-stream": {"schema": {"type": "string", "description": "Each event is event: <type> followed by data: <TaskEvent JSON> and a blank line."}}}}, "404": {"description": "Not found"}}}},
+    "/tasks/{id}/cancel": {"post": {"tags": ["Tasks", "Hermes"], "summary": "Cancel an autonomous task", "description": "Requests cancellation of a queued or running task. The terminal event is task.cancelled.", "parameters": [{"$ref": "#/components/parameters/TaskID"}], "responses": {"202": {"description": "Cancellation requested", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Task"}}}}, "404": {"description": "Not found"}, "409": {"description": "Task is already finished"}}}},
     "/sessions": {
-      "get": {"summary": "List sessions", "responses": {"200": {"description": "Sessions"}}},
-      "post": {"summary": "Create interactive session", "responses": {"202": {"description": "Accepted"}}}
+      "get": {"tags": ["Sessions"], "summary": "List interactive sessions", "responses": {"200": {"description": "Sessions"}}},
+      "post": {"tags": ["Sessions"], "summary": "Create an interactive session", "description": "Use sessions when clarification, inspection, or iterative human guidance is expected.", "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CreateSessionRequest"}}}}, "responses": {"202": {"description": "Session accepted"}, "400": {"description": "Invalid session request"}}}
     },
-    "/sessions/{id}": {
-      "get": {"summary": "Get session", "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}], "responses": {"200": {"description": "Session"}, "404": {"description": "Not found"}}},
-      "delete": {"summary": "Delete session", "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}], "responses": {"200": {"description": "Deleted"}}}
-    },
-    "/sessions/{id}/publish": {"post": {"summary": "Publish session changes as PR", "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}], "responses": {"200": {"description": "Published"}}}}
+    "/sessions/{id}": {"get": {"tags": ["Sessions"], "summary": "Get session", "parameters": [{"$ref": "#/components/parameters/SessionID"}], "responses": {"200": {"description": "Session"}, "404": {"description": "Not found"}}}, "delete": {"tags": ["Sessions"], "summary": "Delete session", "parameters": [{"$ref": "#/components/parameters/SessionID"}], "responses": {"200": {"description": "Deleted"}}}},
+    "/sessions/{id}/stop": {"post": {"tags": ["Sessions"], "summary": "Stop session sandbox", "parameters": [{"$ref": "#/components/parameters/SessionID"}], "responses": {"200": {"description": "Stopped"}}}},
+    "/sessions/{id}/restart": {"post": {"tags": ["Sessions"], "summary": "Restart session sandbox", "parameters": [{"$ref": "#/components/parameters/SessionID"}], "responses": {"202": {"description": "Restart accepted"}}}},
+    "/sessions/{id}/publish": {"post": {"tags": ["Sessions"], "summary": "Publish session changes as a pull request", "parameters": [{"$ref": "#/components/parameters/SessionID"}], "responses": {"200": {"description": "Published"}}}}
   }
 }`

@@ -25,33 +25,58 @@ type SessionStore interface {
 	SaveSession(ctx context.Context, session *Session) error
 }
 
-type Server struct {
-	executor  Executor
-	creator   SessionCreator
-	remover   SessionRemover
-	publisher SessionPublisher
-	restarter SessionRestarter
-	stopper   SessionStopper
-	store     SessionStore
-	logger    *slog.Logger
-	token     string
-	uiDir     string
+type TaskStore interface {
+	LoadTasks(ctx context.Context) ([]*Task, error)
+	SaveTask(ctx context.Context, task *Task) error
+}
 
-	mu       sync.RWMutex
-	tasks    map[string]*Task
-	sessions map[string]*Session
-	runs     chan struct{}
+type Server struct {
+	executor          Executor
+	creator           SessionCreator
+	remover           SessionRemover
+	publisher         SessionPublisher
+	restarter         SessionRestarter
+	stopper           SessionStopper
+	store             SessionStore
+	taskStore         TaskStore
+	taskWebhookURL    string
+	taskWebhookSecret string
+	logger            *slog.Logger
+	token             string
+	uiDir             string
+
+	mu           sync.RWMutex
+	tasks        map[string]*Task
+	taskCancels  map[string]context.CancelFunc
+	taskEventLog map[string][]TaskEvent
+	taskWatchers map[string]map[chan TaskEvent]struct{}
+	sessions     map[string]*Session
+	runs         chan struct{}
 }
 
 type Task struct {
-	ID        string    `json:"id"`
-	Status    string    `json:"status"`
-	Error     string    `json:"error,omitempty"`
-	Mode      string    `json:"mode,omitempty"`
-	Sandbox   *Sandbox  `json:"sandbox,omitempty"`
-	CreatedAt time.Time `json:"createdAt"`
-	StartedAt time.Time `json:"startedAt,omitempty"`
-	EndedAt   time.Time `json:"endedAt,omitempty"`
+	ID         string    `json:"id"`
+	ExternalID string    `json:"externalId,omitempty"`
+	Status     string    `json:"status"`
+	Phase      string    `json:"phase,omitempty"`
+	Message    string    `json:"message,omitempty"`
+	Error      string    `json:"error,omitempty"`
+	Mode       string    `json:"mode,omitempty"`
+	Sandbox    *Sandbox  `json:"sandbox,omitempty"`
+	CreatedAt  time.Time `json:"createdAt"`
+	StartedAt  time.Time `json:"startedAt,omitempty"`
+	EndedAt    time.Time `json:"endedAt,omitempty"`
+}
+
+type TaskEvent struct {
+	Type       string    `json:"type"`
+	TaskID     string    `json:"taskId"`
+	ExternalID string    `json:"externalId,omitempty"`
+	Status     string    `json:"status"`
+	Phase      string    `json:"phase,omitempty"`
+	Message    string    `json:"message,omitempty"`
+	Error      string    `json:"error,omitempty"`
+	Timestamp  time.Time `json:"timestamp"`
 }
 
 type Sandbox struct {
@@ -137,6 +162,7 @@ type CreateSessionRequest struct {
 }
 
 type CreateTaskRequest struct {
+	ExternalID         string   `json:"externalId,omitempty"`
 	RepositoryURL      string   `json:"repo"`
 	Task               string   `json:"task"`
 	BaseBranch         string   `json:"baseBranch,omitempty"`
@@ -207,7 +233,7 @@ func NewWithSessionPublisher(executor Executor, creator SessionCreator, remover 
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Server{executor: executor, creator: creator, remover: remover, publisher: publisher, logger: logger, token: token, tasks: map[string]*Task{}, sessions: map[string]*Session{}, runs: make(chan struct{}, 1)}
+	return &Server{executor: executor, creator: creator, remover: remover, publisher: publisher, logger: logger, token: token, tasks: map[string]*Task{}, taskCancels: map[string]context.CancelFunc{}, taskEventLog: map[string][]TaskEvent{}, taskWatchers: map[string]map[chan TaskEvent]struct{}{}, sessions: map[string]*Session{}, runs: make(chan struct{}, 1)}
 }
 
 func (s *Server) SetSessionRestarter(restarter SessionRestarter) {
@@ -222,6 +248,45 @@ func (s *Server) SetSessionStore(store SessionStore) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.store = store
+}
+
+func (s *Server) SetTaskStore(store TaskStore) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.taskStore = store
+}
+
+func (s *Server) SetTaskWebhook(url string, secret string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.taskWebhookURL = strings.TrimSpace(url)
+	s.taskWebhookSecret = strings.TrimSpace(secret)
+}
+
+func (s *Server) LoadTasks(ctx context.Context, store TaskStore) error {
+	tasks, err := store.LoadTasks(ctx)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, task := range tasks {
+		if task == nil {
+			continue
+		}
+		if task.Status == "queued" || task.Status == "running" {
+			task.Status = "failed"
+			task.Phase = "failed"
+			task.Message = "Anvil restarted before task completed"
+			task.Error = "task interrupted by Anvil restart"
+			task.EndedAt = time.Now().UTC()
+			if err := store.SaveTask(ctx, task); err != nil {
+				return err
+			}
+		}
+		s.tasks[task.ID] = task
+	}
+	return nil
 }
 
 func (s *Server) SetUIDir(dir string) {

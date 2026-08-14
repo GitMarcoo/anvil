@@ -98,7 +98,18 @@ Check status:
 curl -H 'Authorization: Bearer change-me' http://localhost:8080/tasks/<task-id>
 ```
 
-This first server version stores task state in memory. Restarting Anvil loses API task history.
+Tasks are autonomous jobs: they run OpenCode with automatic approvals and do not wait for clarification or permission. Hermes can stream lifecycle updates and cancel a running task:
+
+```bash
+curl -N -H 'Authorization: Bearer change-me' http://localhost:8080/tasks/<task-id>/events
+curl -X POST -H 'Authorization: Bearer change-me' http://localhost:8080/tasks/<task-id>/cancel
+```
+
+Use an interactive session when the work needs human guidance or iterative clarification. Sessions can be stopped, restarted, and published separately from the autonomous task flow.
+
+Configure an optional Hermes completion webhook with `ANVIL_HERMES_WEBHOOK_URL` and `ANVIL_HERMES_WEBHOOK_SECRET`. Anvil POSTs terminal task events to the URL, signs the JSON body with `X-Anvil-Signature: sha256=<hex HMAC-SHA256>`, and retries failed deliveries up to three times. Hermes should use `externalId` and `X-Anvil-Delivery` for idempotency.
+
+Task state is stored in SQLite alongside sessions. A task that was queued or running during an Anvil restart is marked failed on startup; live SSE connections and in-memory event history are not restored.
 
 Create a persistent manual coding session instead of an automated task:
 

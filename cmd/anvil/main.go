@@ -56,10 +56,15 @@ func newServeCommand() *cobra.Command {
 				}
 			})
 			srv.SetSessionStopper(stopSessionSandbox)
+			if err := srv.LoadTasks(cmd.Context(), sessionStore); err != nil {
+				return fmt.Errorf("load tasks: %w", err)
+			}
 			if err := srv.LoadSessions(cmd.Context(), sessionStore); err != nil {
 				return fmt.Errorf("load sessions: %w", err)
 			}
 			srv.SetSessionStore(sessionStore)
+			srv.SetTaskStore(sessionStore)
+			srv.SetTaskWebhook(os.Getenv("ANVIL_HERMES_WEBHOOK_URL"), os.Getenv("ANVIL_HERMES_WEBHOOK_SECRET"))
 			srv.SetUIDir(cfg.UIDir)
 			markOpenCodeWebSessionsStoppedOnStartup(srv)
 			logger.Info("starting api server", "address", cfg.Address)

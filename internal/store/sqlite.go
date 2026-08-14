@@ -63,6 +63,21 @@ func (s *SQLite) migrate(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("migrate sessions: %w", err)
 	}
+	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS tasks (
+		id TEXT PRIMARY KEY,
+		external_id TEXT NOT NULL DEFAULT '',
+		status TEXT NOT NULL,
+		phase TEXT NOT NULL DEFAULT '',
+		message TEXT NOT NULL DEFAULT '',
+		error TEXT NOT NULL DEFAULT '',
+		mode TEXT NOT NULL DEFAULT '',
+		sandbox_json TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL,
+		started_at TEXT NOT NULL DEFAULT '',
+		ended_at TEXT NOT NULL DEFAULT ''
+	)`); err != nil {
+		return fmt.Errorf("migrate tasks: %w", err)
+	}
 	for _, column := range []struct {
 		name string
 		def  string
@@ -76,6 +91,68 @@ func (s *SQLite) migrate(ctx context.Context) error {
 		if err := s.addColumnIfMissing(ctx, "sessions", column.name, column.def); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func (s *SQLite) LoadTasks(ctx context.Context) ([]*server.Task, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, external_id, status, phase, message, error, mode, sandbox_json, created_at, started_at, ended_at FROM tasks ORDER BY created_at`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var tasks []*server.Task
+	for rows.Next() {
+		var task server.Task
+		var sandboxJSON, createdAt, startedAt, endedAt string
+		if err := rows.Scan(&task.ID, &task.ExternalID, &task.Status, &task.Phase, &task.Message, &task.Error, &task.Mode, &sandboxJSON, &createdAt, &startedAt, &endedAt); err != nil {
+			return nil, err
+		}
+		if sandboxJSON != "" {
+			if err := json.Unmarshal([]byte(sandboxJSON), &task.Sandbox); err != nil {
+				return nil, fmt.Errorf("decode sandbox for task %s: %w", task.ID, err)
+			}
+		}
+		var err error
+		if task.CreatedAt, err = parseTime(createdAt); err != nil {
+			return nil, fmt.Errorf("parse created_at for task %s: %w", task.ID, err)
+		}
+		if startedAt != "" {
+			if task.StartedAt, err = parseTime(startedAt); err != nil {
+				return nil, fmt.Errorf("parse started_at for task %s: %w", task.ID, err)
+			}
+		}
+		if endedAt != "" {
+			if task.EndedAt, err = parseTime(endedAt); err != nil {
+				return nil, fmt.Errorf("parse ended_at for task %s: %w", task.ID, err)
+			}
+		}
+		tasks = append(tasks, &task)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return tasks, nil
+}
+
+func (s *SQLite) SaveTask(ctx context.Context, task *server.Task) error {
+	if task == nil {
+		return fmt.Errorf("task is required")
+	}
+	sandboxJSON := ""
+	if task.Sandbox != nil {
+		encoded, err := json.Marshal(task.Sandbox)
+		if err != nil {
+			return err
+		}
+		sandboxJSON = string(encoded)
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO tasks (id, external_id, status, phase, message, error, mode, sandbox_json, created_at, started_at, ended_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET external_id=excluded.external_id, status=excluded.status, phase=excluded.phase, message=excluded.message, error=excluded.error, mode=excluded.mode, sandbox_json=excluded.sandbox_json, created_at=excluded.created_at, started_at=excluded.started_at, ended_at=excluded.ended_at`,
+		task.ID, task.ExternalID, task.Status, task.Phase, task.Message, task.Error, task.Mode, sandboxJSON, formatTime(task.CreatedAt), formatTime(task.StartedAt), formatTime(task.EndedAt))
+	if err != nil {
+		return fmt.Errorf("save task %s: %w", task.ID, err)
 	}
 	return nil
 }
