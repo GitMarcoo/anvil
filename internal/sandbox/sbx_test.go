@@ -111,3 +111,13 @@ func TestOpenCodeConfigEnvEmpty(t *testing.T) {
 		t.Fatalf("env = %q", got)
 	}
 }
+
+func TestOpenCodeWebArgsPassConfigToSandbox(t *testing.T) {
+	args := openCodeWebArgs("task-1", "/repo", "opencode/gpt-5.6-luna", "opencode/deepseek-v4-flash-free", "4096")
+	if args[0] != "exec" || args[1] != "--env" || !strings.HasPrefix(args[2], "OPENCODE_CONFIG_CONTENT=") {
+		t.Fatalf("args = %#v", args)
+	}
+	if args[3] != "anvil-task-1" || args[4] != "--" {
+		t.Fatalf("args = %#v", args)
+	}
+}

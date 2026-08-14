@@ -99,15 +99,21 @@ func (s *SBX) StartOpenCodeWeb(ctx context.Context, id string, workspacePath str
 	if port == "" {
 		port = "4096"
 	}
-	cmd := exec.CommandContext(ctx, "sbx", "exec", Name(id), "--", "sh", "-lc", "cd "+shellQuote(workspacePath)+" && exec opencode web --hostname 0.0.0.0 --port "+shellQuote(port))
+	cmd := exec.CommandContext(ctx, "sbx", openCodeWebArgs(id, workspacePath, model, smallModel, port)...)
 	cmd.Stdout = s.stdout
 	cmd.Stderr = s.stderr
-	cmd.Env = append(os.Environ(), openCodeConfigEnv(model, smallModel))
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start opencode web: %w", err)
 	}
 	go func() { _ = cmd.Wait() }()
 	return nil
+}
+
+func openCodeWebArgs(id string, workspacePath string, model string, smallModel string, port string) []string {
+	return []string{
+		"exec", "--env", openCodeConfigEnv(model, smallModel), Name(id), "--",
+		"sh", "-lc", "cd " + shellQuote(workspacePath) + " && exec opencode web --hostname 0.0.0.0 --port " + shellQuote(port),
+	}
 }
 
 func openCodeConfigEnv(model string, smallModel string) string {
