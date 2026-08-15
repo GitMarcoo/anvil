@@ -52,7 +52,7 @@ set +a
   --repo ssh://git@git.example.com:30222/owner/example.git \
   --task "Add a health endpoint and tests" \
   --template docker.io/owner/anvil-opencode:v1 \
-  --model opencode/deepseek-v4-flash-free \
+  --model openai/gpt-5.5 \
   --base-branch main \
   --workspace-root /var/lib/anvil/workspaces \
   --validation-command "go test ./..." \
@@ -169,7 +169,7 @@ The dashboard lets you choose `OpenCode web UI` or `Web terminal`. Terminal sess
 - `--task`: required natural-language coding task.
 - `--base-branch`: optional base branch. If omitted, Anvil detects `origin/HEAD`.
 - `--template`: optional Docker Sandboxes template image, such as `docker.io/owner/anvil-opencode:v1`.
-- `--model`: OpenCode model used for execution. Default `opencode/deepseek-v4-flash-free`.
+- `--model`: OpenAI model used for execution. Default `openai/gpt-5.5`.
 - `--timeout`: maximum task duration. Default `30m`.
 - `--workspace-root`: parent directory for task workspaces. Default OS temp directory.
 - `--db-path`: SQLite database path for persistent Anvil state. Default `/var/lib/anvil/anvil.db`.
@@ -189,8 +189,9 @@ The dashboard lets you choose `OpenCode web UI` or `Web terminal`. Terminal sess
 
 Configuration precedence is CLI flags, then environment variables, then defaults.
 
-- `ANVIL_MODEL`: default primary OpenCode model.
-- `ANVIL_SMALL_MODEL`: default OpenCode small model for lightweight/background OpenCode web work. Defaults to `opencode/deepseek-v4-flash-free` and does not inherit `ANVIL_MODEL`.
+- `ANVIL_MODEL`: default primary OpenAI model. Defaults to `openai/gpt-5.5`.
+- `ANVIL_SMALL_MODEL`: default OpenAI small model for lightweight/background OpenCode web work. Defaults to `openai/gpt-5.4-mini` and does not inherit `ANVIL_MODEL`.
+- `ANVIL_OPENAI_API_KEY`: OpenAI API key passed into task and web sandboxes. `OPENAI_API_KEY` is used as a fallback.
 - `ANVIL_TEMPLATE`: default Docker Sandboxes template image.
 - `ANVIL_TIMEOUT`: default timeout, such as `45m`.
 - `ANVIL_WORKSPACE_ROOT`: default workspace parent directory.
@@ -228,10 +229,11 @@ Use a dedicated Git/Forgejo bot account or deploy key with the minimum repositor
 
 ## OpenCode Invocation
 
-This milestone assumes Docker Sandboxes supports the OpenCode agent and invokes it through `sbx` as:
+This milestone assumes Docker Sandboxes supports the OpenCode agent. Automated tasks create the sandbox and execute OpenCode inside it as:
 
 ```bash
-sbx run --name <task-sandbox> [--template <template-image>] opencode <repository-path> -- run --auto --model <configured-model> <prompt>
+sbx create --name <task-sandbox> [--template <template-image>] opencode <repository-path>
+sbx exec --env OPENAI_API_KEY=<configured-key> <task-sandbox> -- opencode run --auto --model <configured-model> <prompt>
 ```
 
 Docker Sandboxes runs the agent inside an isolated microVM sandbox with its own Docker daemon, filesystem, and network.
@@ -245,14 +247,14 @@ OpenCode web sessions receive an `OPENCODE_CONFIG_CONTENT` value with separate p
 }
 ```
 
-Use a cheaper `ANVIL_SMALL_MODEL` when the primary model is expensive. OpenCode Zen model IDs use the `opencode/<model-id>` format. For example:
+Use a cheaper `ANVIL_SMALL_MODEL` when the primary model is expensive. OpenAI model IDs use the `openai/<model-id>` format. For example:
 
 ```text
-ANVIL_MODEL=opencode/deepseek-v4-flash-free
-ANVIL_SMALL_MODEL=opencode/deepseek-v4-flash-free
+ANVIL_MODEL=openai/gpt-5.5
+ANVIL_SMALL_MODEL=openai/gpt-5.4-mini
 ```
 
-For OpenCode web sessions, Anvil also pins the built-in `title`, `summary`, and `compaction` agents to `ANVIL_SMALL_MODEL`. When the primary or small model uses the `opencode` provider, Anvil restricts that provider's web model picker to those configured non-Pro models and blacklists known Pro variants such as `gpt-5.5-pro`.
+For OpenCode web sessions, Anvil also pins the built-in `title`, `summary`, and `compaction` agents to `ANVIL_SMALL_MODEL`. OpenAI credentials are passed to the sandbox without being included in the project workspace or API responses.
 
 Anvil currently clones the repository on the host into a temporary workspace, then starts Docker Sandboxes with that repository path as the workspace. The sandbox sees and edits that workspace through Docker Sandboxes workspace mounting. Anvil does not yet use Docker Sandboxes clone mode or pre-copy the repository into a fully separate in-sandbox clone.
 
@@ -353,7 +355,7 @@ Set `ANVIL_API_TOKEN` and enter that token in the UI. OpenCode web sessions are 
 mkdir -p ~/sbx-opencode-test
 cd ~/sbx-opencode-test
 printf "test\n" > README.md
-sbx run opencode "$PWD" -- run --model opencode/deepseek-v4-flash-free "Say hello and do not edit files"
+  ANVIL_OPENAI_API_KEY="$OPENAI_API_KEY" ./anvil run --repo "$PWD" --task "Say hello and do not edit files" --model openai/gpt-5.5
 ```
 
 - If OpenCode cannot reach model providers, inspect the installed policy syntax with `sbx policy --help` and allow outbound network access for the OpenCode sandbox according to that `sbx` version.

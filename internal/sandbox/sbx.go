@@ -38,11 +38,33 @@ func (s *SBX) Run(ctx context.Context, spec Spec) error {
 		defer s.remove(name)
 	}
 
-	cmd := exec.CommandContext(runCtx, "sbx", buildSBXRunArgs(name, spec)...)
+	cmd := exec.CommandContext(runCtx, "sbx", buildSBXCreateArgs(name, spec)...)
 	cmd.Stdout = s.stdout
 	cmd.Stderr = s.stderr
 	cmd.Env = os.Environ()
 	err := cmd.Run()
+	if err == nil {
+		for _, port := range spec.PublishPorts {
+			if port == "" {
+				continue
+			}
+			portCmd := exec.CommandContext(runCtx, "sbx", "ports", name, "--publish", port)
+			portCmd.Stdout = s.stdout
+			portCmd.Stderr = s.stderr
+			portCmd.Env = os.Environ()
+			if portErr := portCmd.Run(); portErr != nil {
+				err = fmt.Errorf("publish docker sandbox port %q: %w", port, portErr)
+				break
+			}
+		}
+	}
+	if err == nil {
+		execCmd := exec.CommandContext(runCtx, "sbx", buildSBXExecArgs(name, spec)...)
+		execCmd.Stdout = s.stdout
+		execCmd.Stderr = s.stderr
+		execCmd.Env = os.Environ()
+		err = execCmd.Run()
+	}
 	if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
 		return fmt.Errorf("execution timed out after %s", spec.Timeout)
 	}
@@ -53,6 +75,19 @@ func (s *SBX) Run(ctx context.Context, spec Spec) error {
 		return fmt.Errorf("run docker sandbox: %w", err)
 	}
 	return nil
+}
+
+func buildSBXCreateArgs(name string, spec Spec) []string {
+	args := []string{"create", "--name", name}
+	if spec.Template != "" {
+		args = append(args, "--template", spec.Template)
+	}
+	return append(args, sbxOpenCodeAgent, spec.WorkspacePath)
+}
+
+func buildSBXExecArgs(name string, spec Spec) []string {
+	args := []string{"exec", "--env", openCodeConfigEnv(spec.Model, ""), "--env", "OPENAI_API_KEY=" + spec.OpenAIAPIKey, name, "--"}
+	return append(args, spec.Command...)
 }
 
 func (s *SBX) CreateSession(ctx context.Context, spec SessionSpec) error {
@@ -111,7 +146,7 @@ func (s *SBX) StartOpenCodeWeb(ctx context.Context, id string, workspacePath str
 
 func openCodeWebArgs(id string, workspacePath string, model string, smallModel string, port string) []string {
 	return []string{
-		"exec", "--env", openCodeConfigEnv(model, smallModel), Name(id), "--",
+		"exec", "--env", openCodeConfigEnv(model, smallModel), "--env", "OPENAI_API_KEY=" + configuredOpenAIAPIKey(), Name(id), "--",
 		"sh", "-lc", "cd " + shellQuote(workspacePath) + " && exec opencode web --hostname 0.0.0.0 --port " + shellQuote(port),
 	}
 }
@@ -141,15 +176,33 @@ func openCodeConfig(model string, smallModel string) map[string]any {
 			"compaction": map[string]string{"model": smallModel},
 		}
 	}
-	if whitelist := openCodeZenWhitelist(model, smallModel); len(whitelist) > 0 {
-		config["provider"] = map[string]any{
-			"opencode": map[string]any{
-				"whitelist": whitelist,
-				"blacklist": []string{"gpt-5.5-pro", "gpt-5.4-pro"},
-			},
+	providers := map[string]any{}
+	for _, configuredModel := range []string{model, smallModel} {
+		provider, _, ok := strings.Cut(strings.TrimSpace(configuredModel), "/")
+		if !ok {
+			continue
+		}
+		if provider == "openai" {
+			providers[provider] = map[string]any{"options": map[string]string{"apiKey": "{env:OPENAI_API_KEY}"}}
 		}
 	}
+	if whitelist := openCodeZenWhitelist(model, smallModel); len(whitelist) > 0 {
+		providers["opencode"] = map[string]any{
+			"whitelist": whitelist,
+			"blacklist": []string{"gpt-5.5-pro", "gpt-5.4-pro"},
+		}
+	}
+	if len(providers) > 0 {
+		config["provider"] = providers
+	}
 	return config
+}
+
+func configuredOpenAIAPIKey() string {
+	if value := strings.TrimSpace(os.Getenv("ANVIL_OPENAI_API_KEY")); value != "" {
+		return value
+	}
+	return strings.TrimSpace(os.Getenv("OPENAI_API_KEY"))
 }
 
 func openCodeZenWhitelist(models ...string) []string {

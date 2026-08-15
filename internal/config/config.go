@@ -10,8 +10,8 @@ import (
 )
 
 const (
-	DefaultModel         = "opencode/deepseek-v4-flash-free"
-	DefaultSmallModel    = "opencode/deepseek-v4-flash-free"
+	DefaultModel         = "openai/gpt-5.5"
+	DefaultSmallModel    = "openai/gpt-5.4-mini"
 	DefaultTimeout       = 30 * time.Minute
 	DefaultWorkspaceRoot = ""
 	DefaultAuthorName    = "Anvil Bot"

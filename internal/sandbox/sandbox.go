@@ -12,6 +12,8 @@ type Spec struct {
 	KeepSandbox   bool
 	PublishPorts  []string
 	Timeout       time.Duration
+	Model         string
+	OpenAIAPIKey  string
 }
 
 type SessionSpec struct {

@@ -172,7 +172,7 @@ function App() {
           template: config?.defaultTemplate || defaultTemplate(agent),
           workspaceRoot: config?.defaultWorkspaceRoot || "/var/lib/anvil/workspaces",
           keepWorkspace: true,
-          model: config?.defaultModel || "opencode/deepseek-v4-flash-free"
+          model: config?.defaultModel || "openai/gpt-5.5"
         })
       });
       await refresh();
@@ -191,7 +191,7 @@ function App() {
         body: JSON.stringify({
           repo,
           task: taskPrompt,
-          model: config?.defaultModel || "opencode/deepseek-v4-flash-free",
+          model: config?.defaultModel || "openai/gpt-5.5",
           template: config?.defaultTemplate || "docker/sandbox-templates:opencode",
           workspaceRoot: config?.defaultWorkspaceRoot || "/var/lib/anvil/workspaces",
           validationCommands: ["go test ./..."],

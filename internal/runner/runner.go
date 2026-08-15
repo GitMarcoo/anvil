@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"os"
 
 	"anvil/internal/sandbox"
 	"anvil/internal/task"
@@ -28,7 +29,18 @@ func (r *Runner) Run(ctx context.Context, t task.Task) error {
 		KeepSandbox:   t.KeepSandbox,
 		PublishPorts:  t.PublishPorts,
 		Timeout:       t.Timeout,
+		Model:         t.Model,
+		OpenAIAPIKey:  firstNonEmpty(os.Getenv("ANVIL_OPENAI_API_KEY"), os.Getenv("OPENAI_API_KEY")),
 	})
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 func buildOpenCodeCommand(t task.Task) []string {
