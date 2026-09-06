@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"anvil/internal/config"
+	"anvil/internal/forge"
 	gitpkg "anvil/internal/git"
 	"anvil/internal/sandbox"
 	"anvil/internal/server"
@@ -262,19 +263,46 @@ func publishSession(ctx context.Context, session *server.Session, req server.Pub
 			return server.PublishSessionResponse{}, fmt.Errorf("detect default branch: %w", err)
 		}
 	}
-	if err := gitClient.Checkout(ctx, session.WorkspacePath, baseBranch); err != nil {
-		return server.PublishSessionResponse{}, fmt.Errorf("checkout base branch %q: %w", baseBranch, err)
-	}
 	workingBranch := session.PublishBranch
 	if workingBranch == "" {
 		workingBranch = taskpkg.WorkingBranch("session-" + session.ID)
 	}
-	if session.PublishBranch == "" {
-		if err := gitClient.CreateBranch(ctx, session.WorkspacePath, workingBranch); err != nil {
-			return server.PublishSessionResponse{}, fmt.Errorf("create branch %q: %w", workingBranch, err)
+	mergedPR := false
+	if session.PublishBranch != "" && session.PullRequestURL != "" && cfg.CreatePR {
+		repo, parseErr := forge.ParseRepositoryURL(session.RepositoryURL)
+		if parseErr != nil {
+			return server.PublishSessionResponse{}, parseErr
 		}
-	} else if err := gitClient.Checkout(ctx, session.WorkspacePath, workingBranch); err != nil {
-		return server.PublishSessionResponse{}, fmt.Errorf("checkout publish branch %q: %w", workingBranch, err)
+		client, clientErr := forge.NewForgejo(cfg.ForgejoURL, cfg.ForgejoToken, nil)
+		if clientErr != nil {
+			return server.PublishSessionResponse{}, clientErr
+		}
+		status, statusErr := client.PullRequestStatus(ctx, repo, session.PullRequestURL)
+		if statusErr != nil {
+			return server.PublishSessionResponse{}, fmt.Errorf("check existing pull request: %w", statusErr)
+		}
+		mergedPR = status.Merged
+	}
+	if mergedPR {
+		followUpID, idErr := taskpkg.NewID()
+		if idErr != nil {
+			return server.PublishSessionResponse{}, fmt.Errorf("create follow-up branch id: %w", idErr)
+		}
+		workingBranch = taskpkg.WorkingBranch("session-" + session.ID + "-" + followUpID)
+		if err := gitClient.CreateBranch(ctx, session.WorkspacePath, workingBranch); err != nil {
+			return server.PublishSessionResponse{}, fmt.Errorf("create follow-up branch %q: %w", workingBranch, err)
+		}
+	} else {
+		if err := gitClient.Checkout(ctx, session.WorkspacePath, baseBranch); err != nil {
+			return server.PublishSessionResponse{}, fmt.Errorf("checkout base branch %q: %w", baseBranch, err)
+		}
+		if session.PublishBranch == "" {
+			if err := gitClient.CreateBranch(ctx, session.WorkspacePath, workingBranch); err != nil {
+				return server.PublishSessionResponse{}, fmt.Errorf("create branch %q: %w", workingBranch, err)
+			}
+		} else if err := gitClient.Checkout(ctx, session.WorkspacePath, workingBranch); err != nil {
+			return server.PublishSessionResponse{}, fmt.Errorf("checkout publish branch %q: %w", workingBranch, err)
+		}
 	}
 
 	status, err := gitClient.Status(ctx, session.WorkspacePath)
@@ -290,7 +318,11 @@ func publishSession(ctx context.Context, session *server.Session, req server.Pub
 	printChangeSummary(os.Stdout, summary)
 
 	cleanupWorkspace := false
-	result, err := handleRepositoryChanges(ctx, cfg, gitClient, session.WorkspacePath, taskpkg.Task{ID: "session-" + session.ID, RepositoryURL: session.RepositoryURL, Description: cfg.Task, WorkingBranch: workingBranch, BaseBranch: baseBranch}, summary, &cleanupWorkspace, session.PullRequestURL)
+	existingPullRequestURL := session.PullRequestURL
+	if mergedPR {
+		existingPullRequestURL = ""
+	}
+	result, err := handleRepositoryChanges(ctx, cfg, gitClient, session.WorkspacePath, taskpkg.Task{ID: "session-" + session.ID, RepositoryURL: session.RepositoryURL, Description: cfg.Task, WorkingBranch: workingBranch, BaseBranch: baseBranch}, summary, &cleanupWorkspace, existingPullRequestURL)
 	if err != nil {
 		logger.Error("session publish failed", "error", err)
 		return server.PublishSessionResponse{}, err

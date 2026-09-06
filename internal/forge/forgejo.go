@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -118,6 +119,35 @@ func (c *ForgejoClient) CreatePullRequest(ctx context.Context, req CreatePullReq
 	return PullRequest{Index: decoded.Index, URL: decoded.HTMLURL}, nil
 }
 
+func (c *ForgejoClient) PullRequestStatus(ctx context.Context, repo Repository, pullRequestURL string) (PullRequestStatus, error) {
+	u, err := url.Parse(pullRequestURL)
+	if err != nil {
+		return PullRequestStatus{}, fmt.Errorf("parse pull request url: %w", err)
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if len(parts) < 2 || parts[len(parts)-2] != "pulls" {
+		return PullRequestStatus{}, fmt.Errorf("pull request url must end in /pulls/<number>")
+	}
+	index, err := strconv.ParseInt(parts[len(parts)-1], 10, 64)
+	if err != nil || index <= 0 {
+		return PullRequestStatus{}, fmt.Errorf("invalid pull request number in url")
+	}
+	endpoint := fmt.Sprintf("%s/api/v1/repos/%s/%s/pulls/%d", c.baseURL, url.PathEscape(repo.Owner), url.PathEscape(repo.Name), index)
+	req, err := c.newRequest(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return PullRequestStatus{}, err
+	}
+	respBody, err := c.do(req, "get forgejo pull request")
+	if err != nil {
+		return PullRequestStatus{}, err
+	}
+	var decoded forgejoPullRequestResponse
+	if err := json.Unmarshal(respBody, &decoded); err != nil {
+		return PullRequestStatus{}, fmt.Errorf("decode forgejo pull request: %w", err)
+	}
+	return PullRequestStatus{Merged: decoded.Merged}, nil
+}
+
 func (c *ForgejoClient) RequestReviewers(ctx context.Context, req RequestReviewersRequest) error {
 	if len(req.Reviewers) == 0 {
 		return nil
@@ -173,6 +203,7 @@ type forgejoCreatePullRequestRequest struct {
 type forgejoPullRequestResponse struct {
 	Index   int64  `json:"number"`
 	HTMLURL string `json:"html_url"`
+	Merged  bool   `json:"merged"`
 }
 
 type forgejoRequestReviewersRequest struct {

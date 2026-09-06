@@ -82,3 +82,25 @@ func TestForgejoRequestReviewers(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestForgejoPullRequestStatus(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/repos/owner/repo/pulls/7" {
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"number":7,"merged":true}`))
+	}))
+	defer server.Close()
+
+	client, err := NewForgejo(server.URL, "secret", server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err := client.PullRequestStatus(context.Background(), Repository{Owner: "owner", Name: "repo"}, server.URL+"/owner/repo/pulls/7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !status.Merged {
+		t.Fatal("pull request should be marked merged")
+	}
+}

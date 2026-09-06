@@ -13,6 +13,10 @@ type Client interface {
 	RequestReviewers(ctx context.Context, req RequestReviewersRequest) error
 }
 
+type PullRequestStatus struct {
+	Merged bool
+}
+
 type User struct {
 	Username string
 }
