@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-var openCodeDefaultTitlePattern = regexp.MustCompile(`^(New session|Child session) - \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$`)
+var openCodeDefaultTitlePattern = regexp.MustCompile(`^(New session|Child session)(\s+-\s+.*)?$`)
 
 type retryTransport struct {
 	base http.RoundTripper
