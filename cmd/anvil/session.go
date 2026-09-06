@@ -304,8 +304,17 @@ func publishSession(ctx context.Context, session *server.Session, req server.Pub
 
 func sessionPublishDescription(session *server.Session) string {
 	var description strings.Builder
-	description.WriteString("Publish interactive Anvil session ")
-	description.WriteString(session.ID)
+	title := strings.TrimSpace(session.Title)
+	if title == "" {
+		title = "Publish interactive Anvil session " + session.ID
+	}
+	description.WriteString(title)
+	description.WriteString("\n\n## Overview\n\n")
+	if title := strings.TrimSpace(session.Title); title != "" {
+		description.WriteString(title)
+	} else {
+		description.WriteString("Interactive coding changes made in the Anvil session.")
+	}
 	description.WriteString("\n\n## Anvil Session\n\n")
 	if publicURL := strings.TrimRight(os.Getenv("ANVIL_PUBLIC_URL"), "/"); publicURL != "" {
 		description.WriteString("- Anvil UI: ")

@@ -26,5 +26,19 @@ Safety constraints:
 - Run available tests or validation commands when practical.
 - If validation cannot be run or fails, report that honestly with the reason.
 
-When finished, summarize the files changed and validation performed.`, t.Description, sandboxRepositoryPath, t.WorkingBranch, t.BaseBranch)) + "\n"
+When finished, provide a concise merge request summary using this exact structure:
+
+## Why
+Explain the requested outcome and why it was needed.
+
+## What Was Implemented
+Describe the implementation, including important design or behavior changes.
+
+## Validation
+List every validation command run and whether it passed. Explain skipped or failed validation.
+
+## Files Changed
+List the important files and what changed in each.
+
+Do not claim work or validation that was not actually performed.`, t.Description, sandboxRepositoryPath, t.WorkingBranch, t.BaseBranch)) + "\n"
 }

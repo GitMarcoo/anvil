@@ -77,7 +77,7 @@ func handleRepositoryChanges(ctx context.Context, cfg config.RunConfig, gitClien
 		fmt.Fprintf(os.Stdout, "Updated pull request branch: %s\n", existingPullRequestURL)
 		return result, nil
 	}
-	pr, err := createPullRequest(ctx, cfg, t, sha, validationResults, summary.ChangedFileCount())
+	pr, err := createPullRequest(ctx, cfg, t, sha, validationResults, summary)
 	if err != nil {
 		*cleanupWorkspace = false
 		fmt.Fprintf(os.Stderr, "Pull request creation failed after push. Workspace preserved at %s. Branch: %s Commit: %s\n", repositoryPath, t.WorkingBranch, sha)
@@ -93,7 +93,7 @@ func noMeaningfulChanges(summary gitpkg.ChangeSummary) bool {
 	return summary.ChangedFileCount() == 0 && strings.TrimSpace(summary.DiffStat) == ""
 }
 
-func createPullRequest(ctx context.Context, cfg config.RunConfig, t taskpkg.Task, sha string, results []validation.Result, changedFiles int) (forge.PullRequest, error) {
+func createPullRequest(ctx context.Context, cfg config.RunConfig, t taskpkg.Task, sha string, results []validation.Result, summary gitpkg.ChangeSummary) (forge.PullRequest, error) {
 	repo, err := forge.ParseRepositoryURL(t.RepositoryURL)
 	if err != nil {
 		return forge.PullRequest{}, err
@@ -109,7 +109,7 @@ func createPullRequest(ctx context.Context, cfg config.RunConfig, t taskpkg.Task
 	pr, err := client.CreatePullRequest(ctx, forge.CreatePullRequestRequest{
 		Repository: repo,
 		Title:      pullRequestTitle(t.Description),
-		Body:       pullRequestBody(t, sha, changedFiles, results),
+		Body:       pullRequestBody(t, sha, summary, results),
 		HeadBranch: t.WorkingBranch,
 		BaseBranch: t.BaseBranch,
 		Assignees:  []string{user.Username},
