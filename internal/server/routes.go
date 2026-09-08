@@ -33,6 +33,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /repositories", s.listRepositories)
 	mux.HandleFunc("GET /openapi.json", s.openapi)
 	if s.uiDir != "" {
+		mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/ui/", http.StatusFound)
+		})
 		mux.Handle("GET /ui/", http.StripPrefix("/ui/", spaFileServer(s.uiDir)))
 		mux.Handle("GET /ui", http.RedirectHandler("/ui/", http.StatusFound))
 	}

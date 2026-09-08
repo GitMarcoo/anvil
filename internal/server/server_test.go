@@ -80,6 +80,22 @@ func TestConfigAndOpenAPI(t *testing.T) {
 	}
 }
 
+func TestRootRedirectsToUI(t *testing.T) {
+	srv := New(func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error { return nil }, slog.Default(), "")
+	srv.SetUIDir("/tmp/anvil-ui")
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+
+	if w.Code != http.StatusFound {
+		t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
+	}
+	if got := w.Header().Get("Location"); got != "/ui/" {
+		t.Fatalf("Location = %q", got)
+	}
+}
+
 func TestListRepositories(t *testing.T) {
 	forgejo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/user/repos" || r.URL.Query().Get("limit") != "100" {

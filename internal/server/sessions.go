@@ -147,7 +147,11 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		title, err := openCodeSessionTitle(r.Context(), session.Sandbox.WebURL, session.WorkspacePath)
-		if err != nil || title == "" || title == session.Title {
+		if err != nil {
+			s.logger.Warn("resolve opencode session title", "session_id", session.ID, "error", err)
+			continue
+		}
+		if title == "" || title == session.Title {
 			continue
 		}
 		session.Title = title
