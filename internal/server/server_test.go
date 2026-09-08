@@ -60,15 +60,6 @@ func TestCreateAndGetTask(t *testing.T) {
 	}
 }
 
-func TestSessionOverview(t *testing.T) {
-	if got := sessionOverview("ssh://git@git.example.com:2222/owner/repo.git"); got != "Interactive coding session for git.example.com:2222/owner/repo" {
-		t.Fatalf("sessionOverview = %q", got)
-	}
-	if got := sessionOverview(""); got != "Interactive coding session" {
-		t.Fatalf("empty sessionOverview = %q", got)
-	}
-}
-
 func TestConfigAndOpenAPI(t *testing.T) {
 	t.Setenv("ANVIL_MODEL", "opencode/gpt-5.6-luna")
 	t.Setenv("ANVIL_SMALL_MODEL", "opencode/deepseek-v4-flash-free")
@@ -217,7 +208,7 @@ func TestCreateGetAndDeleteSession(t *testing.T) {
 	if err := json.NewDecoder(w.Body).Decode(&created); err != nil {
 		t.Fatal(err)
 	}
-	if created.ID == "" || created.Sandbox == nil || created.Sandbox.Name == "" {
+	if created.ID == "" || created.Title != "" || created.Sandbox == nil || created.Sandbox.Name == "" {
 		t.Fatalf("created = %+v", created)
 	}
 
