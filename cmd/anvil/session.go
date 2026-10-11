@@ -136,7 +136,8 @@ func restoreOpenCodeWebSession(ctx context.Context, srv *server.Server, session 
 	hostPort, err := restoreOpenCodeWebRuntime(ctx, sbx, session)
 	if err != nil && isMissingSandboxRuntime(err) {
 		logger.Warn("restore opencode web runtime missing; recreating sandbox", "error", err)
-		if recreateErr := sbx.CreateSession(ctx, sandbox.SessionSpec{ID: session.ID, Agent: "opencode", Template: sessionTemplate(os.Getenv("ANVIL_TEMPLATE"), "opencode"), WorkspacePath: session.WorkspacePath, PublishPorts: []string{"4096"}}); recreateErr != nil {
+		ports := sessionPublishedPorts(session)
+		if recreateErr := sbx.CreateSession(ctx, sandbox.SessionSpec{ID: session.ID, Agent: "opencode", Template: sessionTemplate(os.Getenv("ANVIL_TEMPLATE"), "opencode"), WorkspacePath: session.WorkspacePath, PublishPorts: ports}); recreateErr != nil {
 			err = fmt.Errorf("recreate sandbox: %w", recreateErr)
 		} else {
 			hostPort, err = restoreOpenCodeWebRuntime(ctx, sbx, session)
@@ -154,7 +155,7 @@ func restoreOpenCodeWebSession(ctx context.Context, srv *server.Server, session 
 		current.Status = "running"
 		current.Error = ""
 		if current.Sandbox == nil {
-			current.Sandbox = sessionSandboxInfo(current.ID, []string{"4096"}, "", "")
+			current.Sandbox = sessionSandboxInfo(current.ID, sessionPublishedPorts(session), "", "")
 		}
 		current.Sandbox.WebURL = "http://localhost:" + hostPort
 	})
@@ -390,6 +391,17 @@ func hasSandboxPort(ports []string, sandboxPort string) bool {
 		}
 	}
 	return false
+}
+
+func sessionPublishedPorts(session *server.Session) []string {
+	var ports []string
+	if session != nil && session.Sandbox != nil {
+		ports = append(ports, session.Sandbox.PublishedPorts...)
+	}
+	if !hasSandboxPort(ports, "4096") {
+		ports = append(ports, "4096")
+	}
+	return ports
 }
 
 func sessionSandboxInfo(id string, ports []string, webURL string, openCodeSessionID string) *server.Sandbox {

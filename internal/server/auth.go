@@ -19,6 +19,14 @@ func (s *Server) auth(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		if strings.HasPrefix(r.URL.Path, "/preview/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if id, port, ok := previewSessionFromReferer(r.Header.Get("Referer")); ok {
+			s.proxyPreviewFromReferer(w, r, id, port)
+			return
+		}
 		if r.URL.Path == "/" && openCodeSessionIDFromCookie(r) != "" {
 			s.proxyOpenCodeFromCookie(w, r)
 			return

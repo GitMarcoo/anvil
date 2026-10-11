@@ -11,6 +11,7 @@ import (
 
 	"anvil/internal/config"
 	gitpkg "anvil/internal/git"
+	"anvil/internal/server"
 	taskpkg "anvil/internal/task"
 )
 
@@ -53,6 +54,15 @@ func TestSessionTemplateDefaultsToAgent(t *testing.T) {
 	}
 	if got := sessionTemplate("custom/template:v1", "claude"); got != "custom/template:v1" {
 		t.Fatalf("custom template = %q", got)
+	}
+}
+
+func TestSessionPublishedPortsRetainsPreviewPorts(t *testing.T) {
+	session := &server.Session{Sandbox: &server.Sandbox{PublishedPorts: []string{"3000", "5173"}}}
+	got := sessionPublishedPorts(session)
+	want := []string{"3000", "5173", "4096"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("published ports = %#v, want %#v", got, want)
 	}
 }
 

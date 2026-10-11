@@ -16,6 +16,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /sessions", s.createSession)
 	mux.HandleFunc("GET /sessions", s.listSessions)
 	mux.HandleFunc("GET /sessions/{id}", s.getSession)
+	mux.HandleFunc("GET /sessions/{id}/preview", s.listPreviewPorts)
 	mux.HandleFunc("GET /sessions/{id}/usage", s.getSessionUsage)
 	mux.HandleFunc("POST /sessions/{id}/publish", s.publishSession)
 	mux.HandleFunc("POST /sessions/{id}/stop", s.stopSession)
@@ -23,6 +24,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /sessions/{id}/opencode/debug", s.debugOpenCodeSession)
 	mux.HandleFunc("DELETE /sessions/{id}", s.deleteSession)
 	mux.Handle("GET /terminal/{id}", websocket.Handler(s.terminal))
+	mux.HandleFunc("/preview/{id}/{port}", s.proxyPreview)
+	mux.HandleFunc("/preview/{id}/{port}/{path...}", s.proxyPreview)
 	mux.HandleFunc("/opencode/{id}", s.proxyOpenCode)
 	mux.HandleFunc("/opencode/{id}/{path...}", s.proxyOpenCode)
 	for _, path := range openCodeRootProxyPaths() {

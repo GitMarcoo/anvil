@@ -8,6 +8,10 @@ export default defineConfig({
     proxy: {
       "/tasks": "http://localhost:8080",
       "/sessions": "http://localhost:8080",
+      "/repositories": "http://localhost:8080",
+      "/preview": "http://localhost:8080",
+      "/opencode": "http://localhost:8080",
+      "/terminal": { target: "http://localhost:8080", ws: true },
       "/config": "http://localhost:8080",
       "/healthz": "http://localhost:8080",
       "/openapi.json": "http://localhost:8080"

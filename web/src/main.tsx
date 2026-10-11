@@ -10,6 +10,7 @@ type Sandbox = {
   webURL?: string;
   openCodeSessionId?: string;
   shellCommand?: string;
+  publishedPorts?: string[];
 };
 
 type Session = {
@@ -60,74 +61,160 @@ type RepositoryOption = {
   htmlUrl?: string;
 };
 
+type View = "workspace" | "tasks";
+type WorkspaceTab = "preview" | "terminal";
+
+const previewCandidates = [5173, 3000, 4173, 8080, 8000];
+
+function TerminalSurface({ session, shell }: { session: Session; shell: boolean }) {
+  const elementRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const element = elementRef.current;
+    if (!element) return;
+
+    const terminal = new Terminal({
+      convertEol: true,
+      cursorBlink: true,
+      fontSize: 13,
+      fontFamily: '"SFMono-Regular", Consolas, "Liberation Mono", monospace',
+      theme: { background: "#101411", foreground: "#e5eee6", cursor: "#b7ee78" }
+    });
+    const fit = new FitAddon();
+    terminal.loadAddon(fit);
+    terminal.open(element);
+    fit.fit();
+
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const query = shell ? "?shell=true" : "";
+    const socket = new WebSocket(`${protocol}//${window.location.host}/terminal/${session.id}${query}`);
+    socket.binaryType = "arraybuffer";
+    socket.onmessage = (event) => {
+      if (typeof event.data === "string") terminal.write(event.data);
+      else if (event.data instanceof ArrayBuffer) terminal.write(new Uint8Array(event.data));
+    };
+    socket.onopen = () => {
+      fit.fit();
+      socket.send(JSON.stringify({ type: "resize", cols: terminal.cols, rows: terminal.rows }));
+    };
+    socket.onclose = () => terminal.writeln("\r\n\x1b[90mConnection closed. Reopen the terminal tab to reconnect.\x1b[0m");
+    socket.onerror = () => terminal.writeln("\r\n\x1b[31mCould not connect to the sandbox terminal.\x1b[0m");
+    const input = terminal.onData((data) => {
+      if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "input", data }));
+    });
+    const resizeObserver = new ResizeObserver(() => {
+      if (element.clientWidth === 0 || element.clientHeight === 0) return;
+      fit.fit();
+      if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "resize", cols: terminal.cols, rows: terminal.rows }));
+    });
+    resizeObserver.observe(element);
+    const onWindowResize = () => {
+      fit.fit();
+      if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "resize", cols: terminal.cols, rows: terminal.rows }));
+    };
+    window.addEventListener("resize", onWindowResize);
+
+    return () => {
+      window.removeEventListener("resize", onWindowResize);
+      resizeObserver.disconnect();
+      input.dispose();
+      socket.close();
+      terminal.dispose();
+    };
+  }, [session.id, shell]);
+
+  return <div className="terminal-screen" ref={elementRef} />;
+}
+
 function App() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [repositories, setRepositories] = useState<RepositoryOption[]>([]);
   const [config, setConfig] = useState<PublicConfig | null>(null);
-  const [selectedSessionIds, setSelectedSessionIds] = useState<string[]>([]);
-  const [embeddedSessionId, setEmbeddedSessionId] = useState<string | null>(null);
-  const [repo, setRepo] = useState("ssh://git@git.example.com:30222/marco/test-anvil-project-01.git");
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(() => new URLSearchParams(window.location.search).get("session"));
+  const [view, setView] = useState<View>("workspace");
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("preview");
+  const [previewPorts, setPreviewPorts] = useState<number[]>([]);
+  const [previewPort, setPreviewPort] = useState<number | null>(null);
+  const [repo, setRepo] = useState("");
   const [manualRepo, setManualRepo] = useState(false);
   const [taskPrompt, setTaskPrompt] = useState("Make a small useful change and run tests.");
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
   const [sessionMode, setSessionMode] = useState<"opencode-web" | "terminal">("opencode-web");
   const [sessionAgent, setSessionAgent] = useState("opencode");
-  const [terminalSocket, setTerminalSocket] = useState<WebSocket | null>(null);
-  const [terminalElement, setTerminalElement] = useState<HTMLDivElement | null>(null);
-  const terminalRef = useRef<Terminal | null>(null);
-  const fitRef = useRef<FitAddon | null>(null);
-  const terminalSocketRef = useRef<WebSocket | null>(null);
+  const [showNewSession, setShowNewSession] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [authRequired, setAuthRequired] = useState(false);
+  const [apiToken, setApiToken] = useState(() => window.localStorage.getItem("anvil.apiToken") || "");
+  const [tokenDraft, setTokenDraft] = useState(() => window.localStorage.getItem("anvil.apiToken") || "");
+
+  const activeSession = sessions.find((session) => session.id === activeSessionId) || null;
 
   useEffect(() => {
-    if (!terminalElement || !embeddedSessionId) return;
-    const terminal = new Terminal({ convertEol: true, cursorBlink: true, fontSize: 13, theme: { background: "#090b0d", foreground: "#d8f5d0" } });
-    const fit = new FitAddon();
-    terminal.loadAddon(fit);
-    terminal.open(terminalElement);
-    fit.fit();
-    terminalRef.current = terminal;
-    fitRef.current = fit;
-    terminal.onData((data) => {
-      const socket = terminalSocketRef.current;
-      if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "input", data }));
-    });
-    const session = sessions.find((item) => item.id === embeddedSessionId);
-    if (session) openTerminal(session, terminal, fit);
-    const onResize = () => {
-      fit.fit();
-      const socket = terminalSocketRef.current;
-      if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "resize", cols: terminal.cols, rows: terminal.rows }));
-    };
-    window.addEventListener("resize", onResize);
-    return () => {
-      window.removeEventListener("resize", onResize);
-      terminalSocketRef.current?.close();
-      terminalRef.current = null;
-      fitRef.current = null;
-      terminal.dispose();
-    };
-  }, [terminalElement, embeddedSessionId]);
+    window.localStorage.setItem("anvil.apiToken", apiToken);
+  }, [apiToken]);
 
   useEffect(() => {
-    void refresh();
-    const interval = setInterval(() => void refresh(), 4000);
-    return () => clearInterval(interval);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setShowNewSession(true);
+      } else if (event.key === "Escape") {
+        setShowNewSession(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
   useEffect(() => {
+    void refresh();
+    const interval = window.setInterval(() => void refresh(), 4000);
+    return () => window.clearInterval(interval);
+  }, [apiToken]);
+
+  useEffect(() => {
     if (config?.forgejoConfigured) void refreshRepositories();
-  }, [config?.forgejoConfigured]);
+  }, [config?.forgejoConfigured, apiToken]);
+
+  useEffect(() => {
+    if (!activeSession || activeSession.status !== "running") {
+      setPreviewPorts([]);
+      setPreviewPort(null);
+      return;
+    }
+    let cancelled = false;
+    const loadPreviewPorts = async () => {
+      try {
+        const result = await request<{ ports: number[] }>(`/sessions/${activeSession.id}/preview`);
+        if (cancelled) return;
+        const orderedPorts = previewCandidates.filter((port) => result.ports.includes(port));
+        setPreviewPorts(orderedPorts);
+        setPreviewPort((current) => current && orderedPorts.includes(current) ? current : orderedPorts[0] || null);
+      } catch {
+        if (!cancelled) {
+          setPreviewPorts([]);
+          setPreviewPort(null);
+        }
+      }
+    };
+    void loadPreviewPorts();
+    const interval = window.setInterval(() => void loadPreviewPorts(), 4000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [activeSession?.id, activeSession?.status, apiToken]);
 
   async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-    const response = await fetch(path, {
-      ...init,
-      headers: {
-        "Content-Type": "application/json",
-        ...(init.headers || {})
-      }
-    });
+    const headers = new Headers(init.headers);
+    if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+    if (apiToken) headers.set("Authorization", `Bearer ${apiToken}`);
+    const response = await fetch(path, { ...init, headers });
+    if (response.status === 401) {
+      setAuthRequired(true);
+      throw new Error("An API token is required to connect to Anvil.");
+    }
     if (!response.ok) throw new Error(await response.text());
     return response.json();
   }
@@ -139,13 +226,18 @@ function App() {
         request<{ tasks: Task[] }>("/tasks"),
         request<PublicConfig>("/config")
       ]);
-      setSessions(stableNewestFirst(sessionData.sessions));
+      const orderedSessions = stableNewestFirst(sessionData.sessions);
+      setSessions(orderedSessions);
       setTasks(stableNewestFirst(taskData.tasks));
-      setSelectedSessionIds((ids) => ids.filter((id) => sessionData.sessions.some((session) => session.id === id)));
-      setEmbeddedSessionId((id) => id && sessionData.sessions.some((session) => session.id === id) ? id : null);
+      setActiveSessionId((id) => id && orderedSessions.some((session) => session.id === id)
+        ? id
+        : orderedSessions.find((session) => session.status === "running")?.id || orderedSessions[0]?.id || null);
       setConfig(configData);
+      setAuthRequired(false);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      if (!(error instanceof Error && error.message.includes("API token"))) {
+        setMessage(error instanceof Error ? error.message : String(error));
+      }
     }
   }
 
@@ -153,7 +245,7 @@ function App() {
     try {
       const repoData = await request<{ repositories: RepositoryOption[] }>("/repositories");
       setRepositories(repoData.repositories);
-      setRepo((current) => current || repoData.repositories[0]?.cloneUrl || "");
+      setRepo((current) => repoData.repositories.some((repository) => repository.cloneUrl === current) ? current : repoData.repositories[0]?.cloneUrl || current);
     } catch (error) {
       setMessage(error instanceof Error ? `Load repositories failed: ${error.message}` : `Load repositories failed: ${String(error)}`);
     }
@@ -163,18 +255,24 @@ function App() {
     setBusy(true);
     try {
       const agent = sessionMode === "terminal" ? sessionAgent : "opencode";
-      await request("/sessions", {
+      const created = await request<Session>("/sessions", {
         method: "POST",
         body: JSON.stringify({
           repo,
           mode: sessionMode,
           agent,
           template: config?.defaultTemplate || defaultTemplate(agent),
-          workspaceRoot: config?.defaultWorkspaceRoot || "/var/lib/anvil/workspaces",
+          workspaceRoot: config?.defaultWorkspaceRoot || "",
+          publishPorts: previewCandidates.map(String),
           keepWorkspace: true,
           model: config?.defaultModel || "openai/gpt-5.5"
         })
       });
+      setActiveSessionId(created.id);
+      setView("workspace");
+      setWorkspaceTab("preview");
+      setShowNewSession(false);
+      setMessage("Your sandbox is starting. The workspace will open here when it is ready.");
       await refresh();
     } catch (error) {
       setMessage(error instanceof Error ? `Create session failed: ${error.message}` : `Create session failed: ${String(error)}`);
@@ -193,12 +291,13 @@ function App() {
           task: taskPrompt,
           model: config?.defaultModel || "openai/gpt-5.5",
           template: config?.defaultTemplate || "docker/sandbox-templates:opencode",
-          workspaceRoot: config?.defaultWorkspaceRoot || "/var/lib/anvil/workspaces",
+          workspaceRoot: config?.defaultWorkspaceRoot || "",
           validationCommands: ["go test ./..."],
           createPR: true,
           timeout: "30m"
         })
       });
+      setMessage("Task queued.");
       await refresh();
     } catch (error) {
       setMessage(error instanceof Error ? `Create task failed: ${error.message}` : `Create task failed: ${String(error)}`);
@@ -223,12 +322,13 @@ function App() {
     }
   }
 
-  async function deleteSession(id: string) {
-    if (!confirm("Delete this session, sandbox, and workspace?")) return;
+  async function deleteSession(session: Session) {
+    if (!confirm(`Delete “${session.title || repositoryName(session.repo) || session.id}”, its sandbox, and workspace?`)) return;
     setBusy(true);
     try {
-      await request(`/sessions/${id}`, { method: "DELETE" });
-      setSelectedSessionIds((ids) => ids.filter((selectedID) => selectedID !== id));
+      await request(`/sessions/${session.id}`, { method: "DELETE" });
+      if (activeSessionId === session.id) setActiveSessionId(null);
+      setMessage("Session deleted.");
       await refresh();
     } catch (error) {
       setMessage(error instanceof Error ? `Delete failed: ${error.message}` : `Delete failed: ${String(error)}`);
@@ -241,7 +341,7 @@ function App() {
     setBusy(true);
     try {
       await request(`/sessions/${id}/restart`, { method: "POST" });
-      setMessage("Restarting session...");
+      setMessage("Restarting sandbox…");
       await refresh();
     } catch (error) {
       setMessage(error instanceof Error ? `Restart failed: ${error.message}` : `Restart failed: ${String(error)}`);
@@ -251,11 +351,11 @@ function App() {
   }
 
   async function stopSession(id: string) {
-    if (!confirm("Stop this sandbox? The workspace and session record will be kept.")) return;
+    if (!confirm("Stop this sandbox? The workspace and session history will be kept.")) return;
     setBusy(true);
     try {
       await request(`/sessions/${id}/stop`, { method: "POST" });
-      setMessage("Sandbox stopped. Workspace kept.");
+      setMessage("Sandbox stopped. Its workspace is kept.");
       await refresh();
     } catch (error) {
       setMessage(error instanceof Error ? `Stop failed: ${error.message}` : `Stop failed: ${String(error)}`);
@@ -264,36 +364,20 @@ function App() {
     }
   }
 
-  async function deleteSelectedSessions() {
-    if (selectedSessionIds.length === 0) return;
-    if (!confirm(`Delete ${selectedSessionIds.length} selected session(s), sandboxes, and workspaces?`)) return;
-    setBusy(true);
-    try {
-      await Promise.all(selectedSessionIds.map((id) => request(`/sessions/${id}`, { method: "DELETE" })));
-      setSelectedSessionIds([]);
-      await refresh();
-    } catch (error) {
-      setMessage(error instanceof Error ? `Delete selected failed: ${error.message}` : `Delete selected failed: ${String(error)}`);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  function toggleSessionSelected(id: string) {
-    setSelectedSessionIds((ids) => ids.includes(id) ? ids.filter((selectedID) => selectedID !== id) : [...ids, id]);
-  }
-
-  function toggleAllSessionsSelected(checked: boolean) {
-    setSelectedSessionIds(checked ? sessions.map((session) => session.id) : []);
+  function selectSession(session: Session) {
+    setActiveSessionId(session.id);
+    setView("workspace");
+    const next = new URL(window.location.href);
+    next.searchParams.set("session", session.id);
+    window.history.replaceState({}, "", next);
   }
 
   function sessionUrl(session: Session) {
     return `${window.location.origin}/opencode/${session.id}/`;
   }
 
-  function terminalUrl(session: Session) {
-    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    return `${protocol}//${window.location.host}/terminal/${session.id}`;
+  function previewUrl(session: Session, port: number) {
+    return `/preview/${session.id}/${port}/`;
   }
 
   function defaultTemplate(agent: string) {
@@ -302,33 +386,6 @@ function App() {
       case "gemini": return "docker/sandbox-templates:gemini";
       default: return "docker/sandbox-templates:opencode";
     }
-  }
-
-  function openTerminal(session: Session, terminal?: Terminal, fit?: FitAddon) {
-    terminalSocketRef.current?.close();
-    const currentTerminal = terminal || terminalRef.current;
-    if (!currentTerminal) return;
-    const socket = new WebSocket(terminalUrl(session));
-    socket.binaryType = "arraybuffer";
-    socket.onmessage = (event) => {
-      if (typeof event.data === "string") {
-        currentTerminal.write(event.data);
-      } else if (event.data instanceof ArrayBuffer) {
-        currentTerminal.write(new Uint8Array(event.data));
-      }
-    };
-    socket.onopen = () => {
-      (fit || fitRef.current)?.fit();
-      socket.send(JSON.stringify({ type: "resize", cols: currentTerminal.cols, rows: currentTerminal.rows }));
-    };
-    socket.onclose = () => {
-      if (terminalSocketRef.current === socket) {
-        terminalSocketRef.current = null;
-        setTerminalSocket(null);
-      }
-    };
-    terminalSocketRef.current = socket;
-    setTerminalSocket(socket);
   }
 
   function repositoryName(repositoryUrl?: string) {
@@ -353,162 +410,177 @@ function App() {
     });
   }
 
+  function formatRelativeDate(value?: string) {
+    if (!value) return "Just now";
+    const elapsed = Math.max(0, Date.now() - Date.parse(value));
+    if (elapsed < 60_000) return "Just now";
+    if (elapsed < 3_600_000) return `${Math.floor(elapsed / 60_000)}m ago`;
+    if (elapsed < 86_400_000) return `${Math.floor(elapsed / 3_600_000)}h ago`;
+    return `${Math.floor(elapsed / 86_400_000)}d ago`;
+  }
+
   function formatCost(value?: number) {
     if (!value) return "$0.00";
-    return value < 0.01 ? `<$0.01` : `$${value.toFixed(2)}`;
+    return value < 0.01 ? "<$0.01" : `$${value.toFixed(2)}`;
   }
 
-  function formatTokens(value?: number) {
-    if (!value) return "0";
-    if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
-    if (value >= 1_000) return `${(value / 1_000).toFixed(1)}k`;
-    return String(value);
-  }
-
-  function totalTokens(usage?: Usage) {
-    if (!usage) return 0;
-    return (usage.input || 0) + (usage.output || 0) + (usage.reasoning || 0) + (usage.cacheRead || 0) + (usage.cacheWrite || 0);
-  }
+  const chatSession = activeSession?.mode === "opencode-web" && activeSession.sandbox?.webURL;
 
   return (
-    <main>
-      <header>
-        <div>
-          <p className="eyebrow">Anvil Runner</p>
-          <h1>Ship agent work from your phone.</h1>
-        </div>
-        <span className={config?.forgejoConfigured ? "pill ok" : "pill warn"}>{config?.forgejoConfigured ? "Forgejo ready" : "Forgejo missing"}</span>
-      </header>
+    <main className="app-shell">
+      <aside className="sidebar">
+        <button className="brand" type="button" onClick={() => setView("workspace")} aria-label="Anvil home">
+          <span className="brand-mark">A</span>
+          <span><strong>anvil</strong><small>AGENT WORKSPACE</small></span>
+        </button>
 
-      {message && <section className="notice">{message}</section>}
+        <button className="new-session-button" type="button" onClick={() => { setShowNewSession(true); setMessage(""); }}>
+          <span aria-hidden="true">＋</span> New session <kbd>⌘ K</kbd>
+        </button>
 
-      {(() => {
-        const embeddedSession = sessions.find((session) => session.id === embeddedSessionId && (session.sandbox?.webURL || session.mode === "terminal"));
-        if (!embeddedSession) return null;
-        return (
-          <section className="workspace-panel">
-            <div className="section-title">
-              <div>
-                <p className="eyebrow">Live workspace</p>
-                 <h2>{embeddedSession.title || (embeddedSession.mode === "terminal" ? "Web terminal" : "OpenCode session")}</h2>
-              </div>
-              <div className="workspace-actions">
-                 {embeddedSession.sandbox?.webURL && <a className="button secondary-button" href={sessionUrl(embeddedSession)} target="_blank" rel="noreferrer">Open in tab</a>}
-                <button className="secondary-button" type="button" onClick={() => setEmbeddedSessionId(null)}>Close</button>
-              </div>
-            </div>
-             {embeddedSession.mode === "terminal" ? (
-               <div className="terminal">
-                 <div className="terminal-screen" ref={setTerminalElement} />
-                 <button className="secondary-button" type="button" onClick={() => openTerminal(embeddedSession)}>Reconnect</button>
-               </div>
-             ) : <iframe className="opencode-frame" title={`OpenCode session ${embeddedSession.title || embeddedSession.id}`} src={sessionUrl(embeddedSession)} />}
-          </section>
-        );
-      })()}
-
-      <section className="grid">
-        <div className="panel">
-          <h2>New Web Session</h2>
-          <label>Repository</label>
-          {!manualRepo && repositories.length > 0 ? (
-            <select value={repo} onChange={(event) => setRepo(event.target.value)}>
-              {repositories.map((repository) => <option key={repository.cloneUrl} value={repository.cloneUrl}>{repository.fullName}</option>)}
-            </select>
-          ) : (
-            <input value={repo} onChange={(event) => setRepo(event.target.value)} placeholder="ssh://git@.../owner/repo.git" />
-          )}
-          <button className="secondary-button" type="button" onClick={() => setManualRepo((value) => !value)}>{manualRepo ? "Use repository list" : "Enter URL manually"}</button>
-          <label>Session interface</label>
-          <select value={sessionMode} onChange={(event) => setSessionMode(event.target.value as "opencode-web" | "terminal")}>
-            <option value="opencode-web">OpenCode web UI</option>
-            <option value="terminal">Web terminal</option>
-          </select>
-          <label>Terminal harness</label>
-          <select value={sessionAgent} onChange={(event) => setSessionAgent(event.target.value)} disabled={sessionMode !== "terminal"}>
-            <option value="opencode">OpenCode</option>
-            <option value="claude">Claude Code</option>
-            <option value="gemini">Gemini CLI</option>
-          </select>
-          <button disabled={busy} onClick={() => void createSession()}>Start session</button>
-        </div>
-        <div className="panel">
-          <h2>Automated Task</h2>
-          <label>Task</label>
-          <textarea value={taskPrompt} onChange={(event) => setTaskPrompt(event.target.value)} />
-          <button disabled={busy} onClick={() => void createTask()}>Run and create PR</button>
-        </div>
-      </section>
-
-      <section>
-        <div className="section-title">
-          <h2>Sessions</h2>
-          <button className="danger-button" disabled={busy || selectedSessionIds.length === 0} onClick={() => void deleteSelectedSessions()}>Delete selected</button>
-        </div>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th><input aria-label="Select all sessions" type="checkbox" checked={sessions.length > 0 && selectedSessionIds.length === sessions.length} onChange={(event) => toggleAllSessionsSelected(event.target.checked)} /></th>
-                <th>About</th>
-                <th>Mode</th>
-                <th>Status</th>
-                <th>Repository</th>
-                <th>Usage</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sessions.map((session) => (
-                <tr key={session.id}>
-                  <td><input aria-label={`Select session ${session.id}`} type="checkbox" checked={selectedSessionIds.includes(session.id)} onChange={() => toggleSessionSelected(session.id)} /></td>
-                  <td><strong>{session.title || "No title yet"}</strong><small>{session.id}</small></td>
-                  <td><span className="pill">{session.mode}</span></td>
-                  <td>
-                    <span className="pill">{session.status}</span>
-                    {session.publishBranch && <small>{session.publishBranch}</small>}
-                    {session.pullRequestUrl && <small><a href={session.pullRequestUrl} target="_blank">Open PR</a></small>}
-                    {session.error && <small className="error">{session.error}</small>}
-                  </td>
-                  <td className="repo-cell">{repositoryName(session.repo)}</td>
-                  <td className="usage-cell">
-                    {session.usage ? (
-                      <>
-                        <strong>{formatCost(session.usage.cost)}</strong>
-                        <small>{formatTokens(totalTokens(session.usage))} tokens</small>
-                        <small>in {formatTokens(session.usage.input)} / out {formatTokens(session.usage.output)}</small>
-                      </>
-                    ) : <small>Not available</small>}
-                  </td>
-                  <td>
-                    <div className="actions">
-                       {(session.sandbox?.webURL || session.mode === "terminal") && <button className="button" type="button" onClick={() => { setEmbeddedSessionId(session.id); if (session.mode === "terminal") openTerminal(session); }}>View</button>}
-                      {session.sandbox?.webURL && <a className="button secondary-button" href={sessionUrl(session)} target="_blank" rel="noreferrer">Open</a>}
-                      {session.status === "running" && <button className="secondary-button" disabled={busy} onClick={() => void stopSession(session.id)}>Stop</button>}
-                      {canRestart(session) && <button disabled={busy} onClick={() => void restartSession(session.id)}>Restart</button>}
-                      <button disabled={busy || !canPublish(session)} onClick={() => void publishSession(session.id)}>Publish PR</button>
-                      {session.pullRequestUrl && <a className="button secondary-button" href={session.pullRequestUrl} target="_blank">Open PR</a>}
-                      <button className="danger-button" disabled={busy} onClick={() => void deleteSession(session.id)}>Delete</button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section className="tasks-section">
-        <h2>Tasks</h2>
-        <div className="cards">
-          {tasks.map((task) => (
-            <article className="card" key={task.id}>
-              <div className="row"><strong>{task.id}</strong><span className="pill">{task.status}</span></div>
-              {task.error && <p className="error">{task.error}</p>}
-            </article>
+        <div className="sidebar-label"><span>RECENT SESSIONS</span><span>{sessions.length}</span></div>
+        <nav className="session-list" aria-label="Previous sessions">
+          {sessions.map((session) => (
+            <button className={`session-link${activeSessionId === session.id && view === "workspace" ? " selected" : ""}`} key={session.id} type="button" onClick={() => selectSession(session)}>
+              <span className={`status-dot ${session.status}`} />
+              <span className="session-link-copy">
+                <strong>{session.title || repositoryName(session.repo) || "New workspace"}</strong>
+                <small>{repositoryName(session.repo) || session.mode} · {formatRelativeDate(session.createdAt)}</small>
+              </span>
+              {session.status === "running" && <span className="session-live-mark" title="Running" />}
+            </button>
           ))}
+          {sessions.length === 0 && <p className="sidebar-empty">Your sessions will show up here.</p>}
+        </nav>
+
+        <div className="sidebar-bottom">
+          <button className={`sidebar-nav-button${view === "tasks" ? " selected" : ""}`} type="button" onClick={() => setView("tasks")}>
+            <span aria-hidden="true">◷</span> Automated tasks <small>{tasks.length}</small>
+          </button>
+          <div className="connection-state">
+            <span className={`status-dot ${config?.forgejoConfigured ? "running" : "stopped"}`} />
+            <span>{config?.forgejoConfigured ? "Forgejo connected" : "Anvil workspace"}</span>
+          </div>
         </div>
+      </aside>
+
+      <section className="main-shell">
+        <header className="topbar">
+          <div className="topbar-context">
+            <span className="topbar-kicker">{view === "tasks" ? "AUTOMATION" : "WORKSPACE"}</span>
+            <strong>{view === "tasks" ? "Automated tasks" : activeSession?.title || (activeSession ? repositoryName(activeSession.repo) : "Your coding workspace")}</strong>
+            {activeSession && view === "workspace" && <span className={`topbar-status ${activeSession.status}`}><i />{activeSession.status}</span>}
+          </div>
+          <div className="topbar-actions">
+            {activeSession && view === "workspace" && (
+              <>
+                {activeSession.usage && <span className="usage-summary">{formatCost(activeSession.usage.cost)} used</span>}
+                {activeSession.status === "running" && <button className="toolbar-button" disabled={busy} type="button" onClick={() => void stopSession(activeSession.id)}>Stop</button>}
+                {canRestart(activeSession) && <button className="toolbar-button" disabled={busy} type="button" onClick={() => void restartSession(activeSession.id)}>Restart</button>}
+                <button className="toolbar-button primary-toolbar-button" disabled={busy || !canPublish(activeSession)} type="button" onClick={() => void publishSession(activeSession.id)}>Publish changes</button>
+                <button className="icon-button delete-icon" disabled={busy} type="button" title="Delete session" aria-label="Delete session" onClick={() => void deleteSession(activeSession)}>⌫</button>
+              </>
+            )}
+            {config?.forgejoConfigured && <span className="forgejo-indicator"><i /> Forgejo</span>}
+          </div>
+        </header>
+
+        {message && <div className="toast" role="status"><span>{message}</span><button type="button" aria-label="Dismiss message" onClick={() => setMessage("")}>×</button></div>}
+
+        {view === "tasks" ? (
+          <section className="tasks-view">
+            <div className="page-intro">
+              <p className="eyebrow">BACKGROUND RUNS</p>
+              <h1>Let an agent handle a task.</h1>
+              <p>Run a focused change in an isolated sandbox, validate it, and open a pull request.</p>
+            </div>
+            <div className="task-composer">
+              <label htmlFor="task-prompt">What should the agent work on?</label>
+              <textarea id="task-prompt" value={taskPrompt} onChange={(event) => setTaskPrompt(event.target.value)} />
+              <div className="task-composer-footer"><span>Runs tests and creates a pull request when complete.</span><button type="button" disabled={busy || !repo.trim()} onClick={() => void createTask()}>Run task <span>↗</span></button></div>
+            </div>
+            <div className="tasks-heading"><h2>Recent runs</h2><span>{tasks.length} total</span></div>
+            <div className="task-list">
+              {tasks.map((task) => <article className="task-card" key={task.id}>
+                <span className={`status-dot ${task.status}`} />
+                <div><strong>{task.id}</strong><small>{formatRelativeDate(task.createdAt)}{task.mode ? ` · ${task.mode}` : ""}</small>{task.error && <p className="inline-error">{task.error}</p>}</div>
+                <span className={`task-status ${task.status}`}>{task.status}</span>
+              </article>)}
+              {tasks.length === 0 && <div className="empty-card">No automated tasks yet.</div>}
+            </div>
+          </section>
+        ) : activeSession ? (
+          <section className="workspace-area">
+            <div className="workspace-grid">
+              <section className="chat-panel">
+                <div className="panel-toolbar chat-toolbar">
+                  <div className="panel-heading"><span className="panel-icon chat-icon">✳</span><div><strong>{activeSession.mode === "terminal" ? "Agent terminal" : "Agent chat"}</strong><small>{activeSession.mode === "terminal" ? `Interactive ${activeSession.agent || "agent"} session` : "Talk through changes in your code"}</small></div></div>
+                  {chatSession && <a className="small-link" href={sessionUrl(activeSession)} target="_blank" rel="noreferrer">Open in new tab <span>↗</span></a>}
+                </div>
+                <div className="chat-content">
+                  {activeSession.status === "creating" || activeSession.status === "restoring" ? (
+                    <div className="workspace-placeholder"><span className="loader" /><strong>{activeSession.status === "creating" ? "Preparing your sandbox" : "Waking up your sandbox"}</strong><p>Cloning the repository and starting the workspace…</p></div>
+                  ) : activeSession.status === "running" && activeSession.mode === "terminal" ? (
+                    <TerminalSurface key={`${activeSession.id}-agent`} session={activeSession} shell={false} />
+                  ) : chatSession ? (
+                    <iframe className="opencode-frame" title={`Agent chat for ${activeSession.title || activeSession.id}`} src={sessionUrl(activeSession)} />
+                  ) : (
+                    <div className="workspace-placeholder"><span className="placeholder-icon">⌁</span><strong>{activeSession.status === "running" ? "Chat is not available for this session" : `Sandbox ${activeSession.status}`}</strong><p>{activeSession.error || "Restart this session to bring its workspace back online."}</p>{canRestart(activeSession) && <button className="action-button compact" type="button" onClick={() => void restartSession(activeSession.id)}>Restart session</button>}</div>
+                  )}
+                </div>
+              </section>
+
+              <section className="inspector-panel">
+                <div className="inspector-tabs" role="tablist" aria-label="Workspace tools">
+                  <button className={workspaceTab === "preview" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "preview"} onClick={() => setWorkspaceTab("preview")}><span>▣</span> Preview{previewPorts.length > 0 && <i className="tab-live-dot" />}</button>
+                  <button className={workspaceTab === "terminal" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "terminal"} onClick={() => setWorkspaceTab("terminal")}><span>›_</span> Terminal</button>
+                </div>
+                <div className={`inspector-content${workspaceTab === "preview" ? " is-active" : ""}`} aria-hidden={workspaceTab !== "preview"}>
+                  <div className="preview-toolbar">
+                    <div className="address-bar"><span className={`browser-dot${previewPort ? " online" : ""}`} />
+                      {previewPort ? <select aria-label="Preview port" value={previewPort} onChange={(event) => setPreviewPort(Number(event.target.value))}>{previewPorts.map((port) => <option value={port} key={port}>localhost:{port}</option>)}</select> : <span className="preview-address-placeholder">Waiting for app…</span>}
+                    </div>
+                    {previewPort && <><button className="preview-icon-button" type="button" title="Reload preview" aria-label="Reload preview" onClick={() => { const frame = document.querySelector<HTMLIFrameElement>(".preview-frame"); if (frame) frame.src = previewUrl(activeSession, previewPort); }}>↻</button><a className="preview-icon-button preview-external" href={previewUrl(activeSession, previewPort)} target="_blank" rel="noreferrer" title="Open preview in new tab" aria-label="Open preview in new tab">↗</a></>}
+                  </div>
+                  {previewPort ? <iframe key={`${activeSession.id}-${previewPort}`} className="preview-frame" title={`Application preview on port ${previewPort}`} src={previewUrl(activeSession, previewPort)} /> : (
+                    <div className="preview-empty"><span className="preview-empty-icon">▧</span><strong>Your app will appear here</strong><p>Start a dev server in the terminal and Anvil will pick it up automatically.</p><code>npm run dev -- --host 0.0.0.0</code><small>Watching ports 5173, 3000, 4173, 8080 and 8000</small><button type="button" onClick={() => setWorkspaceTab("terminal")}>Open terminal <span>→</span></button></div>
+                  )}
+                </div>
+                <div className={`inspector-content terminal-content${workspaceTab === "terminal" ? " is-active" : ""}`} aria-hidden={workspaceTab !== "terminal"}>
+                  <div className="terminal-toolbar"><div><span className="terminal-live-dot" /><strong>Sandbox shell</strong><small>{repositoryName(activeSession.repo) || activeSession.workspacePath || "Workspace"}</small></div><span className="terminal-tools-label">bash</span></div>
+                  {activeSession.status === "running" ? <TerminalSurface key={`${activeSession.id}-shell`} session={activeSession} shell /> : <div className="terminal-unavailable">Start or restart the sandbox to open a shell.</div>}
+                </div>
+              </section>
+            </div>
+            <footer className="workspace-footer"><span><i className={`status-dot ${activeSession.status}`} /> {activeSession.status === "running" ? "Sandbox running" : activeSession.status}</span><span>{repositoryName(activeSession.repo) || activeSession.repo}</span><span>{activeSession.sandbox?.name || activeSession.id}</span></footer>
+          </section>
+        ) : (
+          <section className="welcome-view">
+            <div className="welcome-copy"><span className="welcome-spark">✳</span><p className="eyebrow">YOUR AI CODING WORKSPACE</p><h1>Make something<br /><em>worth shipping.</em></h1><p>Start a session to chat with an agent, run your app, and see the result without leaving your workspace.</p><button className="action-button" type="button" onClick={() => setShowNewSession(true)}>Start a new session <span>↗</span></button></div>
+            <div className="welcome-art" aria-hidden="true"><div className="art-window"><div className="art-window-top"><i /><i /><i /><span>localhost:5173</span></div><div className="art-window-body"><div className="art-nav" /><div className="art-title" /><div className="art-title short" /><div className="art-cards"><i /><i /><i /></div><div className="art-glow" /></div></div><div className="art-chat"><span>✳</span><i /><i className="short" /><b>Building your idea…</b></div></div>
+          </section>
+        )}
       </section>
+
+      {showNewSession && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowNewSession(false); }}>
+        <section className="new-session-modal" role="dialog" aria-modal="true" aria-labelledby="new-session-title">
+          <button className="modal-close" type="button" aria-label="Close dialog" onClick={() => setShowNewSession(false)}>×</button>
+          <span className="modal-mark">✳</span><p className="eyebrow">NEW WORKSPACE</p><h2 id="new-session-title">What are we building?</h2><p className="modal-description">Choose a repository. Anvil creates an isolated sandbox for your session.</p>
+          <label htmlFor="repo-select">Repository</label>
+          {!manualRepo && repositories.length > 0 ? <select id="repo-select" value={repo} onChange={(event) => setRepo(event.target.value)}>{repositories.map((repository) => <option key={repository.cloneUrl} value={repository.cloneUrl}>{repository.fullName}</option>)}</select> : <input id="repo-select" value={repo} onChange={(event) => setRepo(event.target.value)} placeholder="ssh://git@host/owner/repo.git" />}
+          <button className="manual-repo-toggle" type="button" onClick={() => setManualRepo((value) => !value)}>{manualRepo ? "Choose from repository list" : "Enter repository URL instead"}</button>
+          <label htmlFor="session-mode">Start with</label>
+          <select id="session-mode" value={sessionMode} onChange={(event) => setSessionMode(event.target.value as "opencode-web" | "terminal")}><option value="opencode-web">Agent chat · OpenCode</option><option value="terminal">Agent terminal</option></select>
+          {sessionMode === "terminal" && <><label htmlFor="session-agent">Terminal agent</label><select id="session-agent" value={sessionAgent} onChange={(event) => setSessionAgent(event.target.value)}><option value="opencode">OpenCode</option><option value="claude">Claude Code</option><option value="gemini">Gemini CLI</option></select></>}
+          <button className="action-button modal-submit" disabled={busy || !repo.trim()} type="button" onClick={() => void createSession()}>{busy ? "Starting sandbox…" : "Create workspace"}<span>↗</span></button>
+        </section>
+      </div>}
+
+      {authRequired && <div className="modal-backdrop auth-backdrop"><form className="new-session-modal auth-modal" onSubmit={(event) => { event.preventDefault(); setApiToken(tokenDraft.trim()); setAuthRequired(false); void refresh(); }}>
+        <span className="modal-mark">⌑</span><p className="eyebrow">CONNECT TO ANVIL</p><h2>Enter your API token</h2><p className="modal-description">This server requires a token. It stays in this browser and is sent only to your Anvil instance.</p>
+        <label htmlFor="api-token">API token</label><input autoFocus id="api-token" type="password" value={tokenDraft} onChange={(event) => setTokenDraft(event.target.value)} placeholder="Paste your Anvil API token" />
+        <button className="action-button modal-submit" type="submit">Connect <span>↗</span></button>
+      </form></div>}
     </main>
   );
 }

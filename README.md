@@ -305,7 +305,9 @@ For systemd deployments, set:
 ANVIL_UI_DIR=/opt/anvil/src/web/dist
 ```
 
-The dashboard is served at `/ui/`. It can create OpenCode web sessions, start automated tasks, list current sessions/tasks, open proxied OpenCode session URLs, and publish session changes as pull requests.
+The dashboard is served at `/ui/`. It opens into a coding workspace with recent sessions in the left sidebar, a large agent chat, an interactive sandbox shell, and an application preview. The preview automatically checks the common development ports `5173`, `3000`, `4173`, `8080`, and `8000`; session sandboxes publish these ports so an app started from the shell can be shown in the workspace. For example, run `npm run dev -- --host 0.0.0.0` from the terminal.
+
+The dashboard also supports automated tasks and publishing session changes as pull requests. If `ANVIL_API_TOKEN` is set, enter the token in the dashboard when prompted; it is stored in that browser and sent with API requests.
 
 ## OpenAPI
 

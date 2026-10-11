@@ -30,7 +30,11 @@ func (s *Server) terminal(ws *websocket.Conn) {
 	if agent == "" {
 		agent = "opencode"
 	}
-	command := exec.Command("sbx", "exec", "-it", "anvil-"+id, "--", "sh", "-lc", "cd "+terminalShellQuote(session.WorkspacePath)+" && exec "+terminalShellQuote(agent))
+	startCommand := "exec " + terminalShellQuote(agent)
+	if ws.Request().URL.Query().Get("shell") == "true" {
+		startCommand = "if command -v bash >/dev/null 2>&1; then exec bash -l; else exec sh -l; fi"
+	}
+	command := exec.Command("sbx", "exec", "-it", "anvil-"+id, "--", "sh", "-lc", "cd "+terminalShellQuote(session.WorkspacePath)+" && "+startCommand)
 	terminal, err := pty.Start(command)
 	if err != nil {
 		_ = websocket.Message.Send(ws, "start terminal: "+err.Error())
