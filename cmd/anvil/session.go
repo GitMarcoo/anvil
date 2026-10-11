@@ -72,32 +72,48 @@ func createSession(ctx context.Context, req server.CreateSessionRequest, id stri
 	if mode == "opencode-web" && !hasSandboxPort(ports, "4096") {
 		ports = append(ports, "4096")
 	}
-	sbx := sandbox.NewSBX(os.Stdout, os.Stderr)
-	if err := sbx.CreateSession(ctx, sandbox.SessionSpec{ID: id, Agent: agent, Template: sessionTemplate(req.Template, agent), WorkspacePath: repositoryPath, PublishPorts: ports}); err != nil {
-		return nil, err
-	}
 	webURL := ""
 	openCodeSessionID := ""
+	newSession := func(status string) *server.Session {
+		return &server.Session{
+			ID:            id,
+			Status:        status,
+			Mode:          mode,
+			Agent:         agent,
+			Model:         model,
+			RepositoryURL: req.RepositoryURL,
+			WorkspacePath: repositoryPath,
+			Sandbox:       sessionSandboxInfo(id, ports, webURL, openCodeSessionID),
+		}
+	}
+	failedSession := func(err error) (*server.Session, error) {
+		cleanupWorkspace = false
+		return newSession("failed"), err
+	}
+	sbx := sandbox.NewSBX(os.Stdout, os.Stderr)
+	if err := sbx.CreateSession(ctx, sandbox.SessionSpec{ID: id, Agent: agent, Template: sessionTemplate(req.Template, agent), WorkspacePath: repositoryPath, PublishPorts: ports}); err != nil {
+		return failedSession(err)
+	}
 	if mode == "opencode-web" {
 		if err := sbx.StartOpenCodeWeb(ctx, id, repositoryPath, model, defaultSessionSmallModel(), "4096"); err != nil {
-			return nil, err
+			return failedSession(err)
 		}
 		hostPort, err := sbx.PublishedHostPort(ctx, id, "4096")
 		if err != nil {
-			return nil, err
+			return failedSession(err)
 		}
 		if hostPort != "" {
 			webURL = "http://localhost:" + hostPort
 		}
 		if webURL == "" {
-			return nil, fmt.Errorf("opencode web port was not published")
+			return failedSession(fmt.Errorf("opencode web port was not published"))
 		}
 		if err := sbx.WaitForOpenCodeWeb(ctx, webURL); err != nil {
-			return nil, fmt.Errorf("wait for opencode web: %w", err)
+			return failedSession(fmt.Errorf("wait for opencode web: %w", err))
 		}
 	}
 	cleanupWorkspace = false
-	return &server.Session{ID: id, Status: "running", Mode: mode, Agent: agent, Model: model, RepositoryURL: req.RepositoryURL, WorkspacePath: repositoryPath, Sandbox: sessionSandboxInfo(id, ports, webURL, openCodeSessionID)}, nil
+	return newSession("running"), nil
 }
 
 func removeSession(ctx context.Context, session *server.Session, logger *slog.Logger) error {
@@ -143,12 +159,23 @@ func markOpenCodeWebSessionsStoppedOnStartup(srv *server.Server) {
 
 func restoreOpenCodeWebSession(ctx context.Context, srv *server.Server, session *server.Session, logger *slog.Logger) {
 	sbx := sandbox.NewSBX(os.Stdout, os.Stderr)
-	hostPort, err := restoreOpenCodeWebRuntime(ctx, sbx, session)
+	var hostPort string
+	var err error
+	if session.Status == "failed" {
+		if removeErr := sbx.Remove(ctx, session.ID); removeErr != nil {
+			logger.Warn("remove partial sandbox before retry", "error", removeErr)
+		}
+		err = recreateOpenCodeWebSandbox(ctx, sbx, session)
+		if err == nil {
+			hostPort, err = restoreOpenCodeWebRuntime(ctx, sbx, session)
+		}
+	} else {
+		hostPort, err = restoreOpenCodeWebRuntime(ctx, sbx, session)
+	}
 	if err != nil && isMissingSandboxRuntime(err) {
 		logger.Warn("restore opencode web runtime missing; recreating sandbox", "error", err)
-		ports := sessionPublishedPorts(session)
-		if recreateErr := sbx.CreateSession(ctx, sandbox.SessionSpec{ID: session.ID, Agent: "opencode", Template: sessionTemplate(os.Getenv("ANVIL_TEMPLATE"), "opencode"), WorkspacePath: session.WorkspacePath, PublishPorts: ports}); recreateErr != nil {
-			err = fmt.Errorf("recreate sandbox: %w", recreateErr)
+		if recreateErr := recreateOpenCodeWebSandbox(ctx, sbx, session); recreateErr != nil {
+			err = recreateErr
 		} else {
 			hostPort, err = restoreOpenCodeWebRuntime(ctx, sbx, session)
 		}
@@ -173,6 +200,11 @@ func restoreOpenCodeWebSession(ctx context.Context, srv *server.Server, session 
 
 func restoreTerminalSession(ctx context.Context, srv *server.Server, session *server.Session, logger *slog.Logger) {
 	sbx := sandbox.NewSBX(os.Stdout, os.Stderr)
+	if session.Status == "failed" {
+		if err := sbx.Remove(ctx, session.ID); err != nil {
+			logger.Warn("remove partial terminal sandbox before retry", "error", err)
+		}
+	}
 	var ports []string
 	if session.Sandbox != nil {
 		ports = session.Sandbox.PublishedPorts
@@ -186,6 +218,13 @@ func restoreTerminalSession(ctx context.Context, srv *server.Server, session *se
 		return
 	}
 	srv.UpdateSession(session.ID, func(current *server.Session) { current.Status = "running"; current.Error = "" })
+}
+
+func recreateOpenCodeWebSandbox(ctx context.Context, sbx *sandbox.SBX, session *server.Session) error {
+	if err := sbx.CreateSession(ctx, sandbox.SessionSpec{ID: session.ID, Agent: "opencode", Template: sessionTemplate(os.Getenv("ANVIL_TEMPLATE"), "opencode"), WorkspacePath: session.WorkspacePath, PublishPorts: sessionPublishedPorts(session)}); err != nil {
+		return fmt.Errorf("recreate sandbox: %w", err)
+	}
+	return nil
 }
 
 func restoreOpenCodeWebRuntime(ctx context.Context, sbx *sandbox.SBX, session *server.Session) (string, error) {

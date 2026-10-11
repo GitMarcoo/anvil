@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -17,7 +19,16 @@ func (s *Server) publishSession(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	s.mu.RLock()
-	session := s.sessions[id]
+	storedSession := s.sessions[id]
+	var session *Session
+	if storedSession != nil {
+		copy := *storedSession
+		if storedSession.Sandbox != nil {
+			sandboxCopy := *storedSession.Sandbox
+			copy.Sandbox = &sandboxCopy
+		}
+		session = &copy
+	}
 	s.mu.RUnlock()
 	if session == nil {
 		writeError(w, http.StatusNotFound, "session not found")
@@ -67,7 +78,16 @@ func (s *Server) stopSession(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	s.mu.RLock()
-	session := s.sessions[id]
+	storedSession := s.sessions[id]
+	var session *Session
+	if storedSession != nil {
+		copy := *storedSession
+		if storedSession.Sandbox != nil {
+			sandboxCopy := *storedSession.Sandbox
+			copy.Sandbox = &sandboxCopy
+		}
+		session = &copy
+	}
 	s.mu.RUnlock()
 	if session == nil {
 		writeError(w, http.StatusNotFound, "session not found")
@@ -81,15 +101,23 @@ func (s *Server) stopSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	endedAt := time.Now().UTC()
 	s.updateSession(id, func(session *Session) {
 		session.Status = "stopped"
 		session.Error = ""
-		session.EndedAt = time.Now().UTC()
+		session.EndedAt = endedAt
 		if session.Sandbox != nil {
 			session.Sandbox.WebURL = ""
 			session.Sandbox.OpenCodeSessionID = ""
 		}
 	})
+	session.Status = "stopped"
+	session.Error = ""
+	session.EndedAt = endedAt
+	if session.Sandbox != nil {
+		session.Sandbox.WebURL = ""
+		session.Sandbox.OpenCodeSessionID = ""
+	}
 	writeJSON(w, http.StatusOK, session)
 }
 
@@ -100,7 +128,16 @@ func (s *Server) restartSession(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	s.mu.RLock()
-	session := s.sessions[id]
+	storedSession := s.sessions[id]
+	var session *Session
+	if storedSession != nil {
+		copy := *storedSession
+		if storedSession.Sandbox != nil {
+			sandboxCopy := *storedSession.Sandbox
+			copy.Sandbox = &sandboxCopy
+		}
+		session = &copy
+	}
 	s.mu.RUnlock()
 	if session == nil {
 		writeError(w, http.StatusNotFound, "session not found")
@@ -111,20 +148,25 @@ func (s *Server) restartSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if session.WorkspacePath == "" {
+		if workspacePath := recoverSessionWorkspace(session.ID); workspacePath != "" {
+			session.WorkspacePath = workspacePath
+			s.updateSession(id, func(current *Session) { current.WorkspacePath = workspacePath })
+		}
+	}
+	if session.WorkspacePath == "" {
 		writeError(w, http.StatusConflict, "session workspace is not available")
 		return
 	}
+	restoreSession := *session
+	responseSession := *session
+	responseSession.Status = "restoring"
+	responseSession.Error = ""
 	s.updateSession(id, func(session *Session) {
 		session.Status = "restoring"
 		session.Error = ""
 	})
-	sessionCopy := *session
-	if session.Sandbox != nil {
-		sandboxCopy := *session.Sandbox
-		sessionCopy.Sandbox = &sandboxCopy
-	}
-	go s.restarter(context.Background(), &sessionCopy, s.logger.With("session_id", id))
-	writeJSON(w, http.StatusAccepted, session)
+	go s.restarter(context.Background(), &restoreSession, s.logger.With("session_id", id))
+	writeJSON(w, http.StatusAccepted, &responseSession)
 }
 
 func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
@@ -250,6 +292,24 @@ func sessionMode(mode string) string {
 	return mode
 }
 
+func recoverSessionWorkspace(id string) string {
+	roots := []string{os.Getenv("ANVIL_WORKSPACE_ROOT"), "/var/lib/anvil/workspaces", os.TempDir()}
+	seen := map[string]bool{}
+	for _, root := range roots {
+		root = strings.TrimSpace(root)
+		if root == "" || seen[root] {
+			continue
+		}
+		seen[root] = true
+		path := filepath.Join(root, "anvil-"+id, "repo")
+		info, err := os.Stat(path)
+		if err == nil && info.IsDir() {
+			return path
+		}
+	}
+	return ""
+}
+
 func (s *Server) runSessionCreate(id string, req CreateSessionRequest) {
 	s.runs <- struct{}{}
 	defer func() { <-s.runs }()
@@ -260,6 +320,18 @@ func (s *Server) runSessionCreate(id string, req CreateSessionRequest) {
 			current.Status = "failed"
 			current.Error = err.Error()
 			current.EndedAt = time.Now().UTC()
+			if session != nil {
+				current.WorkspacePath = session.WorkspacePath
+				if session.Agent != "" {
+					current.Agent = session.Agent
+				}
+				if session.Model != "" {
+					current.Model = session.Model
+				}
+				if session.Sandbox != nil {
+					current.Sandbox = session.Sandbox
+				}
+			}
 			return
 		}
 		current.Status = "running"

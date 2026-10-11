@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -261,6 +264,72 @@ func TestCreateGetAndDeleteSession(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("session remover was not called")
+	}
+}
+
+func TestRunSessionCreatePreservesWorkspaceOnFailure(t *testing.T) {
+	srv := NewWithSessions(
+		nil,
+		func(_ context.Context, _ CreateSessionRequest, id string, _ *slog.Logger) (*Session, error) {
+			return &Session{ID: id, WorkspacePath: "/workspaces/anvil-session-1/repo", Agent: "opencode", Model: "openai/gpt-5.5", Sandbox: &Sandbox{Name: "anvil-session-1", PublishedPorts: []string{"4096"}}}, errors.New("sandbox OAuth refresh timed out")
+		},
+		nil,
+		slog.Default(),
+		"",
+	)
+	srv.setSession(&Session{ID: "session-1", Status: "creating", Mode: "opencode-web"})
+	srv.runSessionCreate("session-1", CreateSessionRequest{})
+
+	got := srv.SessionsSnapshot()[0]
+	if got.Status != "failed" || got.WorkspacePath != "/workspaces/anvil-session-1/repo" || got.Model != "openai/gpt-5.5" || got.Sandbox == nil {
+		t.Fatalf("failed session lost partial workspace state: %+v", got)
+	}
+}
+
+func TestRecoverSessionWorkspaceFromConfiguredRoot(t *testing.T) {
+	root := t.TempDir()
+	repositoryPath := filepath.Join(root, "anvil-session-1", "repo")
+	if err := os.MkdirAll(repositoryPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ANVIL_WORKSPACE_ROOT", root)
+	if got := recoverSessionWorkspace("session-1"); got != repositoryPath {
+		t.Fatalf("recovered workspace = %q, want %q", got, repositoryPath)
+	}
+}
+
+func TestRestartRecoversWorkspaceForLegacyFailedSession(t *testing.T) {
+	root := t.TempDir()
+	repositoryPath := filepath.Join(root, "anvil-session-1", "repo")
+	if err := os.MkdirAll(repositoryPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ANVIL_WORKSPACE_ROOT", root)
+
+	restarted := make(chan *Session, 1)
+	srv := NewWithSessions(nil, nil, nil, slog.Default(), "")
+	srv.SetSessionRestarter(func(_ context.Context, session *Session, _ *slog.Logger) { restarted <- session })
+	srv.setSession(&Session{ID: "session-1", Status: "failed", Mode: "opencode-web", Sandbox: &Sandbox{Name: "anvil-session-1"}})
+	req := httptest.NewRequest(http.MethodPost, "/sessions/session-1/restart", nil)
+	response := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(response, req)
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("status = %d body = %s", response.Code, response.Body.String())
+	}
+	var accepted Session
+	if err := json.NewDecoder(response.Body).Decode(&accepted); err != nil {
+		t.Fatal(err)
+	}
+	if accepted.Status != "restoring" || accepted.WorkspacePath != repositoryPath {
+		t.Fatalf("accepted session = %+v", accepted)
+	}
+	select {
+	case got := <-restarted:
+		if got.Status != "failed" || got.WorkspacePath != repositoryPath {
+			t.Fatalf("restarter session = %+v", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("session restarter was not called")
 	}
 }
 
