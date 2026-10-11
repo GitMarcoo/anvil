@@ -70,3 +70,7 @@ func (m *Manager) Remove(path string) error {
 func RepositoryPath(workspacePath string) string {
 	return filepath.Join(workspacePath, "repo")
 }
+
+func OpenCodeDataHome(workspacePath string) string {
+	return filepath.Join(workspacePath, ".git", "anvil-opencode-data")
+}

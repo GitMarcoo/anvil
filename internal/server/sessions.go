@@ -208,23 +208,10 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.RUnlock()
 	for _, session := range sessions {
-		if session.Mode != "opencode-web" || session.WorkspacePath == "" || session.Sandbox == nil || session.Sandbox.WebURL == "" {
-			continue
+		if session.Mode == "opencode-web" && session.Status == "running" && shouldRefreshOpenCodeTitle(session.Title) {
+			s.scheduleOpenCodeTitleRefresh(session)
 		}
-		title, err := openCodeSessionTitle(r.Context(), session.Sandbox.WebURL, session.WorkspacePath)
-		if err != nil {
-			s.logger.Warn("resolve opencode session title", "session_id", session.ID, "error", err)
-			continue
-		}
-		if title == "" || title == session.Title {
-			continue
-		}
-		session.Title = title
-		s.updateSession(session.ID, func(current *Session) {
-			current.Title = title
-		})
 	}
-	populateSessionUsage(r.Context(), sessions)
 	writeJSON(w, http.StatusOK, map[string]any{"sessions": sessions})
 }
 
@@ -403,6 +390,9 @@ func (s *Server) updateSession(id string, fn func(*Session)) {
 	if session := s.sessions[id]; session != nil {
 		fn(session)
 		delete(s.previewPortCache, id)
+		if session.Status == "deleted" {
+			delete(s.titleRefreshAfter, id)
+		}
 		s.saveSessionLocked(session)
 	}
 }

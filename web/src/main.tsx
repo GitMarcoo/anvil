@@ -68,6 +68,28 @@ type WorkspaceTab = "preview" | "terminal";
 
 const previewCandidates = [5173, 3000, 4173, 8080, 8000];
 
+type BrowserCache<T> = { cachedAt: number; value: T };
+
+function readBrowserCache<T>(key: string, maxAgeMs = 24 * 60 * 60 * 1000): T | undefined {
+  try {
+    const raw = window.sessionStorage.getItem(`anvil.cache.${key}`);
+    if (!raw) return undefined;
+    const cached = JSON.parse(raw) as BrowserCache<T>;
+    if (!cached.cachedAt || Date.now() - cached.cachedAt > maxAgeMs) return undefined;
+    return cached.value;
+  } catch {
+    return undefined;
+  }
+}
+
+function writeBrowserCache<T>(key: string, value: T) {
+  try {
+    window.sessionStorage.setItem(`anvil.cache.${key}`, JSON.stringify({ cachedAt: Date.now(), value } satisfies BrowserCache<T>));
+  } catch {
+    // Browser storage is an optimization only.
+  }
+}
+
 function TerminalSurface({ session, shell }: { session: Session; shell: boolean }) {
   const elementRef = useRef<HTMLDivElement | null>(null);
   const terminalRef = useRef<Terminal | null>(null);
@@ -144,11 +166,17 @@ function TerminalSurface({ session, shell }: { session: Session; shell: boolean 
 }
 
 function App() {
-  const [sessions, setSessions] = useState<Session[]>([]);
-  const [tasks, setTasks] = useState<Task[]>([]);
+  const [sessions, setSessions] = useState<Session[]>(() => readBrowserCache<Session[]>("sessions") || []);
+  const [sessionsLoaded, setSessionsLoaded] = useState(() => readBrowserCache<Session[]>("sessions") !== undefined);
+  const [tasks, setTasks] = useState<Task[]>(() => readBrowserCache<Task[]>("tasks") || []);
   const [repositories, setRepositories] = useState<RepositoryOption[]>([]);
-  const [config, setConfig] = useState<PublicConfig | null>(null);
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(() => new URLSearchParams(window.location.search).get("session"));
+  const [config, setConfig] = useState<PublicConfig | null>(() => readBrowserCache<PublicConfig>("config", 60 * 60 * 1000) || null);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(() => {
+    const requested = new URLSearchParams(window.location.search).get("session");
+    if (requested) return requested;
+    const cached = readBrowserCache<Session[]>("sessions");
+    return cached?.find((session) => session.status === "running")?.id || cached?.[0]?.id || null;
+  });
   const [view, setView] = useState<View>("workspace");
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("preview");
   const [chatWidth, setChatWidth] = useState(() => {
@@ -216,6 +244,20 @@ function App() {
   }, [apiToken]);
 
   useEffect(() => {
+    let cancelled = false;
+    let timer: number | undefined;
+    const pollAuxiliary = async () => {
+      await refreshAuxiliary();
+      if (!cancelled) timer = window.setTimeout(() => void pollAuxiliary(), 30000);
+    };
+    void pollAuxiliary();
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [apiToken]);
+
+  useEffect(() => {
     if (config?.forgejoConfigured) void refreshRepositories();
   }, [config?.forgejoConfigured, apiToken]);
 
@@ -251,6 +293,27 @@ function App() {
     };
   }, [activeSession?.id, activeSession?.status, apiToken, previewScanNonce]);
 
+  useEffect(() => {
+    if (!activeSession || activeSession.mode !== "opencode-web" || activeSession.status !== "running" || !activeSession.sandbox?.webURL) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    const loadUsage = async () => {
+      try {
+        const report = await request<{ totals: Usage }>(`/sessions/${activeSession.id}/usage`);
+        if (!cancelled) setSessions((current) => current.map((session) => session.id === activeSession.id ? { ...session, usage: report.totals } : session));
+      } catch {
+        // Usage is supplementary; keep the workspace responsive when it is temporarily unavailable.
+      } finally {
+        if (!cancelled) timer = window.setTimeout(() => void loadUsage(), 30000);
+      }
+    };
+    void loadUsage();
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [activeSession?.id, activeSession?.mode, activeSession?.status, activeSession?.sandbox?.webURL, apiToken]);
+
   async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const headers = new Headers(init.headers);
     if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
@@ -266,23 +329,36 @@ function App() {
 
   async function refresh() {
     try {
-      const [sessionData, taskData, configData] = await Promise.all([
-        request<{ sessions: Session[] }>("/sessions"),
-        request<{ tasks: Task[] }>("/tasks"),
-        request<PublicConfig>("/config")
-      ]);
+      const sessionData = await request<{ sessions: Session[] }>("/sessions");
       const orderedSessions = stableNewestFirst(sessionData.sessions);
       setSessions(orderedSessions);
-      setTasks(stableNewestFirst(taskData.tasks));
+      writeBrowserCache("sessions", orderedSessions);
+      setSessionsLoaded(true);
       setActiveSessionId((id) => id && orderedSessions.some((session) => session.id === id)
         ? id
         : orderedSessions.find((session) => session.status === "running")?.id || orderedSessions[0]?.id || null);
-      setConfig(configData);
       setAuthRequired(false);
     } catch (error) {
+      setSessionsLoaded(true);
       if (!(error instanceof Error && error.message.includes("API token"))) {
         setMessage(error instanceof Error ? error.message : String(error));
       }
+    }
+  }
+
+  async function refreshAuxiliary() {
+    const [taskResult, configResult] = await Promise.allSettled([
+      request<{ tasks: Task[] }>("/tasks"),
+      request<PublicConfig>("/config")
+    ]);
+    if (taskResult.status === "fulfilled") {
+      const orderedTasks = stableNewestFirst(taskResult.value.tasks);
+      setTasks(orderedTasks);
+      writeBrowserCache("tasks", orderedTasks);
+    }
+    if (configResult.status === "fulfilled") {
+      setConfig(configResult.value);
+      writeBrowserCache("config", configResult.value);
     }
   }
 
@@ -344,6 +420,7 @@ function App() {
       });
       setMessage("Task queued.");
       await refresh();
+      await refreshAuxiliary();
     } catch (error) {
       setMessage(error instanceof Error ? `Create task failed: ${error.message}` : `Create task failed: ${String(error)}`);
     } finally {
@@ -534,7 +611,7 @@ function App() {
               {session.status === "running" && <span className="session-live-mark" title="Running" />}
             </button>
           ))}
-          {sessions.length === 0 && <p className="sidebar-empty">Your sessions will show up here.</p>}
+          {sessions.length === 0 && <p className="sidebar-empty">{sessionsLoaded ? "Your sessions will show up here." : "Loading sessions…"}</p>}
         </nav>
 
         <div className="sidebar-bottom">

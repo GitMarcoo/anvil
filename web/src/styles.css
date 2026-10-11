@@ -174,6 +174,14 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
 .oc-tool-status.error { color: #e09382; }
 .oc-file-part, .oc-step-mark { margin: 7px 0; color: #8e9b86; font: 9px var(--mono); }
 .oc-inline-error { margin-top: 8px; padding: 8px 9px; border-left: 2px solid #d77968; background: rgba(104, 49, 41, .18); color: #e8a799; font: 9px/1.5 var(--mono); overflow-wrap: anywhere; }
+.oc-queue-list { max-width: 830px; margin: 12px auto 18px 36px; padding: 9px; border: 1px dashed rgba(185, 237, 127, .24); border-radius: 8px; background: rgba(185, 237, 127, .035); }
+.oc-queue-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 5px; color: #bdd4a9; font-size: 9px; }
+.oc-queue-heading button { padding: 4px 7px; border: 1px solid rgba(185, 237, 127, .22); border-radius: 5px; background: rgba(185, 237, 127, .08); color: #d2e8c1; font-size: 8px; cursor: pointer; }
+.oc-queue-note { margin: 4px 0; color: #e3bc78; font-size: 8px; line-height: 1.4; }
+.oc-queued-message { display: flex; align-items: flex-start; gap: 8px; padding: 6px 0; border-top: 1px solid rgba(224, 237, 221, .06); }
+.oc-queue-position { flex: 0 0 auto; color: #8ea67a; font: 8px var(--mono); }
+.oc-queued-message p { flex: 1; min-width: 0; display: -webkit-box; overflow: hidden; margin: 0; color: #9fac95; font-size: 9px; line-height: 1.45; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.oc-queued-message button { flex: 0 0 auto; padding: 0 3px; border: 0; background: transparent; color: #8b9685; font-size: 14px; cursor: pointer; }
 .oc-permission-card { max-width: 830px; margin: 14px auto 20px 36px; padding: 13px; border: 1px solid rgba(230, 184, 103, .28); border-radius: 9px; background: rgba(93, 70, 34, .18); }
 .oc-permission-heading { display: flex; align-items: center; gap: 9px; }
 .oc-permission-icon { width: 25px; height: 25px; display: grid; place-items: center; border: 1px solid rgba(230, 184, 103, .3); border-radius: 7px; color: #f0c774; font: 700 12px var(--mono); }
@@ -383,11 +391,11 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
   .workspace-area { min-height: 0; padding: 9px 9px 0; }
   .workspace-grid { display: flex; flex-direction: column; gap: 9px; }
   .workspace-divider { display: none; }
-  .chat-panel { min-height: 61vh; }
-  .opencode-chat { min-height: 61vh; }
+  .chat-panel { height: 52dvh; min-height: 360px; flex: 0 0 auto; }
+  .opencode-chat { height: 100%; min-height: 0; }
   .oc-chat-feed { padding: 17px 14px; }
   .oc-permission-card { margin-left: 0; }
-  .inspector-panel { min-height: 55vh; }
+  .inspector-panel { height: 70dvh; min-height: 480px; flex: 0 0 auto; }
   .panel-toolbar { height: 52px; flex-basis: 52px; padding: 0 11px; }
   .workspace-footer { gap: 12px; }
   .workspace-footer > span:nth-child(2) { display: none; }
@@ -403,7 +411,8 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
   .new-session-button > span { font-size: 14px; }
   .topbar-actions .toolbar-button:not(.primary-toolbar-button) { display: none; }
   .primary-toolbar-button { padding: 0 7px; font-size: 8px; }
-  .chat-panel { min-height: 65vh; }
+  .chat-panel { height: 49dvh; min-height: 320px; }
+  .inspector-panel { height: 72dvh; min-height: 460px; }
   .small-link { font-size: 8px; }
   .task-composer-footer { align-items: flex-start; flex-direction: column; }
   .opencode-chat-toolbar { padding: 0 9px; }

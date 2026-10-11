@@ -126,17 +126,6 @@ func openCodeCandidateRoutes(sessionBody any, openCodeSessionID string) []string
 	return nil
 }
 
-func openCodeSessionTitle(ctx context.Context, webURL string, workspacePath string) (string, error) {
-	summary, err := latestOpenCodeSessionSummary(ctx, webURL, workspacePath)
-	if err != nil {
-		return "", err
-	}
-	if openCodeDefaultTitlePattern.MatchString(summary.Title) {
-		return "", nil
-	}
-	return summary.Title, nil
-}
-
 func fetchOpenCodeDebugJSON(ctx context.Context, client *http.Client, endpoint string) (int, any, string) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -257,6 +246,60 @@ func sessionTime(session openCodeSessionSummary) int64 {
 		return session.Time.Updated
 	}
 	return session.Time.Created
+}
+
+func openCodeSessionTitle(ctx context.Context, webURL string, workspacePath string) (string, error) {
+	summary, err := latestOpenCodeSessionSummary(ctx, webURL, workspacePath)
+	if err != nil {
+		return "", err
+	}
+	if openCodeDefaultTitlePattern.MatchString(summary.Title) {
+		return "", nil
+	}
+	return summary.Title, nil
+}
+
+func shouldRefreshOpenCodeTitle(title string) bool {
+	title = strings.TrimSpace(title)
+	return title == "" || openCodeDefaultTitlePattern.MatchString(title)
+}
+
+func (s *Server) scheduleOpenCodeTitleRefresh(session *Session) {
+	if session == nil || session.Sandbox == nil || session.Sandbox.WebURL == "" || session.WorkspacePath == "" {
+		return
+	}
+	id := session.ID
+	now := time.Now()
+	s.mu.Lock()
+	if s.titleRefreshPending[id] || s.titleRefreshAfter[id].After(now) {
+		s.mu.Unlock()
+		return
+	}
+	s.titleRefreshPending[id] = true
+	s.titleRefreshAfter[id] = now.Add(30 * time.Second)
+	copy := cloneSession(session)
+	s.mu.Unlock()
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+		title, err := openCodeSessionTitle(ctx, copy.Sandbox.WebURL, copy.WorkspacePath)
+		s.mu.Lock()
+		delete(s.titleRefreshPending, id)
+		s.mu.Unlock()
+		if err != nil {
+			s.logger.Debug("resolve OpenCode title", "session_id", id, "error", err)
+			return
+		}
+		if title == "" {
+			return
+		}
+		s.updateSession(id, func(current *Session) {
+			if current.Status != "deleted" && shouldRefreshOpenCodeTitle(current.Title) {
+				current.Title = title
+			}
+		})
+	}()
 }
 
 func (s *Server) proxyOpenCodeWithID(w http.ResponseWriter, r *http.Request, id string, prefix string) {

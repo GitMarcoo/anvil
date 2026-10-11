@@ -38,6 +38,9 @@ func (s *Server) terminal(ws *websocket.Conn) {
 	if shellMode {
 		startCommand = "if command -v bash >/dev/null 2>&1; then exec bash -l; else exec sh -l; fi"
 	}
+	if agent == "opencode" {
+		startCommand = sandbox.OpenCodeStorageSetup() + " && " + startCommand
+	}
 	command := exec.Command("sbx", terminalExecArgs(session, id, agent, startCommand)...)
 	terminal, err := pty.Start(command)
 	if err != nil {
@@ -93,6 +96,7 @@ func terminalExecArgs(session *Session, id string, agent string, startCommand st
 			model = firstEnv("ANVIL_MODEL", config.DefaultModel)
 		}
 		instructionsPath := filepath.Join(session.WorkspacePath, ".git", workspace.AgentInstructionsFilename)
+		args = append(args, "--env", "ANVIL_OPENCODE_DATA_HOME="+sandbox.OpenCodeDataHome(session.WorkspacePath))
 		args = append(args, "--env", sandbox.OpenCodeConfigEnv(model, "", instructionsPath))
 		if apiKey := sandbox.ConfiguredOpenAIAPIKey(); apiKey != "" {
 			args = append(args, "--env", "OPENAI_API_KEY="+apiKey)

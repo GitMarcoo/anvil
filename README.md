@@ -311,6 +311,8 @@ The dashboard also supports automated tasks and publishing session changes as pu
 
 The new-session dialog lets you choose an OpenCode `provider/model` identifier. Anvil remembers the selection in that browser and uses it for new OpenCode chat sessions, OpenCode terminal sessions, and automated tasks.
 
+OpenCode session/message storage is redirected into `.git/anvil-opencode-data` in the workspace clone, so chat history survives sandbox removal and restart while the workspace is retained. Existing sandbox storage is copied there the first time the updated runtime starts, when it is still available.
+
 
 ## OpenAPI
 

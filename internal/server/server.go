@@ -45,14 +45,16 @@ type Server struct {
 	token             string
 	uiDir             string
 
-	mu               sync.RWMutex
-	tasks            map[string]*Task
-	taskCancels      map[string]context.CancelFunc
-	taskEventLog     map[string][]TaskEvent
-	taskWatchers     map[string]map[chan TaskEvent]struct{}
-	sessions         map[string]*Session
-	previewPortCache map[string]previewPortCacheEntry
-	runs             chan struct{}
+	mu                  sync.RWMutex
+	tasks               map[string]*Task
+	taskCancels         map[string]context.CancelFunc
+	taskEventLog        map[string][]TaskEvent
+	taskWatchers        map[string]map[chan TaskEvent]struct{}
+	sessions            map[string]*Session
+	previewPortCache    map[string]previewPortCacheEntry
+	titleRefreshPending map[string]bool
+	titleRefreshAfter   map[string]time.Time
+	runs                chan struct{}
 }
 
 type Task struct {
@@ -235,7 +237,7 @@ func NewWithSessionPublisher(executor Executor, creator SessionCreator, remover 
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Server{executor: executor, creator: creator, remover: remover, publisher: publisher, logger: logger, token: token, tasks: map[string]*Task{}, taskCancels: map[string]context.CancelFunc{}, taskEventLog: map[string][]TaskEvent{}, taskWatchers: map[string]map[chan TaskEvent]struct{}{}, sessions: map[string]*Session{}, previewPortCache: map[string]previewPortCacheEntry{}, runs: make(chan struct{}, 1)}
+	return &Server{executor: executor, creator: creator, remover: remover, publisher: publisher, logger: logger, token: token, tasks: map[string]*Task{}, taskCancels: map[string]context.CancelFunc{}, taskEventLog: map[string][]TaskEvent{}, taskWatchers: map[string]map[chan TaskEvent]struct{}{}, sessions: map[string]*Session{}, previewPortCache: map[string]previewPortCacheEntry{}, titleRefreshPending: map[string]bool{}, titleRefreshAfter: map[string]time.Time{}, runs: make(chan struct{}, 1)}
 }
 
 func (s *Server) SetSessionRestarter(restarter SessionRestarter) {

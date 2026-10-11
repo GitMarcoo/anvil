@@ -149,10 +149,14 @@ func TestOpenCodeServerArgsPassConfigToSandbox(t *testing.T) {
 	if args[0] != "exec" || args[1] != "--env" || !strings.HasPrefix(args[2], "OPENCODE_CONFIG_CONTENT=") {
 		t.Fatalf("args = %#v", args)
 	}
-	if args[3] != "--env" || args[5] != "anvil-task-1" || args[6] != "--" {
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "ANVIL_OPENCODE_DATA_HOME=/repo/.git/anvil-opencode-data") || !strings.Contains(joined, "cp -a") {
+		t.Fatalf("OpenCode storage was not redirected into the persistent workspace: %#v", args)
+	}
+	if args[7] != "anvil-task-1" || args[8] != "--" {
 		t.Fatalf("args = %#v", args)
 	}
-	if len(args) < 10 || !strings.Contains(args[9], "opencode serve --hostname 0.0.0.0 --port '4096'") {
+	if len(args) < 12 || !strings.Contains(args[11], "opencode serve --hostname 0.0.0.0 --port '4096'") {
 		t.Fatalf("OpenCode server command = %#v", args)
 	}
 }

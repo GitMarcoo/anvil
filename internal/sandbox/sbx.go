@@ -160,10 +160,19 @@ func (s *SBX) WaitForOpenCodeServer(ctx context.Context, webURL string) error {
 
 func openCodeServerArgs(id string, workspacePath string, model string, smallModel string, port string) []string {
 	instructionsPath := filepath.Join(workspacePath, ".git", workspace.AgentInstructionsFilename)
+	dataHome := OpenCodeDataHome(workspacePath)
 	return []string{
-		"exec", "--env", openCodeConfigEnvWithInstructions(model, smallModel, []string{instructionsPath}), "--env", "OPENAI_API_KEY=" + configuredOpenAIAPIKey(), Name(id), "--",
-		"sh", "-lc", "cd " + shellQuote(workspacePath) + " && exec opencode serve --hostname 0.0.0.0 --port " + shellQuote(port),
+		"exec", "--env", openCodeConfigEnvWithInstructions(model, smallModel, []string{instructionsPath}), "--env", "OPENAI_API_KEY=" + configuredOpenAIAPIKey(), "--env", "ANVIL_OPENCODE_DATA_HOME=" + dataHome, Name(id), "--",
+		"sh", "-lc", "cd " + shellQuote(workspacePath) + " && " + OpenCodeStorageSetup() + " && exec opencode serve --hostname 0.0.0.0 --port " + shellQuote(port),
 	}
+}
+
+func OpenCodeDataHome(workspacePath string) string {
+	return workspace.OpenCodeDataHome(workspacePath)
+}
+
+func OpenCodeStorageSetup() string {
+	return `legacy_data_home="${XDG_DATA_HOME:-$HOME/.local/share}/opencode" && target_data_home="$ANVIL_OPENCODE_DATA_HOME/opencode" && if [ ! -d "$target_data_home/storage" ] && [ -d "$legacy_data_home/storage" ] && [ "$legacy_data_home" != "$target_data_home" ]; then mkdir -p "$target_data_home" && cp -a "$legacy_data_home/." "$target_data_home/"; fi && export XDG_DATA_HOME="$ANVIL_OPENCODE_DATA_HOME"`
 }
 
 func openCodeConfigEnv(model string, smallModel string) string {
@@ -303,7 +312,7 @@ func (s *SBX) CreateOpenCodeSession(ctx context.Context, hostPort string, title 
 }
 
 func waitForOpenCodeWeb(ctx context.Context, client *http.Client, baseURL string) error {
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(90 * time.Second)
 	var lastErr error
 	for time.Now().Before(deadline) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/global/health", nil)

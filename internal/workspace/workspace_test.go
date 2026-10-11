@@ -50,3 +50,9 @@ func TestEnsureAgentInstructionsStaysOutsideRepository(t *testing.T) {
 		t.Fatalf("instructions unexpectedly appear in cloned repo: %v", err)
 	}
 }
+
+func TestOpenCodeDataHomeIsIgnoredGitMetadata(t *testing.T) {
+	if got, want := OpenCodeDataHome("/workspaces/anvil-session/repo"), "/workspaces/anvil-session/repo/.git/anvil-opencode-data"; got != want {
+		t.Fatalf("OpenCode data home = %q, want %q", got, want)
+	}
+}

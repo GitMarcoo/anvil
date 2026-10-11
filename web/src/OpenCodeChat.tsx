@@ -33,6 +33,27 @@ type PendingFile = {
   file: File;
 };
 
+type QueuedPrompt = {
+  id: string;
+  conversationId: string;
+  text: string;
+  attachments: PendingFile[];
+  missingAttachmentNames?: string[];
+  model: string;
+  agent: string;
+};
+
+type PersistedQueuedPrompt = Omit<QueuedPrompt, "attachments" | "missingAttachmentNames"> & { attachmentNames?: string[] };
+
+type OpenCodeChatCache = {
+  conversations?: OpenCodeSession[];
+  activeConversationId?: string;
+  messages?: Record<string, MessageEnvelope[]>;
+  drafts?: Record<string, string>;
+  queuedMessages?: PersistedQueuedPrompt[];
+  pausedQueueIds?: string[];
+};
+
 type OpenCodeChatProps = {
   session: ChatWorkspace;
   model: string;
@@ -93,6 +114,35 @@ function formatFileSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function readOpenCodeChatCache(sessionId: string): OpenCodeChatCache {
+  try {
+    const stored = window.localStorage.getItem(`anvil.open-code-chat.${sessionId}`);
+    return stored ? JSON.parse(stored) as OpenCodeChatCache : {};
+  } catch {
+    return {};
+  }
+}
+
+function updateOpenCodeChatCache(sessionId: string, update: (current: OpenCodeChatCache) => OpenCodeChatCache) {
+  try {
+    const key = `anvil.open-code-chat.${sessionId}`;
+    const stored = window.localStorage.getItem(key);
+    const current = stored ? JSON.parse(stored) as OpenCodeChatCache : {};
+    window.localStorage.setItem(key, JSON.stringify(update(current)));
+  } catch {
+    // Chat cache is best effort and must not block sending messages.
+  }
+}
+
+function restoreQueuedMessages(queuedMessages: PersistedQueuedPrompt[] | undefined): QueuedPrompt[] {
+  if (!Array.isArray(queuedMessages)) return [];
+  return queuedMessages.map(({ attachmentNames, ...prompt }) => ({
+    ...prompt,
+    attachments: [],
+    missingAttachmentNames: attachmentNames || []
+  }));
 }
 
 function upsertMessage(messages: MessageEnvelope[], info: OpenCodeMessage): MessageEnvelope[] {
@@ -160,16 +210,23 @@ function OpenCodeMessageView({ message }: { message: MessageEnvelope }) {
 export function OpenCodeChat({ session, model, onModelChange }: OpenCodeChatProps) {
   const base = `/opencode/${encodeURIComponent(session.id)}`;
   const directory = session.workspacePath || "";
-  const [conversations, setConversations] = useState<OpenCodeSession[]>([]);
-  const [conversationId, setConversationId] = useState("");
-  const [messages, setMessages] = useState<MessageEnvelope[]>([]);
+  const [initialCache] = useState(() => readOpenCodeChatCache(session.id));
+  const [conversations, setConversations] = useState<OpenCodeSession[]>(() => initialCache.conversations || []);
+  const [conversationId, setConversationId] = useState(() => initialCache.activeConversationId || "");
+  const [messagesByConversation, setMessagesByConversation] = useState<Record<string, MessageEnvelope[]>>(() => initialCache.messages || {});
+  const messages = messagesByConversation[conversationId] || [];
   const [agents, setAgents] = useState<OpenCodeAgent[]>([]);
   const [agent, setAgent] = useState("build");
   const [models, setModels] = useState<ModelOption[]>([]);
-  const [draft, setDraft] = useState("");
-  const [attachments, setAttachments] = useState<PendingFile[]>([]);
+  const [drafts, setDrafts] = useState<Record<string, string>>(() => initialCache.drafts || {});
+  const draft = drafts[conversationId] || "";
+  const [attachmentsByConversation, setAttachmentsByConversation] = useState<Record<string, PendingFile[]>>({});
+  const attachments = attachmentsByConversation[conversationId] || [];
+  const [queuedMessages, setQueuedMessages] = useState<QueuedPrompt[]>(() => restoreQueuedMessages(initialCache.queuedMessages));
+  const [pausedQueueIds, setPausedQueueIds] = useState<string[]>(() => initialCache.pausedQueueIds || []);
   const [pendingPermissions, setPendingPermissions] = useState<OpenCodePermission[]>([]);
   const [busy, setBusy] = useState(false);
+  const [statusConversationId, setStatusConversationId] = useState("");
   const [connection, setConnection] = useState<"connecting" | "connected" | "reconnecting" | "error">("connecting");
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [sending, setSending] = useState(false);
@@ -180,19 +237,66 @@ export function OpenCodeChat({ session, model, onModelChange }: OpenCodeChatProp
   const feedRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pinnedToBottomRef = useRef(true);
+  const queueRef = useRef<QueuedPrompt[]>(queuedMessages);
+  const processingQueueRef = useRef(new Set<string>());
+  const pausedQueuesRef = useRef(new Set(pausedQueueIds));
 
   const request = useCallback(<T,>(path: string, init: RequestInit = {}) => apiRequest<T>(base, directory, path, init), [base, directory]);
+
+  const setDraft = useCallback((value: string) => {
+    if (!conversationId) return;
+    setDrafts((current) => ({ ...current, [conversationId]: value }));
+  }, [conversationId]);
+
+  const setAttachments = useCallback((update: PendingFile[] | ((current: PendingFile[]) => PendingFile[])) => {
+    if (!conversationId) return;
+    setAttachmentsByConversation((current) => {
+      const currentAttachments = current[conversationId] || [];
+      const next = typeof update === "function" ? update(currentAttachments) : update;
+      return { ...current, [conversationId]: next };
+    });
+  }, [conversationId]);
+
+  const updateMessages = useCallback((id: string, update: (current: MessageEnvelope[]) => MessageEnvelope[]) => {
+    setMessagesByConversation((current) => ({ ...current, [id]: update(current[id] || []) }));
+  }, []);
+
+  const persistedQueue: PersistedQueuedPrompt[] = queuedMessages.map(({ attachments: files, missingAttachmentNames, ...prompt }) => ({
+    ...prompt,
+    attachmentNames: [...new Set([...(missingAttachmentNames || []), ...files.map(({ file }) => file.name)])]
+  }));
+  const cacheSnapshot: OpenCodeChatCache = {
+    conversations,
+    activeConversationId: conversationId,
+    messages: messagesByConversation,
+    drafts,
+    queuedMessages: persistedQueue,
+    pausedQueueIds
+  };
+  const cacheSnapshotRef = useRef(cacheSnapshot);
+  cacheSnapshotRef.current = cacheSnapshot;
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => {
+      updateOpenCodeChatCache(session.id, () => cacheSnapshotRef.current);
+    }, 250);
+    return () => window.clearTimeout(timeout);
+  }, [cacheSnapshot, session.id]);
+
+  useEffect(() => () => {
+    updateOpenCodeChatCache(session.id, () => cacheSnapshotRef.current);
+  }, [session.id]);
 
   const loadMessages = useCallback(async (id: string) => {
     if (!id) return;
     try {
       const result = await request<MessageEnvelope[]>(`/session/${encodeURIComponent(id)}/message`);
-      setMessages(result);
+      updateMessages(id, () => result);
       setError("");
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : String(loadError));
     }
-  }, [request]);
+  }, [request, updateMessages]);
 
   const loadDiffs = useCallback(async (id: string) => {
     if (!id) return;
@@ -203,6 +307,71 @@ export function OpenCodeChat({ session, model, onModelChange }: OpenCodeChatProp
       setDiffs([]);
     }
   }, [request]);
+
+  const replaceQueue = useCallback((update: (current: QueuedPrompt[]) => QueuedPrompt[]) => {
+    const next = update(queueRef.current);
+    queueRef.current = next;
+    setQueuedMessages(next);
+  }, []);
+
+  const setQueuePaused = useCallback((id: string, paused: boolean) => {
+    if (paused) pausedQueuesRef.current.add(id);
+    else pausedQueuesRef.current.delete(id);
+    setPausedQueueIds((current) => paused
+      ? current.includes(id) ? current : [...current, id]
+      : current.filter((item) => item !== id));
+  }, []);
+
+  const submitPrompt = useCallback(async (prompt: QueuedPrompt) => {
+    const chosenModel = modelParts(prompt.model);
+    if (!chosenModel) throw new Error("Choose a model using provider/model format.");
+    setSending(true);
+    setBusy(true);
+    setError("");
+    try {
+      const fileParts = await Promise.all(prompt.attachments.map(async ({ file }) => ({
+        type: "file" as const,
+        mime: file.type || "application/octet-stream",
+        filename: file.name,
+        url: await readFileDataURL(file)
+      })));
+      const parts = [...fileParts, ...(prompt.text ? [{ type: "text" as const, text: prompt.text }] : [])];
+      await request<void>(`/session/${encodeURIComponent(prompt.conversationId)}/prompt_async`, {
+        method: "POST",
+        body: JSON.stringify({ model: chosenModel, agent: prompt.agent, parts })
+      });
+      setStatusConversationId(prompt.conversationId);
+      void loadMessages(prompt.conversationId);
+    } catch (sendError) {
+      setBusy(false);
+      setSending(false);
+      throw sendError;
+    }
+  }, [loadMessages, request]);
+
+  const drainQueue = useCallback(async (id: string) => {
+    if (processingQueueRef.current.has(id) || pausedQueuesRef.current.has(id)) return;
+    const nextIndex = queueRef.current.findIndex((item) => item.conversationId === id);
+    if (nextIndex < 0) return;
+    const prompt = queueRef.current[nextIndex];
+    if (!prompt) return;
+    if (prompt.missingAttachmentNames?.length) {
+      setQueuePaused(id, true);
+      setError(`Reattach ${prompt.missingAttachmentNames.join(", ")} before sending this queued message.`);
+      return;
+    }
+    processingQueueRef.current.add(id);
+    replaceQueue((current) => current.filter((item) => item.id !== prompt.id));
+    try {
+      await submitPrompt(prompt);
+    } catch (sendError) {
+      setQueuePaused(id, true);
+      replaceQueue((current) => [prompt, ...current]);
+      setError(sendError instanceof Error ? sendError.message : String(sendError));
+    } finally {
+      processingQueueRef.current.delete(id);
+    }
+  }, [replaceQueue, setQueuePaused, submitPrompt]);
 
   useEffect(() => {
     let cancelled = false;
@@ -249,14 +418,23 @@ export function OpenCodeChat({ session, model, onModelChange }: OpenCodeChatProp
 
   useEffect(() => {
     if (!conversationId) return;
+    let cancelled = false;
+    setStatusConversationId("");
+    setBusy(true);
     setLoadingMessages(true);
-    setMessages([]);
     setPendingPermissions([]);
     void loadMessages(conversationId).finally(() => setLoadingMessages(false));
     void loadDiffs(conversationId);
     void request<Record<string, OpenCodeSessionStatus>>("/session/status").then((statuses) => {
+      if (cancelled) return;
       setBusy(statuses[conversationId]?.type === "busy" || statuses[conversationId]?.type === "retry");
-    }).catch(() => undefined);
+      setStatusConversationId(conversationId);
+    }).catch(() => {
+      if (!cancelled) {
+        setBusy(false);
+        setStatusConversationId(conversationId);
+      }
+    });
 
     let refreshTimer: number | null = null;
     const scheduleMessagesRefresh = () => {
@@ -279,12 +457,12 @@ export function OpenCodeChat({ session, model, onModelChange }: OpenCodeChatProp
       switch (event.type) {
         case "message.updated":
           if (event.properties.info.sessionID !== conversationId) return;
-          setMessages((current) => upsertMessage(current, event.properties.info));
+           updateMessages(conversationId, (current) => upsertMessage(current, event.properties.info));
           scheduleMessagesRefresh();
           break;
         case "message.part.updated":
           if (event.properties.part.sessionID !== conversationId) return;
-          setMessages((current) => upsertPart(current, event.properties.part));
+           updateMessages(conversationId, (current) => upsertPart(current, event.properties.part));
           scheduleMessagesRefresh();
           break;
         case "message.part.removed":
@@ -304,6 +482,7 @@ export function OpenCodeChat({ session, model, onModelChange }: OpenCodeChatProp
           if (event.properties.sessionID === conversationId) {
             const isBusy = event.properties.status.type !== "idle";
             setBusy(isBusy);
+            setStatusConversationId(conversationId);
             if (!isBusy) setSending(false);
           }
           break;
@@ -311,12 +490,14 @@ export function OpenCodeChat({ session, model, onModelChange }: OpenCodeChatProp
           if (event.properties.sessionID !== conversationId) return;
           setBusy(false);
           setSending(false);
+          setStatusConversationId(conversationId);
           scheduleMessagesRefresh();
           break;
         case "session.error":
           if (event.properties.sessionID && event.properties.sessionID !== conversationId) return;
           setBusy(false);
           setSending(false);
+          setStatusConversationId(conversationId);
           if (event.properties.error) setError(formatOpenCodeError(event.properties.error));
           break;
         case "session.updated":
@@ -331,10 +512,15 @@ export function OpenCodeChat({ session, model, onModelChange }: OpenCodeChatProp
       }
     };
     return () => {
+      cancelled = true;
       eventSource.close();
       if (refreshTimer !== null) window.clearTimeout(refreshTimer);
     };
-  }, [base, conversationId, directory, loadDiffs, loadMessages, request]);
+  }, [base, conversationId, directory, loadDiffs, loadMessages, request, updateMessages]);
+
+  useEffect(() => {
+    if (conversationId && statusConversationId === conversationId && !busy && !sending) void drainQueue(conversationId);
+  }, [busy, conversationId, drainQueue, sending, statusConversationId]);
 
   useEffect(() => {
     const feed = feedRef.current;
@@ -358,34 +544,35 @@ export function OpenCodeChat({ session, model, onModelChange }: OpenCodeChatProp
   async function sendMessage(event: React.FormEvent) {
     event.preventDefault();
     const text = draft.trim();
-    if ((!text && attachments.length === 0) || !conversationId || sending || busy) return;
+    if ((!text && attachments.length === 0) || !conversationId) return;
     const chosenModel = modelParts(model);
     if (!chosenModel) {
       setError("Choose a model using provider/model format.");
       return;
     }
+    const prompt: QueuedPrompt = {
+      id: crypto.randomUUID(),
+      conversationId,
+      text,
+      attachments: [...attachments],
+      model,
+      agent
+    };
     setError("");
-    setSending(true);
-    setBusy(true);
-    try {
-      const fileParts = await Promise.all(attachments.map(async ({ file }) => ({
-        type: "file" as const,
-        mime: file.type || "application/octet-stream",
-        filename: file.name,
-        url: await readFileDataURL(file)
-      })));
-      const parts = [...fileParts, ...(text ? [{ type: "text" as const, text }] : [])];
-      await request<void>(`/session/${encodeURIComponent(conversationId)}/prompt_async`, {
-        method: "POST",
-        body: JSON.stringify({ model: chosenModel, agent, parts })
-      });
+    const hasEarlierQueuedPrompt = queueRef.current.some((item) => item.conversationId === conversationId);
+    if (busy || sending || statusConversationId !== conversationId || pausedQueuesRef.current.has(conversationId) || hasEarlierQueuedPrompt) {
+      replaceQueue((current) => [...current, prompt]);
       setDraft("");
       setAttachments([]);
-      await loadMessages(conversationId);
+      return;
+    }
+    setDraft("");
+    setAttachments([]);
+    try {
+      await submitPrompt(prompt);
     } catch (sendError) {
       setDraft(text);
-      setBusy(false);
-      setSending(false);
+      setAttachments(prompt.attachments);
       setError(sendError instanceof Error ? sendError.message : String(sendError));
     }
   }
@@ -396,6 +583,7 @@ export function OpenCodeChat({ session, model, onModelChange }: OpenCodeChatProp
       await request<boolean>(`/session/${encodeURIComponent(conversationId)}/abort`, { method: "POST" });
       setBusy(false);
       setSending(false);
+      setQueuePaused(conversationId, true);
     } catch (abortError) {
       setError(abortError instanceof Error ? abortError.message : String(abortError));
     }
@@ -416,6 +604,10 @@ export function OpenCodeChat({ session, model, onModelChange }: OpenCodeChatProp
       setRespondingPermission(null);
     }
   }
+
+  const activeQueue = queuedMessages.filter((item) => item.conversationId === conversationId);
+  const queuePaused = pausedQueueIds.includes(conversationId);
+  const queueNeedsAttachments = activeQueue[0]?.missingAttachmentNames?.length;
 
   return (
     <div className="opencode-chat">
@@ -449,6 +641,15 @@ export function OpenCodeChat({ session, model, onModelChange }: OpenCodeChatProp
         {loadingMessages && messages.length === 0 && <div className="oc-chat-empty"><span className="loader" /><p>Loading conversation…</p></div>}
         {!loadingMessages && messages.length === 0 && <div className="oc-chat-empty"><span className="oc-empty-spark">✳</span><strong>What should we work on?</strong><p>Describe a change, ask a question, or have the agent explore the project.</p></div>}
         {messages.map((message) => <OpenCodeMessageView key={message.info.id} message={message} />)}
+        {activeQueue.length > 0 && <section className="oc-queue-list" aria-label="Queued messages">
+          <div className="oc-queue-heading"><strong>{activeQueue.length} queued {activeQueue.length === 1 ? "message" : "messages"}</strong>{queuePaused && !queueNeedsAttachments && <button type="button" disabled={busy || sending} onClick={() => { setQueuePaused(conversationId, false); void drainQueue(conversationId); }}>Resume queue</button>}</div>
+          {queueNeedsAttachments && <p className="oc-queue-note">Reattach {activeQueue[0].missingAttachmentNames?.join(", ")} or remove this message to continue the queue.</p>}
+          {activeQueue.map((item, index) => <div className="oc-queued-message" key={item.id}>
+            <span className="oc-queue-position">{index + 1}</span>
+            <p>{item.text || item.attachments.map(({ file }) => file.name).join(", ") || item.missingAttachmentNames?.join(", ")}</p>
+            <button type="button" title="Remove queued message" aria-label="Remove queued message" onClick={() => replaceQueue((current) => current.filter((queued) => queued.id !== item.id))}>×</button>
+          </div>)}
+        </section>}
         {pendingPermissions.map((permission) => <div className="oc-permission-card" key={permission.id}>
           <div className="oc-permission-heading"><span className="oc-permission-icon">!</span><div><strong>Permission required</strong><small>{permission.title || permission.type}</small></div></div>
           <p>{permissionDetail(permission)}</p>
@@ -490,7 +691,7 @@ export function OpenCodeChat({ session, model, onModelChange }: OpenCodeChatProp
           <div className="oc-composer-actions">
             {busy && <button type="button" className="oc-stop-button" onClick={() => void stopGeneration()}>Stop</button>}
             <span className="oc-composer-hint">Enter to send · Shift+Enter for newline</span>
-            <button type="submit" className="oc-send-button" disabled={(!draft.trim() && attachments.length === 0) || !conversationId || busy}>{sending ? "Sending…" : "Send"}<span>↑</span></button>
+            <button type="submit" className="oc-send-button" disabled={(!draft.trim() && attachments.length === 0) || !conversationId || statusConversationId !== conversationId}>{busy || sending ? "Queue" : "Send"}<span>↑</span></button>
           </div>
         </div>
       </form>
