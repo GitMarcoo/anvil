@@ -147,7 +147,11 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		title, err := openCodeSessionTitle(r.Context(), session.Sandbox.WebURL, session.WorkspacePath)
-		if err != nil || title == "" || title == session.Title {
+		if err != nil {
+			s.logger.Warn("resolve opencode session title", "session_id", session.ID, "error", err)
+			continue
+		}
+		if title == "" || title == session.Title {
 			continue
 		}
 		session.Title = title
@@ -174,27 +178,11 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "create session id")
 		return
 	}
-	session := &Session{ID: id, Status: "creating", Mode: sessionMode(req.Mode), Agent: req.Agent, Title: sessionOverview(req.RepositoryURL), RepositoryURL: req.RepositoryURL, CreatedAt: time.Now().UTC(), Sandbox: sandboxInfo(id, req.PublishPorts)}
+	// Leave the title empty until OpenCode has enough activity to generate a useful one.
+	session := &Session{ID: id, Status: "creating", Mode: sessionMode(req.Mode), Agent: req.Agent, RepositoryURL: req.RepositoryURL, CreatedAt: time.Now().UTC(), Sandbox: sandboxInfo(id, req.PublishPorts)}
 	s.setSession(session)
 	go s.runSessionCreate(id, req)
 	writeJSON(w, http.StatusAccepted, session)
-}
-
-func sessionOverview(repositoryURL string) string {
-	path := strings.TrimSpace(repositoryURL)
-	if at := strings.LastIndex(path, "@"); at >= 0 {
-		path = path[at+1:]
-	}
-	path = strings.TrimPrefix(path, "https://")
-	path = strings.TrimPrefix(path, "http://")
-	path = strings.TrimPrefix(path, "ssh://")
-	path = strings.TrimPrefix(path, "git://")
-	path = strings.Trim(path, "/")
-	path = strings.TrimSuffix(path, ".git")
-	if path == "" {
-		return "Interactive coding session"
-	}
-	return "Interactive coding session for " + path
 }
 
 func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {

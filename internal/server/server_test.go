@@ -60,15 +60,6 @@ func TestCreateAndGetTask(t *testing.T) {
 	}
 }
 
-func TestSessionOverview(t *testing.T) {
-	if got := sessionOverview("ssh://git@git.example.com:2222/owner/repo.git"); got != "Interactive coding session for git.example.com:2222/owner/repo" {
-		t.Fatalf("sessionOverview = %q", got)
-	}
-	if got := sessionOverview(""); got != "Interactive coding session" {
-		t.Fatalf("empty sessionOverview = %q", got)
-	}
-}
-
 func TestConfigAndOpenAPI(t *testing.T) {
 	t.Setenv("ANVIL_MODEL", "opencode/gpt-5.6-luna")
 	t.Setenv("ANVIL_SMALL_MODEL", "opencode/deepseek-v4-flash-free")
@@ -86,6 +77,22 @@ func TestConfigAndOpenAPI(t *testing.T) {
 		if path == "/config" && !strings.Contains(w.Body.String(), `"defaultSmallModel":"opencode/deepseek-v4-flash-free"`) {
 			t.Fatalf("config missing small model: %s", w.Body.String())
 		}
+	}
+}
+
+func TestRootRedirectsToUI(t *testing.T) {
+	srv := New(func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error { return nil }, slog.Default(), "")
+	srv.SetUIDir("/tmp/anvil-ui")
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+
+	if w.Code != http.StatusFound {
+		t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
+	}
+	if got := w.Header().Get("Location"); got != "/ui/" {
+		t.Fatalf("Location = %q", got)
 	}
 }
 
@@ -217,7 +224,7 @@ func TestCreateGetAndDeleteSession(t *testing.T) {
 	if err := json.NewDecoder(w.Body).Decode(&created); err != nil {
 		t.Fatal(err)
 	}
-	if created.ID == "" || created.Sandbox == nil || created.Sandbox.Name == "" {
+	if created.ID == "" || created.Title != "" || created.Sandbox == nil || created.Sandbox.Name == "" {
 		t.Fatalf("created = %+v", created)
 	}
 
