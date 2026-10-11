@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"anvil/internal/config"
 	"anvil/internal/forge"
@@ -145,12 +146,28 @@ func stopSessionSandbox(ctx context.Context, session *server.Session, logger *sl
 
 func markOpenCodeWebSessionsStoppedOnStartup(srv *server.Server) {
 	for _, session := range srv.SessionsSnapshot() {
-		if session.Status != "running" || (session.Mode != "opencode-web" && session.Mode != "terminal") || session.WorkspacePath == "" {
+		if session.Mode != "opencode-web" && session.Mode != "terminal" {
+			continue
+		}
+		if session.Status == "creating" {
+			srv.UpdateSession(session.ID, func(current *server.Session) {
+				current.Status = "failed"
+				current.Error = "session creation interrupted by Anvil restart; delete it and start a new session"
+				current.EndedAt = time.Now().UTC()
+			})
+			continue
+		}
+		if (session.Status != "running" && session.Status != "restoring") || session.WorkspacePath == "" {
 			continue
 		}
 		srv.UpdateSession(session.ID, func(current *server.Session) {
 			current.Status = "stopped"
-			current.Error = "stopped after Anvil restart; click Restart to resume"
+			if session.Status == "restoring" {
+				current.Error = "session restore interrupted by Anvil restart; click Restart to resume"
+			} else {
+				current.Error = "stopped after Anvil restart; click Restart to resume"
+			}
+			current.EndedAt = time.Now().UTC()
 			if current.Sandbox != nil {
 				current.Sandbox.WebURL = ""
 				current.Sandbox.OpenCodeSessionID = ""

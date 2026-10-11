@@ -79,6 +79,43 @@ func TestIsMissingSandboxRuntimeUsesCLIOutput(t *testing.T) {
 	}
 }
 
+func TestMarkOpenCodeWebSessionsStoppedOnStartup(t *testing.T) {
+	workspacePath := t.TempDir()
+	sessions := []*server.Session{
+		{ID: "running", Status: "running", Mode: "opencode-web", WorkspacePath: workspacePath},
+		{ID: "restoring", Status: "restoring", Mode: "opencode-web", WorkspacePath: workspacePath},
+		{ID: "creating", Status: "creating", Mode: "terminal"},
+	}
+	srv := server.NewWithSessions(nil, nil, nil, nil, "")
+	if err := srv.LoadSessions(context.Background(), startupSessionStore{sessions: sessions}); err != nil {
+		t.Fatal(err)
+	}
+	markOpenCodeWebSessionsStoppedOnStartup(srv)
+	got := map[string]*server.Session{}
+	for _, session := range srv.SessionsSnapshot() {
+		got[session.ID] = session
+	}
+	if got["running"].Status != "stopped" || got["running"].Error != "stopped after Anvil restart; click Restart to resume" {
+		t.Fatalf("running session recovery = %+v", got["running"])
+	}
+	if got["restoring"].Status != "stopped" || !strings.Contains(got["restoring"].Error, "restore interrupted") {
+		t.Fatalf("restoring session recovery = %+v", got["restoring"])
+	}
+	if got["creating"].Status != "failed" || !strings.Contains(got["creating"].Error, "creation interrupted") {
+		t.Fatalf("creating session recovery = %+v", got["creating"])
+	}
+}
+
+type startupSessionStore struct {
+	sessions []*server.Session
+}
+
+func (s startupSessionStore) LoadSessions(context.Context) ([]*server.Session, error) {
+	return s.sessions, nil
+}
+
+func (startupSessionStore) SaveSession(context.Context, *server.Session) error { return nil }
+
 func TestPreservesWorkspaceWhenPushFails(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
