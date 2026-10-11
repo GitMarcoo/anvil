@@ -197,6 +197,46 @@ func TestCancelTask(t *testing.T) {
 	default:
 		t.Fatal("task context was not cancelled")
 	}
+	srv.mu.RLock()
+	events := append([]TaskEvent(nil), srv.taskEventLog["task-1"]...)
+	srv.mu.RUnlock()
+	if len(events) != 1 || events[0].Type != "task.cancellation_requested" {
+		t.Fatalf("cancellation event log = %+v", events)
+	}
+}
+
+func TestCancelledQueuedTaskDoesNotWaitForRunner(t *testing.T) {
+	executed := false
+	srv := New(func(context.Context, config.RunConfig, *slog.Logger) error {
+		executed = true
+		return nil
+	}, slog.Default(), "")
+	srv.runs <- struct{}{}
+	srv.setTask(&Task{ID: "queued-task", Status: "queued", Phase: "queued"})
+	ctx, cancel := context.WithCancel(context.Background())
+	srv.mu.Lock()
+	srv.taskCancels["queued-task"] = cancel
+	srv.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		srv.runTask(ctx, "queued-task", config.RunConfig{})
+		close(done)
+	}()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("cancelled queued task waited for the active runner")
+	}
+	if executed {
+		t.Fatal("cancelled queued task still executed")
+	}
+	if task := srv.taskSnapshot("queued-task"); task.Status != "cancelled" || task.Phase != "cancelled" {
+		t.Fatalf("queued task after cancellation = %+v", task)
+	}
+	if len(srv.runs) != 1 {
+		t.Fatalf("active runner slot count = %d, want 1", len(srv.runs))
+	}
 }
 
 func TestCreateGetAndDeleteSession(t *testing.T) {
@@ -264,6 +304,70 @@ func TestCreateGetAndDeleteSession(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("session remover was not called")
+	}
+}
+
+func TestDeletingWhileSessionCreatesCleansLateWorkspace(t *testing.T) {
+	creating := make(chan struct{})
+	releaseCreate := make(chan struct{})
+	removedWorkspace := make(chan string, 2)
+	srv := NewWithSessions(
+		nil,
+		func(_ context.Context, req CreateSessionRequest, id string, _ *slog.Logger) (*Session, error) {
+			close(creating)
+			<-releaseCreate
+			return &Session{ID: id, Status: "running", Mode: "opencode-web", RepositoryURL: req.RepositoryURL, WorkspacePath: "/workspaces/anvil-" + id + "/repo", Sandbox: sandboxInfo(id, req.PublishPorts)}, nil
+		},
+		func(_ context.Context, session *Session, _ *slog.Logger) error {
+			removedWorkspace <- session.WorkspacePath
+			return nil
+		},
+		slog.Default(),
+		"",
+	)
+
+	createRequest := httptest.NewRequest(http.MethodPost, "/sessions", strings.NewReader(`{"repo":"https://forgejo.example.com/owner/repo.git","mode":"opencode-web"}`))
+	createResponse := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(createResponse, createRequest)
+	if createResponse.Code != http.StatusAccepted {
+		t.Fatalf("create status = %d body = %s", createResponse.Code, createResponse.Body.String())
+	}
+	var created Session
+	if err := json.NewDecoder(createResponse.Body).Decode(&created); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-creating:
+	case <-time.After(time.Second):
+		t.Fatal("session creator did not start")
+	}
+
+	deleteRequest := httptest.NewRequest(http.MethodDelete, "/sessions/"+created.ID, nil)
+	deleteResponse := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(deleteResponse, deleteRequest)
+	if deleteResponse.Code != http.StatusOK {
+		t.Fatalf("delete status = %d body = %s", deleteResponse.Code, deleteResponse.Body.String())
+	}
+	close(releaseCreate)
+
+	deadline := time.After(time.Second)
+	for {
+		select {
+		case path := <-removedWorkspace:
+			if path != "" {
+				if path != "/workspaces/anvil-"+created.ID+"/repo" {
+					t.Fatalf("late workspace removed = %q", path)
+				}
+				for _, session := range srv.SessionsSnapshot() {
+					if session.ID == created.ID && session.Status != "deleted" {
+						t.Fatalf("deleted session status = %q", session.Status)
+					}
+				}
+				return
+			}
+		case <-deadline:
+			t.Fatal("workspace created after deletion was not cleaned up")
+		}
 	}
 }
 

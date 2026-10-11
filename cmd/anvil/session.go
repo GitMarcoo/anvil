@@ -180,6 +180,9 @@ func restoreOpenCodeWebSession(ctx context.Context, srv *server.Server, session 
 	if err := workspace.EnsureAgentInstructions(session.WorkspacePath); err != nil {
 		logger.Warn("prepare agent instructions", "error", err)
 		srv.UpdateSession(session.ID, func(current *server.Session) {
+			if current.Status == "deleted" {
+				return
+			}
 			current.Status = "stale"
 			current.Error = "prepare agent instructions: " + err.Error()
 		})
@@ -207,13 +210,28 @@ func restoreOpenCodeWebSession(ctx context.Context, srv *server.Server, session 
 	}
 	if err != nil {
 		logger.Warn("restore opencode web", "error", err)
+		deleted := false
 		srv.UpdateSession(session.ID, func(current *server.Session) {
+			if current.Status == "deleted" {
+				deleted = true
+				return
+			}
 			current.Status = "stale"
 			current.Error = "restore opencode web: " + err.Error()
 		})
+		if deleted {
+			if removeErr := sbx.Remove(ctx, session.ID); removeErr != nil {
+				logger.Warn("remove sandbox after concurrent delete", "error", removeErr)
+			}
+		}
 		return
 	}
+	deleted := false
 	srv.UpdateSession(session.ID, func(current *server.Session) {
+		if current.Status == "deleted" {
+			deleted = true
+			return
+		}
 		current.Status = "running"
 		current.Error = ""
 		if current.Sandbox == nil {
@@ -221,12 +239,20 @@ func restoreOpenCodeWebSession(ctx context.Context, srv *server.Server, session 
 		}
 		current.Sandbox.WebURL = "http://localhost:" + hostPort
 	})
+	if deleted {
+		if removeErr := sbx.Remove(ctx, session.ID); removeErr != nil {
+			logger.Warn("remove sandbox after concurrent delete", "error", removeErr)
+		}
+	}
 }
 
 func restoreTerminalSession(ctx context.Context, srv *server.Server, session *server.Session, logger *slog.Logger) {
 	if err := workspace.EnsureAgentInstructions(session.WorkspacePath); err != nil {
 		logger.Warn("prepare agent instructions", "error", err)
 		srv.UpdateSession(session.ID, func(current *server.Session) {
+			if current.Status == "deleted" {
+				return
+			}
 			current.Status = "stale"
 			current.Error = "prepare agent instructions: " + err.Error()
 		})
@@ -244,13 +270,36 @@ func restoreTerminalSession(ctx context.Context, srv *server.Server, session *se
 	}
 	if err := sbx.CreateSession(ctx, sandbox.SessionSpec{ID: session.ID, Agent: session.Agent, Template: sessionTemplate(os.Getenv("ANVIL_TEMPLATE"), session.Agent), WorkspacePath: session.WorkspacePath, PublishPorts: ports}); err != nil {
 		logger.Warn("restore terminal", "error", err)
+		deleted := false
 		srv.UpdateSession(session.ID, func(current *server.Session) {
+			if current.Status == "deleted" {
+				deleted = true
+				return
+			}
 			current.Status = "stale"
 			current.Error = "restore terminal: " + err.Error()
 		})
+		if deleted {
+			if removeErr := sbx.Remove(ctx, session.ID); removeErr != nil {
+				logger.Warn("remove sandbox after concurrent delete", "error", removeErr)
+			}
+		}
 		return
 	}
-	srv.UpdateSession(session.ID, func(current *server.Session) { current.Status = "running"; current.Error = "" })
+	deleted := false
+	srv.UpdateSession(session.ID, func(current *server.Session) {
+		if current.Status == "deleted" {
+			deleted = true
+			return
+		}
+		current.Status = "running"
+		current.Error = ""
+	})
+	if deleted {
+		if removeErr := sbx.Remove(ctx, session.ID); removeErr != nil {
+			logger.Warn("remove sandbox after concurrent delete", "error", removeErr)
+		}
+	}
 }
 
 func recreateOpenCodeWebSandbox(ctx context.Context, sbx *sandbox.SBX, session *server.Session) error {

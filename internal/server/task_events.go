@@ -9,10 +9,15 @@ import (
 
 func (s *Server) emitTaskEvent(id string, eventType string, status string, phase string, message string, eventErr error) {
 	s.mu.Lock()
+	event, watchers := s.appendTaskEventLocked(id, eventType, status, phase, message, eventErr)
+	s.mu.Unlock()
+	s.deliverTaskEvent(event, watchers)
+}
+
+func (s *Server) appendTaskEventLocked(id string, eventType string, status string, phase string, message string, eventErr error) (TaskEvent, []chan TaskEvent) {
 	task := s.tasks[id]
 	if task == nil {
-		s.mu.Unlock()
-		return
+		return TaskEvent{}, nil
 	}
 	event := TaskEvent{
 		Type:       eventType,
@@ -31,7 +36,13 @@ func (s *Server) emitTaskEvent(id string, eventType string, status string, phase
 	for watcher := range s.taskWatchers[id] {
 		watchers = append(watchers, watcher)
 	}
-	s.mu.Unlock()
+	return event, watchers
+}
+
+func (s *Server) deliverTaskEvent(event TaskEvent, watchers []chan TaskEvent) {
+	if event.Type == "" {
+		return
+	}
 	for _, watcher := range watchers {
 		select {
 		case watcher <- event:

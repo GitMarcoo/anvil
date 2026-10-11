@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -10,6 +12,11 @@ import (
 	"time"
 
 	taskpkg "anvil/internal/task"
+)
+
+const (
+	sessionCreateTimeout  = 30 * time.Minute
+	sessionRestoreTimeout = 10 * time.Minute
 )
 
 func (s *Server) publishSession(w http.ResponseWriter, r *http.Request) {
@@ -103,6 +110,9 @@ func (s *Server) stopSession(w http.ResponseWriter, r *http.Request) {
 	}
 	endedAt := time.Now().UTC()
 	s.updateSession(id, func(session *Session) {
+		if session.Status == "deleted" {
+			return
+		}
 		session.Status = "stopped"
 		session.Error = ""
 		session.EndedAt = endedAt
@@ -161,11 +171,24 @@ func (s *Server) restartSession(w http.ResponseWriter, r *http.Request) {
 	responseSession := *session
 	responseSession.Status = "restoring"
 	responseSession.Error = ""
+	started := false
 	s.updateSession(id, func(session *Session) {
+		if session.Status == "deleted" {
+			return
+		}
 		session.Status = "restoring"
 		session.Error = ""
+		started = true
 	})
-	go s.restarter(context.Background(), &restoreSession, s.logger.With("session_id", id))
+	if !started {
+		writeError(w, http.StatusConflict, "session was deleted before restart")
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), sessionRestoreTimeout)
+		defer cancel()
+		s.restarter(ctx, &restoreSession, s.logger.With("session_id", id))
+	}()
 	writeJSON(w, http.StatusAccepted, &responseSession)
 }
 
@@ -222,48 +245,42 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 	}
 	// Leave the title empty until OpenCode has enough activity to generate a useful one.
 	session := &Session{ID: id, Status: "creating", Mode: sessionMode(req.Mode), Agent: req.Agent, Model: req.Model, RepositoryURL: req.RepositoryURL, CreatedAt: time.Now().UTC(), Sandbox: sandboxInfo(id, req.PublishPorts)}
+	accepted := cloneSession(session)
 	s.setSession(session)
 	go s.runSessionCreate(id, req)
-	writeJSON(w, http.StatusAccepted, session)
+	writeJSON(w, http.StatusAccepted, accepted)
 }
 
 func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	s.mu.RLock()
-	session := s.sessions[id]
-	s.mu.RUnlock()
+	session := s.sessionSnapshot(id)
 	if session == nil {
 		writeError(w, http.StatusNotFound, "session not found")
 		return
 	}
-	copy := *session
-	if session.Sandbox != nil {
-		sandbox := *session.Sandbox
-		copy.Sandbox = &sandbox
-	}
-	populateSessionUsage(r.Context(), []*Session{&copy})
-	writeJSON(w, http.StatusOK, &copy)
+	populateSessionUsage(r.Context(), []*Session{session})
+	writeJSON(w, http.StatusOK, session)
 }
 
 func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	s.mu.RLock()
-	session := s.sessions[id]
-	s.mu.RUnlock()
+	session := s.sessionSnapshot(id)
 	if session == nil {
 		writeError(w, http.StatusNotFound, "session not found")
 		return
 	}
+	endedAt := time.Now().UTC()
 	s.updateSession(id, func(session *Session) {
+		if session.Status == "deleted" {
+			return
+		}
 		session.Status = "deleted"
-		session.EndedAt = time.Now().UTC()
+		session.EndedAt = endedAt
 	})
+	session.Status = "deleted"
+	session.EndedAt = endedAt
 	if s.remover != nil {
 		sessionCopy := *session
-		if session.Sandbox != nil {
-			sandboxCopy := *session.Sandbox
-			sessionCopy.Sandbox = &sandboxCopy
-		}
 		go func() {
 			if err := s.remover(context.Background(), &sessionCopy, s.logger.With("session_id", id)); err != nil {
 				s.logger.Warn("delete session cleanup", "session_id", id, "error", err)
@@ -311,11 +328,34 @@ func recoverSessionWorkspace(id string) string {
 }
 
 func (s *Server) runSessionCreate(id string, req CreateSessionRequest) {
-	s.runs <- struct{}{}
+	ctx, cancel := context.WithTimeout(context.Background(), sessionCreateTimeout)
+	defer cancel()
+	select {
+	case s.runs <- struct{}{}:
+	case <-ctx.Done():
+		err := fmt.Errorf("session creation timed out waiting for an available runner after %s", sessionCreateTimeout)
+		s.updateSession(id, func(current *Session) {
+			if current.Status != "deleted" {
+				current.Status = "failed"
+				current.Error = err.Error()
+				current.EndedAt = time.Now().UTC()
+			}
+		})
+		s.logger.Error("session create timed out in queue", "session_id", id, "error", err)
+		return
+	}
 	defer func() { <-s.runs }()
 
-	session, err := s.creator(context.Background(), req, id, s.logger.With("session_id", id))
+	session, err := s.creator(ctx, req, id, s.logger.With("session_id", id))
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		err = fmt.Errorf("session creation timed out after %s: %w", sessionCreateTimeout, ctx.Err())
+	}
+	deleted := false
 	s.updateSession(id, func(current *Session) {
+		if current.Status == "deleted" {
+			deleted = true
+			return
+		}
 		if err != nil {
 			current.Status = "failed"
 			current.Error = err.Error()
@@ -340,6 +380,11 @@ func (s *Server) runSessionCreate(id string, req CreateSessionRequest) {
 		current.Model = session.Model
 		current.Sandbox = session.Sandbox
 	})
+	if deleted && session != nil && s.remover != nil {
+		if cleanupErr := s.remover(context.Background(), session, s.logger.With("session_id", id)); cleanupErr != nil {
+			s.logger.Warn("clean up session created after deletion", "session_id", id, "error", cleanupErr)
+		}
+	}
 	if err != nil {
 		s.logger.Error("session create failed", "session_id", id, "error", err)
 	}

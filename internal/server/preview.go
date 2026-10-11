@@ -232,7 +232,9 @@ func (s *Server) publishedHostPorts(ctx context.Context, session *Session) (map[
 	if name == "" {
 		name = "anvil-" + session.ID
 	}
-	cmd := exec.CommandContext(ctx, "sbx", "ports", name)
+	portsCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(portsCtx, "sbx", "ports", name)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return nil, fmt.Errorf("list docker sandbox ports: %w: %s", err, strings.TrimSpace(string(output)))

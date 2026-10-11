@@ -295,17 +295,58 @@ func (s *Server) SetUIDir(dir string) {
 	s.uiDir = strings.TrimSpace(dir)
 }
 
+func cloneSession(session *Session) *Session {
+	if session == nil {
+		return nil
+	}
+	copy := *session
+	if session.Sandbox != nil {
+		sandbox := *session.Sandbox
+		copy.Sandbox = &sandbox
+	}
+	return &copy
+}
+
+func cloneTask(task *Task) *Task {
+	if task == nil {
+		return nil
+	}
+	copy := *task
+	if task.Sandbox != nil {
+		sandbox := *task.Sandbox
+		copy.Sandbox = &sandbox
+	}
+	return &copy
+}
+
+func (s *Server) sessionSnapshot(id string) *Session {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return cloneSession(s.sessions[id])
+}
+
+func (s *Server) taskSnapshot(id string) *Task {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return cloneTask(s.tasks[id])
+}
+
+func (s *Server) tasksSnapshot() []*Task {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	tasks := make([]*Task, 0, len(s.tasks))
+	for _, task := range s.tasks {
+		tasks = append(tasks, cloneTask(task))
+	}
+	return tasks
+}
+
 func (s *Server) SessionsSnapshot() []*Session {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	sessions := make([]*Session, 0, len(s.sessions))
 	for _, session := range s.sessions {
-		copy := *session
-		if session.Sandbox != nil {
-			sandbox := *session.Sandbox
-			copy.Sandbox = &sandbox
-		}
-		sessions = append(sessions, &copy)
+		sessions = append(sessions, cloneSession(session))
 	}
 	return sessions
 }

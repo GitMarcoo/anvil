@@ -13,13 +13,7 @@ import (
 )
 
 func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
-	s.mu.RLock()
-	tasks := make([]*Task, 0, len(s.tasks))
-	for _, task := range s.tasks {
-		tasks = append(tasks, task)
-	}
-	s.mu.RUnlock()
-	writeJSON(w, http.StatusOK, map[string]any{"tasks": tasks})
+	writeJSON(w, http.StatusOK, map[string]any{"tasks": s.tasksSnapshot()})
 }
 
 func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
@@ -70,6 +64,7 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	if cfg.KeepSandbox {
 		task.Sandbox = sandboxInfo(id, cfg.PublishPorts)
 	}
+	accepted := cloneTask(task)
 	s.setTask(task)
 	s.emitTaskEvent(id, "task.queued", "queued", "queued", "Task accepted", nil)
 	taskCtx, cancel := context.WithCancel(context.Background())
@@ -77,14 +72,12 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	s.taskCancels[id] = cancel
 	s.mu.Unlock()
 	go s.runTask(taskCtx, id, cfg)
-	writeJSON(w, http.StatusAccepted, task)
+	writeJSON(w, http.StatusAccepted, accepted)
 }
 
 func (s *Server) getTask(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	s.mu.RLock()
-	task := s.tasks[id]
-	s.mu.RUnlock()
+	task := s.taskSnapshot(id)
 	if task == nil {
 		writeError(w, http.StatusNotFound, "task not found")
 		return
@@ -93,7 +86,29 @@ func (s *Server) getTask(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) runTask(ctx context.Context, id string, cfg config.RunConfig) {
-	s.runs <- struct{}{}
+	finishQueuedCancellation := func(reason error) {
+		s.updateTask(id, func(task *Task) {
+			task.Status = "cancelled"
+			task.Phase = "cancelled"
+			task.Message = "Task cancelled"
+			task.EndedAt = time.Now().UTC()
+		})
+		s.emitTaskEvent(id, "task.cancelled", "cancelled", "cancelled", "Task cancelled", reason)
+		s.mu.Lock()
+		delete(s.taskCancels, id)
+		s.mu.Unlock()
+	}
+	select {
+	case s.runs <- struct{}{}:
+	case <-ctx.Done():
+		finishQueuedCancellation(ctx.Err())
+		return
+	}
+	if err := ctx.Err(); err != nil {
+		<-s.runs
+		finishQueuedCancellation(err)
+		return
+	}
 	defer func() {
 		<-s.runs
 		s.mu.Lock()
@@ -141,27 +156,31 @@ func (s *Server) runTask(ctx context.Context, id string, cfg config.RunConfig) {
 
 func (s *Server) cancelTask(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	s.mu.RLock()
+	s.mu.Lock()
 	task := s.tasks[id]
 	cancel := s.taskCancels[id]
-	s.mu.RUnlock()
 	if task == nil {
+		s.mu.Unlock()
 		writeError(w, http.StatusNotFound, "task not found")
 		return
 	}
 	if task.Status != "queued" && task.Status != "running" {
+		s.mu.Unlock()
 		writeError(w, http.StatusConflict, "task is already finished")
 		return
 	}
+	task.Phase = "cancelling"
+	task.Message = "Cancellation requested"
+	status := task.Status
+	response := cloneTask(task)
+	event, watchers := s.appendTaskEventLocked(id, "task.cancellation_requested", status, "cancelling", "Cancellation requested", nil)
+	s.saveTaskLocked(task)
 	if cancel != nil {
 		cancel()
 	}
-	s.updateTask(id, func(task *Task) {
-		task.Phase = "cancelling"
-		task.Message = "Cancellation requested"
-	})
-	s.emitTaskEvent(id, "task.cancellation_requested", task.Status, "cancelling", "Cancellation requested", nil)
-	writeJSON(w, http.StatusAccepted, task)
+	s.mu.Unlock()
+	s.deliverTaskEvent(event, watchers)
+	writeJSON(w, http.StatusAccepted, response)
 }
 
 func (s *Server) setTask(task *Task) {

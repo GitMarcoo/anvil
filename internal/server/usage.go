@@ -36,9 +36,7 @@ type openCodeTokenCounts struct {
 
 func (s *Server) getSessionUsage(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	s.mu.RLock()
-	session := s.sessions[id]
-	s.mu.RUnlock()
+	session := s.sessionSnapshot(id)
 	if session == nil {
 		writeError(w, http.StatusNotFound, "session not found")
 		return

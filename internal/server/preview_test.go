@@ -1,8 +1,12 @@
 package server
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -64,5 +68,55 @@ func TestPreviewPortsReturnsEmptyWhenSandboxIsStopped(t *testing.T) {
 	srv.Handler().ServeHTTP(response, req)
 	if response.Code != http.StatusOK || response.Body.String() != "{\"ports\":[]}\n" {
 		t.Fatalf("status = %d body = %q", response.Code, response.Body.String())
+	}
+}
+
+func TestLocalPreviewDetectsAndProxiesApp(t *testing.T) {
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = fmt.Fprint(w, `<html><script src="/app.js"></script><body>Preview works</body></html>`)
+		case "/app.js":
+			w.Header().Set("Content-Type", "application/javascript")
+			_, _ = fmt.Fprint(w, `const previewWorks = true;`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer app.Close()
+
+	target, err := url.Parse(app.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binDir := t.TempDir()
+	sbxPath := filepath.Join(binDir, "sbx")
+	sbxScript := fmt.Sprintf("#!/bin/sh\nprintf '127.0.0.1:%s->5173/tcp\\n'\n", target.Port())
+	if err := os.WriteFile(sbxPath, []byte(sbxScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	srv := New(nil, nil, "")
+	srv.setSession(&Session{ID: "session-1", Status: "running", Sandbox: &Sandbox{Name: "anvil-session-1", PublishedPorts: []string{"5173"}}})
+	handler := srv.Handler()
+
+	portsResponse := httptest.NewRecorder()
+	handler.ServeHTTP(portsResponse, httptest.NewRequest(http.MethodGet, "/sessions/session-1/preview", nil))
+	if portsResponse.Code != http.StatusOK || !strings.Contains(portsResponse.Body.String(), `"ports":[5173]`) {
+		t.Fatalf("preview port status = %d body = %s", portsResponse.Code, portsResponse.Body.String())
+	}
+
+	pageResponse := httptest.NewRecorder()
+	handler.ServeHTTP(pageResponse, httptest.NewRequest(http.MethodGet, "/preview/session-1/5173/", nil))
+	if pageResponse.Code != http.StatusOK || !strings.Contains(pageResponse.Body.String(), "/preview/session-1/5173/app.js") || !strings.Contains(pageResponse.Body.String(), "Preview works") {
+		t.Fatalf("preview page status = %d body = %s", pageResponse.Code, pageResponse.Body.String())
+	}
+
+	assetResponse := httptest.NewRecorder()
+	handler.ServeHTTP(assetResponse, httptest.NewRequest(http.MethodGet, "/preview/session-1/5173/app.js", nil))
+	if assetResponse.Code != http.StatusOK || !strings.Contains(assetResponse.Body.String(), "previewWorks") {
+		t.Fatalf("preview asset status = %d body = %s", assetResponse.Code, assetResponse.Body.String())
 	}
 }

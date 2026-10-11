@@ -78,9 +78,7 @@ func openCodeRootProxyPaths() []string {
 
 func (s *Server) debugOpenCodeSession(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	s.mu.RLock()
-	session := s.sessions[id]
-	s.mu.RUnlock()
+	session := s.sessionSnapshot(id)
 	if session == nil || session.Sandbox == nil || session.Sandbox.WebURL == "" {
 		writeError(w, http.StatusNotFound, "opencode web session not found")
 		return
@@ -225,9 +223,7 @@ func (s *Server) proxyOpenCode(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) openCodeProjectSessionRoute(ctx context.Context, id string) string {
-	s.mu.RLock()
-	session := s.sessions[id]
-	s.mu.RUnlock()
+	session := s.sessionSnapshot(id)
 	if session == nil || session.WorkspacePath == "" {
 		return ""
 	}
@@ -293,9 +289,7 @@ func sessionTime(session openCodeSessionSummary) int64 {
 }
 
 func (s *Server) proxyOpenCodeWithID(w http.ResponseWriter, r *http.Request, id string, prefix string) {
-	s.mu.RLock()
-	session := s.sessions[id]
-	s.mu.RUnlock()
+	session := s.sessionSnapshot(id)
 	if session == nil || session.Sandbox == nil || session.Sandbox.WebURL == "" {
 		if prefix == "" {
 			clearOpenCodeSessionCookie(w)

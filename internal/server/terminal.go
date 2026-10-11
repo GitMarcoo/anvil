@@ -24,9 +24,7 @@ type terminalMessage struct {
 
 func (s *Server) terminal(ws *websocket.Conn) {
 	id := strings.TrimPrefix(ws.Request().URL.Path, "/terminal/")
-	s.mu.RLock()
-	session := s.sessions[id]
-	s.mu.RUnlock()
+	session := s.sessionSnapshot(id)
 	if session == nil || session.Sandbox == nil || session.WorkspacePath == "" {
 		_ = websocket.Message.Send(ws, "terminal session not found")
 		return

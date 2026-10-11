@@ -186,9 +186,17 @@ function App() {
   }, []);
 
   useEffect(() => {
-    void refresh();
-    const interval = window.setInterval(() => void refresh(), 4000);
-    return () => window.clearInterval(interval);
+    let cancelled = false;
+    let timer: number | undefined;
+    const poll = async () => {
+      await refresh();
+      if (!cancelled) timer = window.setTimeout(() => void poll(), 4000);
+    };
+    void poll();
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
   }, [apiToken]);
 
   useEffect(() => {
@@ -202,25 +210,28 @@ function App() {
       return;
     }
     let cancelled = false;
+    let timer: number | undefined;
     const loadPreviewPorts = async () => {
       try {
         const result = await request<{ ports: number[] }>(`/sessions/${activeSession.id}/preview`);
-        if (cancelled) return;
-        const orderedPorts = previewCandidates.filter((port) => result.ports.includes(port));
-        setPreviewPorts(orderedPorts);
-        setPreviewPort((current) => current && orderedPorts.includes(current) ? current : orderedPorts[0] || null);
+        if (!cancelled) {
+          const orderedPorts = previewCandidates.filter((port) => result.ports.includes(port));
+          setPreviewPorts(orderedPorts);
+          setPreviewPort((current) => current && orderedPorts.includes(current) ? current : orderedPorts[0] || null);
+        }
       } catch {
         if (!cancelled) {
           setPreviewPorts([]);
           setPreviewPort(null);
         }
+      } finally {
+        if (!cancelled) timer = window.setTimeout(() => void loadPreviewPorts(), 4000);
       }
     };
     void loadPreviewPorts();
-    const interval = window.setInterval(() => void loadPreviewPorts(), 4000);
     return () => {
       cancelled = true;
-      window.clearInterval(interval);
+      if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [activeSession?.id, activeSession?.status, apiToken, previewScanNonce]);
 

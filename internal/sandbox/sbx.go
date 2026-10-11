@@ -141,7 +141,10 @@ func (s *SBX) StartOpenCodeWeb(ctx context.Context, id string, workspacePath str
 	if port == "" {
 		port = "4096"
 	}
-	cmd := exec.CommandContext(ctx, "sbx", openCodeWebArgs(id, workspacePath, model, smallModel, port)...)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	cmd := exec.Command("sbx", openCodeWebArgs(id, workspacePath, model, smallModel, port)...)
 	cmd.Stdout = s.stdout
 	cmd.Stderr = s.stderr
 	if err := cmd.Start(); err != nil {
