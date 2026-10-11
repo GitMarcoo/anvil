@@ -51,11 +51,13 @@ func createSession(ctx context.Context, req server.CreateSessionRequest, id stri
 			}
 		}
 	}()
-
 	repositoryPath := workspace.RepositoryPath(workspacePath)
 	logger.Info("cloning session repository", "repo", gitpkg.RedactURL(req.RepositoryURL), "workspace", workspacePath)
 	if err := gitClient.Clone(ctx, req.RepositoryURL, repositoryPath); err != nil {
 		return nil, fmt.Errorf("clone repository: %w", err)
+	}
+	if err := workspace.EnsureAgentInstructions(repositoryPath); err != nil {
+		return nil, fmt.Errorf("prepare agent instructions: %w", err)
 	}
 	baseBranch := req.BaseBranch
 	if baseBranch == "" {
@@ -158,6 +160,14 @@ func markOpenCodeWebSessionsStoppedOnStartup(srv *server.Server) {
 }
 
 func restoreOpenCodeWebSession(ctx context.Context, srv *server.Server, session *server.Session, logger *slog.Logger) {
+	if err := workspace.EnsureAgentInstructions(session.WorkspacePath); err != nil {
+		logger.Warn("prepare agent instructions", "error", err)
+		srv.UpdateSession(session.ID, func(current *server.Session) {
+			current.Status = "stale"
+			current.Error = "prepare agent instructions: " + err.Error()
+		})
+		return
+	}
 	sbx := sandbox.NewSBX(os.Stdout, os.Stderr)
 	var hostPort string
 	var err error
@@ -199,6 +209,14 @@ func restoreOpenCodeWebSession(ctx context.Context, srv *server.Server, session 
 }
 
 func restoreTerminalSession(ctx context.Context, srv *server.Server, session *server.Session, logger *slog.Logger) {
+	if err := workspace.EnsureAgentInstructions(session.WorkspacePath); err != nil {
+		logger.Warn("prepare agent instructions", "error", err)
+		srv.UpdateSession(session.ID, func(current *server.Session) {
+			current.Status = "stale"
+			current.Error = "prepare agent instructions: " + err.Error()
+		})
+		return
+	}
 	sbx := sandbox.NewSBX(os.Stdout, os.Stderr)
 	if session.Status == "failed" {
 		if err := sbx.Remove(ctx, session.ID); err != nil {

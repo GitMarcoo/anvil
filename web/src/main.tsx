@@ -141,6 +141,8 @@ function App() {
   });
   const [previewPorts, setPreviewPorts] = useState<number[]>([]);
   const [previewPort, setPreviewPort] = useState<number | null>(null);
+  const [previewScanNonce, setPreviewScanNonce] = useState(0);
+  const [previewFrameRevision, setPreviewFrameRevision] = useState(0);
   const [repo, setRepo] = useState("");
   const [manualRepo, setManualRepo] = useState(false);
   const [taskPrompt, setTaskPrompt] = useState("Make a small useful change and run tests.");
@@ -220,7 +222,7 @@ function App() {
       cancelled = true;
       window.clearInterval(interval);
     };
-  }, [activeSession?.id, activeSession?.status, apiToken]);
+  }, [activeSession?.id, activeSession?.status, apiToken, previewScanNonce]);
 
   async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const headers = new Headers(init.headers);
@@ -602,9 +604,9 @@ function App() {
                     <div className="address-bar"><span className={`browser-dot${previewPort ? " online" : ""}`} />
                       {previewPort ? <select aria-label="Preview port" value={previewPort} onChange={(event) => setPreviewPort(Number(event.target.value))}>{previewPorts.map((port) => <option value={port} key={port}>localhost:{port}</option>)}</select> : <span className="preview-address-placeholder">Waiting for app…</span>}
                     </div>
-                    {previewPort && <><button className="preview-icon-button" type="button" title="Reload preview" aria-label="Reload preview" onClick={() => { const frame = document.querySelector<HTMLIFrameElement>(".preview-frame"); if (frame) frame.src = previewUrl(activeSession, previewPort); }}>↻</button><a className="preview-icon-button preview-external" href={previewUrl(activeSession, previewPort)} target="_blank" rel="noreferrer" title="Open preview in new tab" aria-label="Open preview in new tab">↗</a></>}
+                    {previewPort ? <><button className="preview-icon-button" type="button" title="Reload preview" aria-label="Reload preview" onClick={() => setPreviewFrameRevision((revision) => revision + 1)}>↻</button><a className="preview-icon-button preview-external" href={previewUrl(activeSession, previewPort)} target="_blank" rel="noreferrer" title="Open preview in new tab" aria-label="Open preview in new tab">↗</a></> : <button className="preview-icon-button" type="button" title="Check preview ports again" aria-label="Check preview ports again" onClick={() => setPreviewScanNonce((nonce) => nonce + 1)}>↻</button>}
                   </div>
-                  {previewPort ? <iframe key={`${activeSession.id}-${previewPort}`} className="preview-frame" title={`Application preview on port ${previewPort}`} src={previewUrl(activeSession, previewPort)} /> : (
+                  {previewPort ? <iframe key={`${activeSession.id}-${previewPort}-${previewFrameRevision}`} className="preview-frame" title={`Application preview on port ${previewPort}`} src={previewUrl(activeSession, previewPort)} /> : (
                     <div className="preview-empty"><span className="preview-empty-icon">▧</span><strong>Your app will appear here</strong><p>Start a dev server in the terminal and Anvil will pick it up automatically.</p><code>npm run dev -- --host 0.0.0.0</code><small>Watching ports 5173, 3000, 4173, 8080 and 8000</small><button type="button" onClick={() => setWorkspaceTab("terminal")}>Open terminal <span>→</span></button></div>
                   )}
                 </div>

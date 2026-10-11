@@ -2,6 +2,8 @@ package workspace
 
 import (
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -26,5 +28,25 @@ func TestCreateRejectsUnsafeTaskID(t *testing.T) {
 	m := NewManager(t.TempDir())
 	if _, err := m.Create("../bad"); err == nil {
 		t.Fatal("expected error")
+	}
+}
+
+func TestEnsureAgentInstructionsStaysOutsideRepository(t *testing.T) {
+	workspaceRoot := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(workspaceRoot, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureAgentInstructions(workspaceRoot); err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(filepath.Join(workspaceRoot, ".git", AgentInstructionsFilename))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(content), "0.0.0.0") || !strings.Contains(string(content), "5173") {
+		t.Fatal("agent instructions do not include preview guidance")
+	}
+	if _, err := os.Stat(filepath.Join(workspaceRoot, AgentInstructionsFilename)); !os.IsNotExist(err) {
+		t.Fatalf("instructions unexpectedly appear in cloned repo: %v", err)
 	}
 }

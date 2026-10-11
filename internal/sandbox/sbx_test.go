@@ -110,6 +110,19 @@ func TestOpenCodeConfigEnvUsesSeparateSmallModel(t *testing.T) {
 	}
 }
 
+func TestOpenCodeConfigEnvIncludesAnvilInstructions(t *testing.T) {
+	env := OpenCodeConfigEnv("openai/gpt-5.5", "", "/workspace/ANVIL_AGENT_INSTRUCTIONS.md")
+	var config struct {
+		Instructions []string `json:"instructions"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(env, "OPENCODE_CONFIG_CONTENT=")), &config); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(config.Instructions, []string{"/workspace/ANVIL_AGENT_INSTRUCTIONS.md"}) {
+		t.Fatalf("instructions = %#v", config.Instructions)
+	}
+}
+
 func TestOpenCodeConfigEnvEmpty(t *testing.T) {
 	if got := openCodeConfigEnv("", ""); got != "OPENCODE_CONFIG_CONTENT={}" {
 		t.Fatalf("env = %q", got)

@@ -83,7 +83,7 @@ func previewPortResponds(ctx context.Context, hostPort string) bool {
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-	return resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusInternalServerError
+	return resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusBadGateway
 }
 
 func (s *Server) proxyPreview(w http.ResponseWriter, r *http.Request) {

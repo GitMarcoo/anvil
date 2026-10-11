@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"io"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"anvil/internal/sandbox"
+	"anvil/internal/workspace"
 
 	"github.com/creack/pty"
 	"golang.org/x/net/websocket"
@@ -38,8 +40,9 @@ func (s *Server) terminal(ws *websocket.Conn) {
 		startCommand = "if command -v bash >/dev/null 2>&1; then exec bash -l; else exec sh -l; fi"
 	}
 	args := []string{"exec"}
-	if !shellMode && agent == "opencode" && session.Model != "" {
-		args = append(args, "--env", sandbox.OpenCodeConfigEnv(session.Model, ""))
+	if !shellMode && agent == "opencode" {
+		instructionsPath := filepath.Join(session.WorkspacePath, ".git", workspace.AgentInstructionsFilename)
+		args = append(args, "--env", sandbox.OpenCodeConfigEnv(session.Model, "", instructionsPath))
 		if apiKey := sandbox.ConfiguredOpenAIAPIKey(); apiKey != "" {
 			args = append(args, "--env", "OPENAI_API_KEY="+apiKey)
 		}

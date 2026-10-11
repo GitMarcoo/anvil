@@ -10,9 +10,12 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
+
+	"anvil/internal/workspace"
 )
 
 const sbxOpenCodeAgent = "opencode"
@@ -149,27 +152,36 @@ func (s *SBX) WaitForOpenCodeWeb(ctx context.Context, webURL string) error {
 }
 
 func openCodeWebArgs(id string, workspacePath string, model string, smallModel string, port string) []string {
+	instructionsPath := filepath.Join(workspacePath, ".git", workspace.AgentInstructionsFilename)
 	return []string{
-		"exec", "--env", openCodeConfigEnv(model, smallModel), "--env", "OPENAI_API_KEY=" + configuredOpenAIAPIKey(), Name(id), "--",
+		"exec", "--env", openCodeConfigEnvWithInstructions(model, smallModel, []string{instructionsPath}), "--env", "OPENAI_API_KEY=" + configuredOpenAIAPIKey(), Name(id), "--",
 		"sh", "-lc", "cd " + shellQuote(workspacePath) + " && exec opencode web --hostname 0.0.0.0 --port " + shellQuote(port),
 	}
 }
 
 func openCodeConfigEnv(model string, smallModel string) string {
+	return openCodeConfigEnvWithInstructions(model, smallModel, nil)
+}
+
+func openCodeConfigEnvWithInstructions(model string, smallModel string, instructions []string) string {
 	model = strings.TrimSpace(model)
 	smallModel = strings.TrimSpace(smallModel)
-	if model == "" && smallModel == "" {
+	if model == "" && smallModel == "" && len(instructions) == 0 {
 		return "OPENCODE_CONFIG_CONTENT={}"
 	}
-	content, err := json.Marshal(openCodeConfig(model, smallModel))
+	config := openCodeConfig(model, smallModel)
+	if len(instructions) > 0 {
+		config["instructions"] = instructions
+	}
+	content, err := json.Marshal(config)
 	if err != nil {
 		return "OPENCODE_CONFIG_CONTENT={}"
 	}
 	return "OPENCODE_CONFIG_CONTENT=" + string(content)
 }
 
-func OpenCodeConfigEnv(model string, smallModel string) string {
-	return openCodeConfigEnv(model, smallModel)
+func OpenCodeConfigEnv(model string, smallModel string, instructions ...string) string {
+	return openCodeConfigEnvWithInstructions(model, smallModel, instructions)
 }
 
 func openCodeConfig(model string, smallModel string) map[string]any {

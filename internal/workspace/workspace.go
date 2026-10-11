@@ -12,8 +12,37 @@ type Manager struct {
 	root string
 }
 
+const AgentInstructionsFilename = "ANVIL_AGENT_INSTRUCTIONS.md"
+
+const agentInstructions = `# Anvil sandbox preview
+
+When this repository contains a runnable web app, start or refresh its development server after making changes so the Anvil Preview panel can show it. Inspect the repository's scripts and use its existing package manager and start command.
+
+The Anvil preview proxy only detects these sandbox ports: 5173, 3000, 4173, 8080, and 8000. The server must bind to 0.0.0.0, not localhost or 127.0.0.1. Prefer 5173 for Vite and 3000 for Next.js when available.
+
+Examples:
+- Vite: npm run dev -- --host 0.0.0.0 --port 5173
+- Next.js: npm run dev -- --hostname 0.0.0.0 --port 3000
+- Static files: python3 -m http.server 8000 --bind 0.0.0.0
+
+Keep the server running in the sandbox after starting it. If the command shell exits, launch it detached and log output to /tmp/anvil-preview.log. Verify it responds from inside the sandbox with curl against 127.0.0.1 on the chosen port, then tell the user which port is being previewed. Do not start a server if the repository has no runnable app or the task does not call for one.
+`
+
 func NewManager(root string) *Manager {
 	return &Manager{root: root}
+}
+
+func EnsureAgentInstructions(workspacePath string) error {
+	path := filepath.Join(workspacePath, ".git", AgentInstructionsFilename)
+	if _, err := os.Stat(path); err == nil {
+		return nil
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("check agent instructions: %w", err)
+	}
+	if err := os.WriteFile(path, []byte(agentInstructions), 0o644); err != nil {
+		return fmt.Errorf("write agent instructions: %w", err)
+	}
+	return nil
 }
 
 func (m *Manager) Create(taskID string) (string, error) {
