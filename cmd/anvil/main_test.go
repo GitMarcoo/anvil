@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -63,6 +64,15 @@ func TestSessionPublishedPortsRetainsPreviewPorts(t *testing.T) {
 	want := []string{"3000", "5173", "4096"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("published ports = %#v, want %#v", got, want)
+	}
+}
+
+func TestIsMissingSandboxRuntimeUsesCLIOutput(t *testing.T) {
+	if !isMissingSandboxRuntime(errors.New(`list docker sandbox ports: exit status 1: runtime not found`)) {
+		t.Fatal("expected missing runtime output to be recognized")
+	}
+	if isMissingSandboxRuntime(errors.New(`list docker sandbox ports: exit status 1: refresh token failed deadline exceeded`)) {
+		t.Fatal("OAuth timeout must not be treated as a missing sandbox")
 	}
 }
 

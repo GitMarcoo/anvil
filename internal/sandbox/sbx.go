@@ -105,11 +105,13 @@ func (s *SBX) CreateSession(ctx context.Context, spec SessionSpec) error {
 	}
 	args = append(args, agent, spec.WorkspacePath)
 	cmd := exec.CommandContext(ctx, "sbx", args...)
-	cmd.Stdout = s.stdout
-	cmd.Stderr = s.stderr
 	cmd.Env = os.Environ()
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("create docker sandbox: %w", err)
+	output, err := cmd.CombinedOutput()
+	if len(output) > 0 && s.stdout != nil {
+		_, _ = s.stdout.Write(output)
+	}
+	if err != nil {
+		return fmt.Errorf("create docker sandbox: %w: %s", err, strings.TrimSpace(string(output)))
 	}
 	for _, port := range spec.PublishPorts {
 		if err := s.PublishPort(ctx, name, port); err != nil {
@@ -124,11 +126,13 @@ func (s *SBX) PublishPort(ctx context.Context, name string, port string) error {
 		return nil
 	}
 	cmd := exec.CommandContext(ctx, "sbx", "ports", name, "--publish", port)
-	cmd.Stdout = s.stdout
-	cmd.Stderr = s.stderr
 	cmd.Env = os.Environ()
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("publish docker sandbox port %q: %w", port, err)
+	output, err := cmd.CombinedOutput()
+	if len(output) > 0 && s.stdout != nil {
+		_, _ = s.stdout.Write(output)
+	}
+	if err != nil {
+		return fmt.Errorf("publish docker sandbox port %q: %w: %s", port, err, strings.TrimSpace(string(output)))
 	}
 	return nil
 }
@@ -255,7 +259,7 @@ func (s *SBX) PublishedHostPort(ctx context.Context, id string, sandboxPort stri
 	cmd.Env = os.Environ()
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("list docker sandbox ports: %w", err)
+		return "", fmt.Errorf("list docker sandbox ports: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return parsePublishedHostPort(string(out), sandboxPort), nil
 }

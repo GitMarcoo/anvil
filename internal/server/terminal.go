@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"anvil/internal/config"
 	"anvil/internal/sandbox"
 	"anvil/internal/workspace"
 
@@ -39,16 +40,7 @@ func (s *Server) terminal(ws *websocket.Conn) {
 	if shellMode {
 		startCommand = "if command -v bash >/dev/null 2>&1; then exec bash -l; else exec sh -l; fi"
 	}
-	args := []string{"exec"}
-	if !shellMode && agent == "opencode" {
-		instructionsPath := filepath.Join(session.WorkspacePath, ".git", workspace.AgentInstructionsFilename)
-		args = append(args, "--env", sandbox.OpenCodeConfigEnv(session.Model, "", instructionsPath))
-		if apiKey := sandbox.ConfiguredOpenAIAPIKey(); apiKey != "" {
-			args = append(args, "--env", "OPENAI_API_KEY="+apiKey)
-		}
-	}
-	args = append(args, "-it", "anvil-"+id, "--", "sh", "-lc", "cd "+terminalShellQuote(session.WorkspacePath)+" && "+startCommand)
-	command := exec.Command("sbx", args...)
+	command := exec.Command("sbx", terminalExecArgs(session, id, agent, startCommand)...)
 	terminal, err := pty.Start(command)
 	if err != nil {
 		_ = websocket.Message.Send(ws, "start terminal: "+err.Error())
@@ -93,6 +85,23 @@ func (s *Server) terminal(ws *websocket.Conn) {
 		}
 		_, _ = io.WriteString(terminal, string(raw))
 	}
+}
+
+func terminalExecArgs(session *Session, id string, agent string, startCommand string) []string {
+	args := []string{"exec"}
+	if agent == "opencode" {
+		model := strings.TrimSpace(session.Model)
+		if model == "" {
+			model = firstEnv("ANVIL_MODEL", config.DefaultModel)
+		}
+		instructionsPath := filepath.Join(session.WorkspacePath, ".git", workspace.AgentInstructionsFilename)
+		args = append(args, "--env", sandbox.OpenCodeConfigEnv(model, "", instructionsPath))
+		if apiKey := sandbox.ConfiguredOpenAIAPIKey(); apiKey != "" {
+			args = append(args, "--env", "OPENAI_API_KEY="+apiKey)
+		}
+	}
+	args = append(args, "-it", "anvil-"+id, "--", "sh", "-lc", "cd "+terminalShellQuote(session.WorkspacePath)+" && "+startCommand)
+	return args
 }
 
 func terminalShellQuote(value string) string {

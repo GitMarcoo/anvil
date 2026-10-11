@@ -246,18 +246,24 @@ func recreateOpenCodeWebSandbox(ctx context.Context, sbx *sandbox.SBX, session *
 }
 
 func restoreOpenCodeWebRuntime(ctx context.Context, sbx *sandbox.SBX, session *server.Session) (string, error) {
-	if err := sbx.PublishPort(ctx, sandbox.Name(session.ID), "4096"); err != nil {
-		return "", fmt.Errorf("publish port: %w", err)
-	}
-	if err := sbx.StartOpenCodeWeb(ctx, session.ID, session.WorkspacePath, defaultSessionModel(session.Model), defaultSessionSmallModel(), "4096"); err != nil {
-		return "", err
-	}
 	hostPort, err := sbx.PublishedHostPort(ctx, session.ID, "4096")
 	if err != nil {
 		return "", fmt.Errorf("published port: %w", err)
 	}
 	if hostPort == "" {
+		if err := sbx.PublishPort(ctx, sandbox.Name(session.ID), "4096"); err != nil {
+			return "", fmt.Errorf("publish port: %w", err)
+		}
+		hostPort, err = sbx.PublishedHostPort(ctx, session.ID, "4096")
+		if err != nil {
+			return "", fmt.Errorf("published port: %w", err)
+		}
+	}
+	if hostPort == "" {
 		return "", fmt.Errorf("published port: no published port")
+	}
+	if err := sbx.StartOpenCodeWeb(ctx, session.ID, session.WorkspacePath, defaultSessionModel(session.Model), defaultSessionSmallModel(), "4096"); err != nil {
+		return "", err
 	}
 	webURL := "http://localhost:" + hostPort
 	if err := sbx.WaitForOpenCodeWeb(ctx, webURL); err != nil {
@@ -267,7 +273,8 @@ func restoreOpenCodeWebRuntime(ctx context.Context, sbx *sandbox.SBX, session *s
 }
 
 func isMissingSandboxRuntime(err error) bool {
-	return strings.Contains(err.Error(), "runtime not found")
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "runtime not found") || strings.Contains(message, "sandbox not found") || strings.Contains(message, "no such sandbox")
 }
 
 func defaultSessionModel(model string) string {
