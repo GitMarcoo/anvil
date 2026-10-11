@@ -179,7 +179,7 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Leave the title empty until OpenCode has enough activity to generate a useful one.
-	session := &Session{ID: id, Status: "creating", Mode: sessionMode(req.Mode), Agent: req.Agent, RepositoryURL: req.RepositoryURL, CreatedAt: time.Now().UTC(), Sandbox: sandboxInfo(id, req.PublishPorts)}
+	session := &Session{ID: id, Status: "creating", Mode: sessionMode(req.Mode), Agent: req.Agent, Model: req.Model, RepositoryURL: req.RepositoryURL, CreatedAt: time.Now().UTC(), Sandbox: sandboxInfo(id, req.PublishPorts)}
 	s.setSession(session)
 	go s.runSessionCreate(id, req)
 	writeJSON(w, http.StatusAccepted, session)
@@ -265,6 +265,7 @@ func (s *Server) runSessionCreate(id string, req CreateSessionRequest) {
 		current.Status = "running"
 		current.WorkspacePath = session.WorkspacePath
 		current.Agent = session.Agent
+		current.Model = session.Model
 		current.Sandbox = session.Sandbox
 	})
 	if err != nil {

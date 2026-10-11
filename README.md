@@ -309,6 +309,9 @@ The dashboard is served at `/ui/`. It opens into a coding workspace with recent 
 
 The dashboard also supports automated tasks and publishing session changes as pull requests. If `ANVIL_API_TOKEN` is set, enter the token in the dashboard when prompted; it is stored in that browser and sent with API requests.
 
+The new-session dialog lets you choose an OpenCode `provider/model` identifier. Anvil remembers the selection in that browser and uses it for new OpenCode chat sessions, OpenCode terminal sessions, and automated tasks.
+
+
 ## OpenAPI
 
 Anvil exposes a compact OpenAPI document at:

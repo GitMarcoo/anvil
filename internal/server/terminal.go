@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"strings"
 
+	"anvil/internal/sandbox"
+
 	"github.com/creack/pty"
 	"golang.org/x/net/websocket"
 )
@@ -31,10 +33,19 @@ func (s *Server) terminal(ws *websocket.Conn) {
 		agent = "opencode"
 	}
 	startCommand := "exec " + terminalShellQuote(agent)
-	if ws.Request().URL.Query().Get("shell") == "true" {
+	shellMode := ws.Request().URL.Query().Get("shell") == "true"
+	if shellMode {
 		startCommand = "if command -v bash >/dev/null 2>&1; then exec bash -l; else exec sh -l; fi"
 	}
-	command := exec.Command("sbx", "exec", "-it", "anvil-"+id, "--", "sh", "-lc", "cd "+terminalShellQuote(session.WorkspacePath)+" && "+startCommand)
+	args := []string{"exec"}
+	if !shellMode && agent == "opencode" && session.Model != "" {
+		args = append(args, "--env", sandbox.OpenCodeConfigEnv(session.Model, ""))
+		if apiKey := sandbox.ConfiguredOpenAIAPIKey(); apiKey != "" {
+			args = append(args, "--env", "OPENAI_API_KEY="+apiKey)
+		}
+	}
+	args = append(args, "-it", "anvil-"+id, "--", "sh", "-lc", "cd "+terminalShellQuote(session.WorkspacePath)+" && "+startCommand)
+	command := exec.Command("sbx", args...)
 	terminal, err := pty.Start(command)
 	if err != nil {
 		_ = websocket.Message.Send(ws, "start terminal: "+err.Error())

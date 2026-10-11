@@ -19,6 +19,7 @@ type Session = {
   error?: string;
   mode: string;
   agent?: string;
+  model?: string;
   title?: string;
   repo?: string;
   workspacePath?: string;
@@ -134,6 +135,10 @@ function App() {
   const [activeSessionId, setActiveSessionId] = useState<string | null>(() => new URLSearchParams(window.location.search).get("session"));
   const [view, setView] = useState<View>("workspace");
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("preview");
+  const [chatWidth, setChatWidth] = useState(() => {
+    const savedWidth = Number(window.localStorage.getItem("anvil.chatWidth"));
+    return Number.isFinite(savedWidth) && savedWidth >= 32 && savedWidth <= 78 ? savedWidth : 62;
+  });
   const [previewPorts, setPreviewPorts] = useState<number[]>([]);
   const [previewPort, setPreviewPort] = useState<number | null>(null);
   const [repo, setRepo] = useState("");
@@ -141,6 +146,7 @@ function App() {
   const [taskPrompt, setTaskPrompt] = useState("Make a small useful change and run tests.");
   const [sessionMode, setSessionMode] = useState<"opencode-web" | "terminal">("opencode-web");
   const [sessionAgent, setSessionAgent] = useState("opencode");
+  const [model, setModel] = useState(() => window.localStorage.getItem("anvil.model") || "");
   const [showNewSession, setShowNewSession] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -149,10 +155,20 @@ function App() {
   const [tokenDraft, setTokenDraft] = useState(() => window.localStorage.getItem("anvil.apiToken") || "");
 
   const activeSession = sessions.find((session) => session.id === activeSessionId) || null;
+  const selectedModel = model.trim() || config?.defaultModel || "openai/gpt-5.5";
 
   useEffect(() => {
     window.localStorage.setItem("anvil.apiToken", apiToken);
   }, [apiToken]);
+
+  useEffect(() => {
+    if (model.trim()) window.localStorage.setItem("anvil.model", model.trim());
+    else window.localStorage.removeItem("anvil.model");
+  }, [model]);
+
+  useEffect(() => {
+    if (!model && config?.defaultModel) setModel(config.defaultModel);
+  }, [config?.defaultModel, model]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -265,7 +281,7 @@ function App() {
           workspaceRoot: config?.defaultWorkspaceRoot || "",
           publishPorts: previewCandidates.map(String),
           keepWorkspace: true,
-          model: config?.defaultModel || "openai/gpt-5.5"
+          model: agent === "opencode" ? selectedModel : ""
         })
       });
       setActiveSessionId(created.id);
@@ -289,7 +305,7 @@ function App() {
         body: JSON.stringify({
           repo,
           task: taskPrompt,
-          model: config?.defaultModel || "openai/gpt-5.5",
+          model: selectedModel,
           template: config?.defaultTemplate || "docker/sandbox-templates:opencode",
           workspaceRoot: config?.defaultWorkspaceRoot || "",
           validationCommands: ["go test ./..."],
@@ -370,6 +386,49 @@ function App() {
     const next = new URL(window.location.href);
     next.searchParams.set("session", session.id);
     window.history.replaceState({}, "", next);
+  }
+
+  function updateChatWidth(nextWidth: number) {
+    const width = Math.max(32, Math.min(78, nextWidth));
+    setChatWidth(width);
+    window.localStorage.setItem("anvil.chatWidth", String(width));
+  }
+
+  function startWorkspaceResize(event: React.PointerEvent<HTMLDivElement>) {
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    document.body.classList.add("resizing-workspace");
+  }
+
+  function moveWorkspaceResize(event: React.PointerEvent<HTMLDivElement>) {
+    if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+    const grid = event.currentTarget.parentElement;
+    if (!grid) return;
+    const bounds = grid.getBoundingClientRect();
+    const availableWidth = bounds.width - event.currentTarget.getBoundingClientRect().width;
+    if (availableWidth <= 0) return;
+    updateChatWidth(((event.clientX - bounds.left) / availableWidth) * 100);
+  }
+
+  function stopWorkspaceResize(event: React.PointerEvent<HTMLDivElement>) {
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    document.body.classList.remove("resizing-workspace");
+  }
+
+  function keyboardWorkspaceResize(event: React.KeyboardEvent<HTMLDivElement>) {
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      updateChatWidth(chatWidth - 2);
+    } else if (event.key === "ArrowRight") {
+      event.preventDefault();
+      updateChatWidth(chatWidth + 2);
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      updateChatWidth(32);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      updateChatWidth(78);
+    }
   }
 
   function sessionUrl(session: Session) {
@@ -470,6 +529,7 @@ function App() {
             <span className="topbar-kicker">{view === "tasks" ? "AUTOMATION" : "WORKSPACE"}</span>
             <strong>{view === "tasks" ? "Automated tasks" : activeSession?.title || (activeSession ? repositoryName(activeSession.repo) : "Your coding workspace")}</strong>
             {activeSession && view === "workspace" && <span className={`topbar-status ${activeSession.status}`}><i />{activeSession.status}</span>}
+            {activeSession?.model && view === "workspace" && <span className="model-badge" title="Model used by this session">{activeSession.model}</span>}
           </div>
           <div className="topbar-actions">
             {activeSession && view === "workspace" && (
@@ -511,7 +571,7 @@ function App() {
           </section>
         ) : activeSession ? (
           <section className="workspace-area">
-            <div className="workspace-grid">
+            <div className="workspace-grid" style={{ "--chat-width": `${chatWidth}fr`, "--inspector-width": `${100 - chatWidth}fr` } as React.CSSProperties}>
               <section className="chat-panel">
                 <div className="panel-toolbar chat-toolbar">
                   <div className="panel-heading"><span className="panel-icon chat-icon">✳</span><div><strong>{activeSession.mode === "terminal" ? "Agent terminal" : "Agent chat"}</strong><small>{activeSession.mode === "terminal" ? `Interactive ${activeSession.agent || "agent"} session` : "Talk through changes in your code"}</small></div></div>
@@ -529,6 +589,8 @@ function App() {
                   )}
                 </div>
               </section>
+
+              <div className="workspace-divider" role="separator" aria-label="Resize chat and tools panels" aria-orientation="vertical" aria-valuemin={32} aria-valuemax={78} aria-valuenow={Math.round(chatWidth)} tabIndex={0} onPointerDown={startWorkspaceResize} onPointerMove={moveWorkspaceResize} onPointerUp={stopWorkspaceResize} onPointerCancel={stopWorkspaceResize} onKeyDown={keyboardWorkspaceResize} />
 
               <section className="inspector-panel">
                 <div className="inspector-tabs" role="tablist" aria-label="Workspace tools">
@@ -572,6 +634,7 @@ function App() {
           <label htmlFor="session-mode">Start with</label>
           <select id="session-mode" value={sessionMode} onChange={(event) => setSessionMode(event.target.value as "opencode-web" | "terminal")}><option value="opencode-web">Agent chat · OpenCode</option><option value="terminal">Agent terminal</option></select>
           {sessionMode === "terminal" && <><label htmlFor="session-agent">Terminal agent</label><select id="session-agent" value={sessionAgent} onChange={(event) => setSessionAgent(event.target.value)}><option value="opencode">OpenCode</option><option value="claude">Claude Code</option><option value="gemini">Gemini CLI</option></select></>}
+          {(sessionMode === "opencode-web" || sessionAgent === "opencode") && <><label htmlFor="session-model">Model for new OpenCode sessions</label><input id="session-model" list="model-options" value={model || config?.defaultModel || "openai/gpt-5.5"} onChange={(event) => setModel(event.target.value)} placeholder="provider/model" /><datalist id="model-options"><option value={config?.defaultModel || "openai/gpt-5.5"} /><option value="openai/gpt-5.5" /><option value="openai/gpt-5.4" /><option value="openai/gpt-5.4-mini" /><option value="opencode/gpt-5.6-luna" /></datalist><small className="model-help">Use a provider/model ID. Your choice is remembered for future sessions.</small></>}
           <button className="action-button modal-submit" disabled={busy || !repo.trim()} type="button" onClick={() => void createSession()}>{busy ? "Starting sandbox…" : "Create workspace"}<span>↗</span></button>
         </section>
       </div>}

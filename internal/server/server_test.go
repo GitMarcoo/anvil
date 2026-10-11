@@ -203,7 +203,7 @@ func TestCreateGetAndDeleteSession(t *testing.T) {
 		func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error { return nil },
 		func(ctx context.Context, req CreateSessionRequest, id string, logger *slog.Logger) (*Session, error) {
 			createCh <- id
-			return &Session{ID: id, Status: "running", Mode: "opencode-tui", RepositoryURL: req.RepositoryURL, WorkspacePath: "/workspace/repo", Sandbox: sandboxInfo(id, req.PublishPorts)}, nil
+			return &Session{ID: id, Status: "running", Mode: "opencode-tui", Model: req.Model, RepositoryURL: req.RepositoryURL, WorkspacePath: "/workspace/repo", Sandbox: sandboxInfo(id, req.PublishPorts)}, nil
 		},
 		func(ctx context.Context, session *Session, logger *slog.Logger) error {
 			removeCh <- session.ID
@@ -213,7 +213,7 @@ func TestCreateGetAndDeleteSession(t *testing.T) {
 		"",
 	)
 
-	body := `{"repo":"https://forgejo.example.com/owner/repo.git","mode":"opencode-tui","publishPorts":["4096"]}`
+	body := `{"repo":"https://forgejo.example.com/owner/repo.git","mode":"opencode-tui","model":"openai/gpt-5.5","publishPorts":["4096"]}`
 	req := httptest.NewRequest(http.MethodPost, "/sessions", strings.NewReader(body))
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, req)
@@ -224,7 +224,7 @@ func TestCreateGetAndDeleteSession(t *testing.T) {
 	if err := json.NewDecoder(w.Body).Decode(&created); err != nil {
 		t.Fatal(err)
 	}
-	if created.ID == "" || created.Title != "" || created.Sandbox == nil || created.Sandbox.Name == "" {
+	if created.ID == "" || created.Title != "" || created.Model != "openai/gpt-5.5" || created.Sandbox == nil || created.Sandbox.Name == "" {
 		t.Fatalf("created = %+v", created)
 	}
 

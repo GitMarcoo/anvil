@@ -1,7 +1,11 @@
 package sandbox
 
 import (
+	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -134,5 +138,21 @@ func TestOpenCodeWebArgsPassConfigToSandbox(t *testing.T) {
 	}
 	if args[3] != "--env" || args[5] != "anvil-task-1" || args[6] != "--" {
 		t.Fatalf("args = %#v", args)
+	}
+}
+
+func TestWaitForOpenCodeWeb(t *testing.T) {
+	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/global/health" {
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer web.Close()
+
+	client := NewSBX(io.Discard, io.Discard)
+	if err := client.WaitForOpenCodeWeb(context.Background(), web.URL); err != nil {
+		t.Fatalf("wait for OpenCode web: %v", err)
 	}
 }

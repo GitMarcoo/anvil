@@ -144,6 +144,10 @@ func (s *SBX) StartOpenCodeWeb(ctx context.Context, id string, workspacePath str
 	return nil
 }
 
+func (s *SBX) WaitForOpenCodeWeb(ctx context.Context, webURL string) error {
+	return waitForOpenCodeWeb(ctx, &http.Client{Timeout: 2 * time.Second}, strings.TrimRight(webURL, "/"))
+}
+
 func openCodeWebArgs(id string, workspacePath string, model string, smallModel string, port string) []string {
 	return []string{
 		"exec", "--env", openCodeConfigEnv(model, smallModel), "--env", "OPENAI_API_KEY=" + configuredOpenAIAPIKey(), Name(id), "--",
@@ -162,6 +166,10 @@ func openCodeConfigEnv(model string, smallModel string) string {
 		return "OPENCODE_CONFIG_CONTENT={}"
 	}
 	return "OPENCODE_CONFIG_CONTENT=" + string(content)
+}
+
+func OpenCodeConfigEnv(model string, smallModel string) string {
+	return openCodeConfigEnv(model, smallModel)
 }
 
 func openCodeConfig(model string, smallModel string) map[string]any {
@@ -203,6 +211,10 @@ func configuredOpenAIAPIKey() string {
 		return value
 	}
 	return strings.TrimSpace(os.Getenv("OPENAI_API_KEY"))
+}
+
+func ConfiguredOpenAIAPIKey() string {
+	return configuredOpenAIAPIKey()
 }
 
 func openCodeZenWhitelist(models ...string) []string {

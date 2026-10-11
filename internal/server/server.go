@@ -96,6 +96,7 @@ type Session struct {
 	Error               string    `json:"error,omitempty"`
 	Mode                string    `json:"mode"`
 	Agent               string    `json:"agent,omitempty"`
+	Model               string    `json:"model,omitempty"`
 	Title               string    `json:"title,omitempty"`
 	RepositoryURL       string    `json:"repo,omitempty"`
 	WorkspacePath       string    `json:"workspacePath,omitempty"`
