@@ -135,7 +135,7 @@ List sessions:
 curl -H 'Authorization: Bearer change-me' http://localhost:8080/sessions
 ```
 
-For phone/browser access, create an OpenCode web session:
+For phone/browser access, create an OpenCode chat session:
 
 ```bash
 curl -X POST http://localhost:8080/sessions \
@@ -150,7 +150,7 @@ curl -X POST http://localhost:8080/sessions \
   }'
 ```
 
-`opencode-web` publishes sandbox port `4096` automatically if no port is supplied. Anvil asks Docker Sandboxes which host port was assigned and returns `sandbox.webURL` when it can parse the port mapping. Multiple web sessions should use automatic publishing or different host ports to avoid conflicts.
+`opencode-web` runs OpenCode's headless HTTP server on sandbox port `4096` and publishes it through Anvil. The dashboard provides its own chat UI over the proxied OpenCode API; `sandbox.webURL` remains available for API clients. Application preview ports are published separately.
 
 For a harness-agnostic browser terminal, create a terminal session. The terminal connects to the sandbox using a PTY and runs the selected executable:
 
@@ -161,7 +161,7 @@ curl -X POST http://localhost:8080/sessions \
   -d '{"repo":"ssh://git@git.example.com:30222/owner/repo.git","mode":"terminal","agent":"claude","template":"docker.io/owner/anvil-claude:v1","keepWorkspace":true}'
 ```
 
-The dashboard lets you choose `OpenCode web UI` or `Web terminal`. Terminal sessions use `GET /terminal/<session-id>` over WebSocket and do not require a harness-specific web API. When no template is configured, the dashboard selects `docker/sandbox-templates:opencode`, `docker/sandbox-templates:claude-code`, or `docker/sandbox-templates:gemini` to match the selected agent. An explicitly supplied template must extend the corresponding Docker Sandbox agent template.
+The dashboard lets you choose `Agent chat` or an `Agent terminal`. Terminal sessions use `GET /terminal/<session-id>` over WebSocket and do not require a harness-specific web API. When no template is configured, the dashboard selects `docker/sandbox-templates:opencode`, `docker/sandbox-templates:claude-code`, or `docker/sandbox-templates:gemini` to match the selected agent. An explicitly supplied template must extend the corresponding Docker Sandbox agent template.
 
 ## CLI Flags
 
@@ -305,7 +305,7 @@ For systemd deployments, set:
 ANVIL_UI_DIR=/opt/anvil/src/web/dist
 ```
 
-The dashboard is served at `/ui/`. It opens into a coding workspace with recent sessions in the left sidebar, a large agent chat, an interactive sandbox shell, and an application preview. The preview automatically checks the common development ports `5173`, `3000`, `4173`, `8080`, and `8000`; session sandboxes publish these ports so an app started from the shell can be shown in the workspace. Agents receive sandbox-specific preview instructions outside the cloned repository, including binding to `0.0.0.0` and keeping the development server running. For example, run `npm run dev -- --host 0.0.0.0` from the terminal.
+The dashboard is served at `/ui/`. It opens into a coding workspace with recent sessions in the left sidebar, a custom OpenCode chat, an interactive sandbox shell, and an application preview. The chat streams messages and tool activity, supports conversation history, model/agent selection, file attachments, stop requests, and OpenCode permission prompts. The preview automatically checks the common development ports `5173`, `3000`, `4173`, `8080`, and `8000`; session sandboxes publish these ports so an app started from the shell can be shown in the workspace. Agents receive sandbox-specific preview instructions outside the cloned repository, including binding to `0.0.0.0` and keeping the development server running. For example, run `npm run dev -- --host 0.0.0.0` from the terminal.
 
 The dashboard also supports automated tasks and publishing session changes as pull requests. If `ANVIL_API_TOKEN` is set, enter the token in the dashboard when prompted; it is stored in that browser and sent with API requests.
 
@@ -340,7 +340,7 @@ Then open:
 https://anvil.example.com/ui/
 ```
 
-Set `ANVIL_API_TOKEN` and enter that token in the UI. OpenCode web sessions are proxied through Anvil under `/opencode/<session-id>/`, so Caddy only needs to expose the Anvil API server.
+Set `ANVIL_API_TOKEN` and enter that token in the UI. Anvil's custom chat calls the headless OpenCode API through `/opencode/<session-id>/`, so Caddy only needs to expose the Anvil API server.
 
 ## Security Limitations
 

@@ -3,7 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -211,39 +210,11 @@ func openCodeSessionIDFromCookie(r *http.Request) string {
 func (s *Server) proxyOpenCode(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if r.URL.Path == "/opencode/"+id || r.URL.Path == "/opencode/"+id+"/" {
-		http.SetCookie(w, &http.Cookie{Name: "anvil_opencode_session", Value: id, Path: "/", SameSite: http.SameSiteLaxMode})
-		if route := s.openCodeProjectSessionRoute(r.Context(), id); route != "" {
-			http.Redirect(w, r, route, http.StatusFound)
-			return
-		}
-		http.Redirect(w, r, "/", http.StatusFound)
+		clearOpenCodeSessionCookie(w)
+		http.Redirect(w, r, "/ui/?session="+url.QueryEscape(id), http.StatusFound)
 		return
 	}
 	s.proxyOpenCodeWithID(w, r, id, "/opencode/"+id)
-}
-
-func (s *Server) openCodeProjectSessionRoute(ctx context.Context, id string) string {
-	session := s.sessionSnapshot(id)
-	if session == nil || session.WorkspacePath == "" {
-		return ""
-	}
-	route := "/" + openCodePathSlug(session.WorkspacePath) + "/session"
-	if session.Sandbox == nil || session.Sandbox.WebURL == "" {
-		return route
-	}
-	latest, err := latestOpenCodeSessionSummary(ctx, session.Sandbox.WebURL, session.WorkspacePath)
-	if err != nil {
-		s.logger.Warn("resolve latest opencode session", "session_id", id, "error", err)
-		return route
-	}
-	if latest.ID == "" {
-		return route
-	}
-	return route + "/" + latest.ID
-}
-
-func openCodePathSlug(path string) string {
-	return base64.RawURLEncoding.EncodeToString([]byte(path))
 }
 
 func latestOpenCodeSessionSummary(ctx context.Context, webURL string, workspacePath string) (openCodeSessionSummary, error) {

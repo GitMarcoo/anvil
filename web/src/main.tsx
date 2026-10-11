@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
+import { OpenCodeChat } from "./OpenCodeChat";
 import "./styles.css";
 
 type Sandbox = {
@@ -69,6 +70,7 @@ const previewCandidates = [5173, 3000, 4173, 8080, 8000];
 
 function TerminalSurface({ session, shell }: { session: Session; shell: boolean }) {
   const elementRef = useRef<HTMLDivElement | null>(null);
+  const terminalRef = useRef<Terminal | null>(null);
 
   useEffect(() => {
     const element = elementRef.current;
@@ -77,6 +79,10 @@ function TerminalSurface({ session, shell }: { session: Session; shell: boolean 
     const terminal = new Terminal({
       convertEol: true,
       cursorBlink: true,
+      scrollback: 10000,
+      scrollSensitivity: 5,
+      fastScrollSensitivity: 10,
+      scrollOnUserInput: true,
       fontSize: 13,
       fontFamily: '"SFMono-Regular", Consolas, "Liberation Mono", monospace',
       theme: { background: "#101411", foreground: "#e5eee6", cursor: "#b7ee78" }
@@ -85,6 +91,7 @@ function TerminalSurface({ session, shell }: { session: Session; shell: boolean 
     terminal.loadAddon(fit);
     terminal.open(element);
     fit.fit();
+    terminalRef.current = terminal;
 
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     const query = shell ? "?shell=true" : "";
@@ -120,11 +127,20 @@ function TerminalSurface({ session, shell }: { session: Session; shell: boolean 
       resizeObserver.disconnect();
       input.dispose();
       socket.close();
+      terminalRef.current = null;
       terminal.dispose();
     };
   }, [session.id, shell]);
 
-  return <div className="terminal-screen" ref={elementRef} />;
+  return (
+    <div className="terminal-surface">
+      <div className="terminal-screen" ref={elementRef} />
+      <div className="terminal-scroll-controls" aria-label="Terminal scroll controls">
+        <button type="button" title="Scroll to oldest output" aria-label="Scroll to oldest output" onClick={() => terminalRef.current?.scrollToTop()}>↑</button>
+        <button type="button" title="Scroll to latest output" aria-label="Scroll to latest output" onClick={() => terminalRef.current?.scrollToBottom()}>↓</button>
+      </div>
+    </div>
+  );
 }
 
 function App() {
@@ -444,10 +460,6 @@ function App() {
     }
   }
 
-  function sessionUrl(session: Session) {
-    return `${window.location.origin}/opencode/${session.id}/`;
-  }
-
   function previewUrl(session: Session, port: number) {
     return `/preview/${session.id}/${port}/`;
   }
@@ -586,21 +598,26 @@ function App() {
           <section className="workspace-area">
             <div className="workspace-grid" style={{ "--chat-width": `${chatWidth}fr`, "--inspector-width": `${100 - chatWidth}fr` } as React.CSSProperties}>
               <section className="chat-panel">
-                <div className="panel-toolbar chat-toolbar">
-                  <div className="panel-heading"><span className="panel-icon chat-icon">✳</span><div><strong>{activeSession.mode === "terminal" ? "Agent terminal" : "Agent chat"}</strong><small>{activeSession.mode === "terminal" ? `Interactive ${activeSession.agent || "agent"} session` : "Talk through changes in your code"}</small></div></div>
-                  {chatSession && <a className="small-link" href={sessionUrl(activeSession)} target="_blank" rel="noreferrer">Open in new tab <span>↗</span></a>}
-                </div>
-                <div className="chat-content">
-                  {activeSession.status === "creating" || activeSession.status === "restoring" ? (
+                {activeSession.status === "creating" || activeSession.status === "restoring" ? (
+                  <div className="chat-content">
                     <div className="workspace-placeholder"><span className="loader" /><strong>{activeSession.status === "creating" ? "Preparing your sandbox" : "Waking up your sandbox"}</strong><p>Cloning the repository and starting the workspace…</p></div>
-                  ) : activeSession.status === "running" && activeSession.mode === "terminal" ? (
+                  </div>
+                ) : activeSession.status === "running" && activeSession.mode === "terminal" ? (
+                  <>
+                    <div className="panel-toolbar chat-toolbar">
+                      <div className="panel-heading"><span className="panel-icon chat-icon">›_</span><div><strong>Agent terminal</strong><small>Interactive {activeSession.agent || "agent"} session</small></div></div>
+                    </div>
+                    <div className="chat-content">
                     <TerminalSurface key={`${activeSession.id}-agent`} session={activeSession} shell={false} />
-                  ) : chatSession ? (
-                    <iframe className="opencode-frame" title={`Agent chat for ${activeSession.title || activeSession.id}`} src={sessionUrl(activeSession)} />
-                  ) : (
+                    </div>
+                  </>
+                ) : chatSession ? (
+                  <OpenCodeChat key={activeSession.id} session={activeSession} model={selectedModel} onModelChange={setModel} />
+                ) : (
+                  <div className="chat-content">
                     <div className="workspace-placeholder"><span className="placeholder-icon">⌁</span><strong>{activeSession.status === "running" ? "Chat is not available for this session" : `Sandbox ${activeSession.status}`}</strong><p>{activeSession.error || "Restart this session to bring its workspace back online."}</p>{canRestart(activeSession) && <button className="action-button compact" type="button" onClick={() => void restartSession(activeSession.id)}>Restart session</button>}</div>
-                  )}
-                </div>
+                  </div>
+                )}
               </section>
 
               <div className="workspace-divider" role="separator" aria-label="Resize chat and tools panels" aria-orientation="vertical" aria-valuemin={32} aria-valuemax={78} aria-valuenow={Math.round(chatWidth)} tabIndex={0} onPointerDown={startWorkspaceResize} onPointerMove={moveWorkspaceResize} onPointerUp={stopWorkspaceResize} onPointerCancel={stopWorkspaceResize} onKeyDown={keyboardWorkspaceResize} />

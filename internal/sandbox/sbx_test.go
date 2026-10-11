@@ -144,17 +144,20 @@ func TestOpenCodeConfigEnvUsesOpenAIAPIKey(t *testing.T) {
 	}
 }
 
-func TestOpenCodeWebArgsPassConfigToSandbox(t *testing.T) {
-	args := openCodeWebArgs("task-1", "/repo", "opencode/gpt-5.6-luna", "opencode/deepseek-v4-flash-free", "4096")
+func TestOpenCodeServerArgsPassConfigToSandbox(t *testing.T) {
+	args := openCodeServerArgs("task-1", "/repo", "opencode/gpt-5.6-luna", "opencode/deepseek-v4-flash-free", "4096")
 	if args[0] != "exec" || args[1] != "--env" || !strings.HasPrefix(args[2], "OPENCODE_CONFIG_CONTENT=") {
 		t.Fatalf("args = %#v", args)
 	}
 	if args[3] != "--env" || args[5] != "anvil-task-1" || args[6] != "--" {
 		t.Fatalf("args = %#v", args)
 	}
+	if len(args) < 10 || !strings.Contains(args[9], "opencode serve --hostname 0.0.0.0 --port '4096'") {
+		t.Fatalf("OpenCode server command = %#v", args)
+	}
 }
 
-func TestWaitForOpenCodeWeb(t *testing.T) {
+func TestWaitForOpenCodeServer(t *testing.T) {
 	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/global/health" {
 			http.NotFound(w, r)
@@ -165,7 +168,7 @@ func TestWaitForOpenCodeWeb(t *testing.T) {
 	defer web.Close()
 
 	client := NewSBX(io.Discard, io.Discard)
-	if err := client.WaitForOpenCodeWeb(context.Background(), web.URL); err != nil {
-		t.Fatalf("wait for OpenCode web: %v", err)
+	if err := client.WaitForOpenCodeServer(context.Background(), web.URL); err != nil {
+		t.Fatalf("wait for OpenCode server: %v", err)
 	}
 }

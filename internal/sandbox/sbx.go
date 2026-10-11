@@ -137,32 +137,32 @@ func (s *SBX) PublishPort(ctx context.Context, name string, port string) error {
 	return nil
 }
 
-func (s *SBX) StartOpenCodeWeb(ctx context.Context, id string, workspacePath string, model string, smallModel string, port string) error {
+func (s *SBX) StartOpenCodeServer(ctx context.Context, id string, workspacePath string, model string, smallModel string, port string) error {
 	if port == "" {
 		port = "4096"
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	cmd := exec.Command("sbx", openCodeWebArgs(id, workspacePath, model, smallModel, port)...)
+	cmd := exec.Command("sbx", openCodeServerArgs(id, workspacePath, model, smallModel, port)...)
 	cmd.Stdout = s.stdout
 	cmd.Stderr = s.stderr
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("start opencode web: %w", err)
+		return fmt.Errorf("start opencode server: %w", err)
 	}
 	go func() { _ = cmd.Wait() }()
 	return nil
 }
 
-func (s *SBX) WaitForOpenCodeWeb(ctx context.Context, webURL string) error {
+func (s *SBX) WaitForOpenCodeServer(ctx context.Context, webURL string) error {
 	return waitForOpenCodeWeb(ctx, &http.Client{Timeout: 2 * time.Second}, strings.TrimRight(webURL, "/"))
 }
 
-func openCodeWebArgs(id string, workspacePath string, model string, smallModel string, port string) []string {
+func openCodeServerArgs(id string, workspacePath string, model string, smallModel string, port string) []string {
 	instructionsPath := filepath.Join(workspacePath, ".git", workspace.AgentInstructionsFilename)
 	return []string{
 		"exec", "--env", openCodeConfigEnvWithInstructions(model, smallModel, []string{instructionsPath}), "--env", "OPENAI_API_KEY=" + configuredOpenAIAPIKey(), Name(id), "--",
-		"sh", "-lc", "cd " + shellQuote(workspacePath) + " && exec opencode web --hostname 0.0.0.0 --port " + shellQuote(port),
+		"sh", "-lc", "cd " + shellQuote(workspacePath) + " && exec opencode serve --hostname 0.0.0.0 --port " + shellQuote(port),
 	}
 }
 

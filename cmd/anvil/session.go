@@ -98,7 +98,7 @@ func createSession(ctx context.Context, req server.CreateSessionRequest, id stri
 		return failedSession(err)
 	}
 	if mode == "opencode-web" {
-		if err := sbx.StartOpenCodeWeb(ctx, id, repositoryPath, model, defaultSessionSmallModel(), "4096"); err != nil {
+		if err := sbx.StartOpenCodeServer(ctx, id, repositoryPath, model, defaultSessionSmallModel(), "4096"); err != nil {
 			return failedSession(err)
 		}
 		hostPort, err := sbx.PublishedHostPort(ctx, id, "4096")
@@ -111,7 +111,7 @@ func createSession(ctx context.Context, req server.CreateSessionRequest, id stri
 		if webURL == "" {
 			return failedSession(fmt.Errorf("opencode web port was not published"))
 		}
-		if err := sbx.WaitForOpenCodeWeb(ctx, webURL); err != nil {
+		if err := sbx.WaitForOpenCodeServer(ctx, webURL); err != nil {
 			return failedSession(fmt.Errorf("wait for opencode web: %w", err))
 		}
 	}
@@ -329,11 +329,11 @@ func restoreOpenCodeWebRuntime(ctx context.Context, sbx *sandbox.SBX, session *s
 	if hostPort == "" {
 		return "", fmt.Errorf("published port: no published port")
 	}
-	if err := sbx.StartOpenCodeWeb(ctx, session.ID, session.WorkspacePath, defaultSessionModel(session.Model), defaultSessionSmallModel(), "4096"); err != nil {
+	if err := sbx.StartOpenCodeServer(ctx, session.ID, session.WorkspacePath, defaultSessionModel(session.Model), defaultSessionSmallModel(), "4096"); err != nil {
 		return "", err
 	}
 	webURL := "http://localhost:" + hostPort
-	if err := sbx.WaitForOpenCodeWeb(ctx, webURL); err != nil {
+	if err := sbx.WaitForOpenCodeServer(ctx, webURL); err != nil {
 		return "", fmt.Errorf("wait for opencode web: %w", err)
 	}
 	return hostPort, nil
@@ -500,11 +500,11 @@ func sessionPublishDescription(session *server.Session) string {
 		description.WriteString("/ui/?session=")
 		description.WriteString(session.ID)
 		description.WriteString("\n")
-		description.WriteString("- OpenCode session: ")
+		description.WriteString("- Anvil chat: ")
 		description.WriteString(publicURL)
-		description.WriteString("/opencode/")
+		description.WriteString("/ui/?session=")
 		description.WriteString(session.ID)
-		description.WriteString("/\n")
+		description.WriteString("\n")
 	} else {
 		description.WriteString("Set `ANVIL_PUBLIC_URL` on the Anvil server to include clickable session links in PRs.\n")
 	}

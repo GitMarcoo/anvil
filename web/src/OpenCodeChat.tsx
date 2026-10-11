@@ -1,0 +1,508 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import type {
+  Agent as OpenCodeAgent,
+  Event as OpenCodeEvent,
+  Message as OpenCodeMessage,
+  Part as OpenCodePart,
+  Permission as OpenCodePermission,
+  Provider as OpenCodeProvider,
+  Session as OpenCodeSession,
+  SessionStatus as OpenCodeSessionStatus
+} from "@opencode-ai/sdk/client";
+
+type ChatWorkspace = {
+  id: string;
+  title?: string;
+  workspacePath?: string;
+};
+
+type MessageEnvelope = {
+  info: OpenCodeMessage;
+  parts: OpenCodePart[];
+};
+
+type ModelOption = {
+  value: string;
+  label: string;
+};
+
+type PendingFile = {
+  id: string;
+  file: File;
+};
+
+type OpenCodeChatProps = {
+  session: ChatWorkspace;
+  model: string;
+  onModelChange: (model: string) => void;
+};
+
+function apiURL(base: string, path: string, directory: string) {
+  const url = new URL(`${base}${path}`, window.location.origin);
+  if (directory) url.searchParams.set("directory", directory);
+  return url.toString();
+}
+
+async function apiRequest<T>(base: string, directory: string, path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  const response = await fetch(apiURL(base, path, directory), { ...init, headers });
+  if (!response.ok) {
+    const body = await response.text();
+    throw new Error(body || `${response.status} ${response.statusText}`);
+  }
+  if (response.status === 204) return undefined as T;
+  return response.json() as Promise<T>;
+}
+
+function sessionUpdatedAt(session: OpenCodeSession) {
+  return session.time.updated || session.time.created;
+}
+
+function formatMessageTime(value?: number) {
+  if (!value) return "";
+  return new Date(value).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+function permissionDetail(permission: OpenCodePermission) {
+  const metadata = permission.metadata || {};
+  const command = typeof metadata.command === "string" ? metadata.command : "";
+  const description = typeof metadata.description === "string" ? metadata.description : "";
+  const pattern = Array.isArray(permission.pattern) ? permission.pattern.join(", ") : permission.pattern;
+  return command || description || pattern || permission.type;
+}
+
+function modelParts(model: string) {
+  const slash = model.indexOf("/");
+  if (slash < 1 || slash === model.length - 1) return null;
+  return { providerID: model.slice(0, slash), modelID: model.slice(slash + 1) };
+}
+
+function readFileDataURL(file: File) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error(`Could not read ${file.name}`));
+    reader.onerror = () => reject(reader.error || new Error(`Could not read ${file.name}`));
+    reader.readAsDataURL(file);
+  });
+}
+
+function formatFileSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function upsertMessage(messages: MessageEnvelope[], info: OpenCodeMessage): MessageEnvelope[] {
+  const index = messages.findIndex((message) => message.info.id === info.id);
+  if (index < 0) return [...messages, { info, parts: [] }].sort((left, right) => left.info.time.created - right.info.time.created);
+  const next = [...messages];
+  next[index] = { ...next[index], info };
+  return next;
+}
+
+function upsertPart(messages: MessageEnvelope[], part: OpenCodePart): MessageEnvelope[] {
+  const index = messages.findIndex((message) => message.info.id === part.messageID);
+  if (index < 0) return messages;
+  const next = [...messages];
+  const message = next[index];
+  const partIndex = message.parts.findIndex((current) => current.id === part.id);
+  const parts = [...message.parts];
+  if (partIndex < 0) parts.push(part);
+  else parts[partIndex] = part;
+  next[index] = { ...message, parts };
+  return next;
+}
+
+function OpenCodePartView({ part }: { part: OpenCodePart }) {
+  if (part.type === "text") return <div className="oc-message-text" key={part.id}><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer">{children}</a> }}>{part.text}</ReactMarkdown></div>;
+  if (part.type === "reasoning") return <details className="oc-reasoning" key={part.id}><summary>Reasoning</summary><pre>{part.text}</pre></details>;
+  if (part.type === "tool") {
+    const state = part.state;
+    const status = state.status;
+    const output = status === "completed" ? state.output : status === "error" ? state.error : "";
+    const title = status === "running" ? state.title : "";
+    return (
+      <details className={`oc-tool ${status}`} open={status === "running" || status === "error"} key={part.id}>
+        <summary><span className="oc-tool-name">{part.tool}</span><span className={`oc-tool-status ${status}`}>{title || status}</span></summary>
+        {Object.keys(state.input).length > 0 && <pre className="oc-tool-input">{JSON.stringify(state.input, null, 2)}</pre>}
+        {output && <pre className="oc-tool-output">{output}</pre>}
+      </details>
+    );
+  }
+  if (part.type === "file") return <div className="oc-file-part" key={part.id}>↳ {part.filename || part.url}</div>;
+  if (part.type === "patch") return <div className="oc-file-part" key={part.id}>Files changed</div>;
+  if (part.type === "subtask") return <div className="oc-file-part" key={part.id}>Subtask · {part.description}</div>;
+  if (part.type === "step-start") return <div className="oc-step-mark" key={part.id}>Working…</div>;
+  if (part.type === "step-finish") return null;
+  if (part.type === "retry") return <div className="oc-step-mark" key={part.id}>Retrying · {part.attempt}</div>;
+  if (part.type === "compaction") return <div className="oc-step-mark" key={part.id}>Conversation context compacted</div>;
+  return null;
+}
+
+function OpenCodeMessageView({ message }: { message: MessageEnvelope }) {
+  const role = message.info.role;
+  const messageError = role === "assistant" ? message.info.error : undefined;
+  return (
+    <article className={`oc-message ${role}`}>
+      <div className="oc-message-avatar">{role === "user" ? "Y" : "✳"}</div>
+      <div className="oc-message-body">
+        <div className="oc-message-meta"><strong>{role === "user" ? "You" : "Anvil"}</strong><span>{formatMessageTime(message.info.time.created)}</span></div>
+        <div className="oc-message-content">{message.parts.map((part) => <OpenCodePartView part={part} key={part.id} />)}</div>
+        {messageError && <div className="oc-inline-error">{messageError.name}: {"data" in messageError && "message" in messageError.data ? String(messageError.data.message) : "OpenCode reported an error."}</div>}
+      </div>
+    </article>
+  );
+}
+
+export function OpenCodeChat({ session, model, onModelChange }: OpenCodeChatProps) {
+  const base = `/opencode/${encodeURIComponent(session.id)}`;
+  const directory = session.workspacePath || "";
+  const [conversations, setConversations] = useState<OpenCodeSession[]>([]);
+  const [conversationId, setConversationId] = useState("");
+  const [messages, setMessages] = useState<MessageEnvelope[]>([]);
+  const [agents, setAgents] = useState<OpenCodeAgent[]>([]);
+  const [agent, setAgent] = useState("build");
+  const [models, setModels] = useState<ModelOption[]>([]);
+  const [draft, setDraft] = useState("");
+  const [attachments, setAttachments] = useState<PendingFile[]>([]);
+  const [pendingPermissions, setPendingPermissions] = useState<OpenCodePermission[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [connection, setConnection] = useState<"connecting" | "connected" | "reconnecting" | "error">("connecting");
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [respondingPermission, setRespondingPermission] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [diffs, setDiffs] = useState<Array<{ file: string; additions: number; deletions: number }>>([]);
+  const [showDiffs, setShowDiffs] = useState(false);
+  const feedRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const pinnedToBottomRef = useRef(true);
+
+  const request = useCallback(<T,>(path: string, init: RequestInit = {}) => apiRequest<T>(base, directory, path, init), [base, directory]);
+
+  const loadMessages = useCallback(async (id: string) => {
+    if (!id) return;
+    try {
+      const result = await request<MessageEnvelope[]>(`/session/${encodeURIComponent(id)}/message`);
+      setMessages(result);
+      setError("");
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : String(loadError));
+    }
+  }, [request]);
+
+  const loadDiffs = useCallback(async (id: string) => {
+    if (!id) return;
+    try {
+      const result = await request<Array<{ file: string; additions: number; deletions: number }>>(`/session/${encodeURIComponent(id)}/diff`);
+      setDiffs(result);
+    } catch {
+      setDiffs([]);
+    }
+  }, [request]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const bootstrap = async () => {
+      setConnection("connecting");
+      setError("");
+      try {
+        const listed = await request<OpenCodeSession[]>("/session");
+        if (cancelled) return;
+        const matching = listed.filter((item) => item.directory === directory).sort((left, right) => sessionUpdatedAt(right) - sessionUpdatedAt(left));
+        setConversations(matching);
+        if (matching.length > 0) {
+          setConversationId((current) => matching.some((item) => item.id === current) ? current : matching[0].id);
+        } else {
+          const created = await request<OpenCodeSession>("/session", { method: "POST", body: JSON.stringify({ title: session.title || "Anvil session" }) });
+          if (cancelled) return;
+          setConversations([created]);
+          setConversationId(created.id);
+        }
+        setConnection("connected");
+      } catch (loadError) {
+        if (!cancelled) {
+          setConnection("error");
+          setError(loadError instanceof Error ? loadError.message : String(loadError));
+        }
+      }
+    };
+    void bootstrap();
+    void request<OpenCodeAgent[]>("/agent").then((items) => {
+      if (cancelled) return;
+      const primary = items.filter((item) => item.mode !== "subagent");
+      setAgents(primary);
+      if (primary.length > 0 && !primary.some((item) => item.name === agent)) setAgent(primary.find((item) => item.name === "build")?.name || primary[0].name);
+    }).catch(() => undefined);
+    void request<{ providers: OpenCodeProvider[]; default: Record<string, string> }>("/config/providers").then((result) => {
+      if (cancelled) return;
+      const options = result.providers.flatMap((provider) => Object.values(provider.models)
+        .filter((item) => item.status !== "deprecated")
+        .map((item) => ({ value: `${provider.id}/${item.id}`, label: `${provider.name} · ${item.name}` })));
+      setModels(options.sort((left, right) => left.label.localeCompare(right.label)));
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [directory, request, session.title]);
+
+  useEffect(() => {
+    if (!conversationId) return;
+    setLoadingMessages(true);
+    setMessages([]);
+    setPendingPermissions([]);
+    void loadMessages(conversationId).finally(() => setLoadingMessages(false));
+    void loadDiffs(conversationId);
+    void request<Record<string, OpenCodeSessionStatus>>("/session/status").then((statuses) => {
+      setBusy(statuses[conversationId]?.type === "busy" || statuses[conversationId]?.type === "retry");
+    }).catch(() => undefined);
+
+    let refreshTimer: number | null = null;
+    const scheduleMessagesRefresh = () => {
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+      refreshTimer = window.setTimeout(() => {
+        void loadMessages(conversationId);
+        void loadDiffs(conversationId);
+      }, 250);
+    };
+    const eventSource = new EventSource(apiURL(base, "/event", directory));
+    eventSource.onopen = () => setConnection("connected");
+    eventSource.onerror = () => setConnection("reconnecting");
+    eventSource.onmessage = (messageEvent) => {
+      let event: OpenCodeEvent;
+      try {
+        event = JSON.parse(messageEvent.data) as OpenCodeEvent;
+      } catch {
+        return;
+      }
+      switch (event.type) {
+        case "message.updated":
+          if (event.properties.info.sessionID !== conversationId) return;
+          setMessages((current) => upsertMessage(current, event.properties.info));
+          scheduleMessagesRefresh();
+          break;
+        case "message.part.updated":
+          if (event.properties.part.sessionID !== conversationId) return;
+          setMessages((current) => upsertPart(current, event.properties.part));
+          scheduleMessagesRefresh();
+          break;
+        case "message.part.removed":
+          if (event.properties.sessionID !== conversationId) return;
+          scheduleMessagesRefresh();
+          break;
+        case "permission.updated":
+          if (event.properties.sessionID !== conversationId) return;
+          setPendingPermissions((current) => current.some((item) => item.id === event.properties.id) ? current : [...current, event.properties]);
+          setBusy(true);
+          break;
+        case "permission.replied":
+          if (event.properties.sessionID !== conversationId) return;
+          setPendingPermissions((current) => current.filter((item) => item.id !== event.properties.permissionID));
+          break;
+        case "session.status":
+          if (event.properties.sessionID === conversationId) {
+            const isBusy = event.properties.status.type !== "idle";
+            setBusy(isBusy);
+            if (!isBusy) setSending(false);
+          }
+          break;
+        case "session.idle":
+          if (event.properties.sessionID !== conversationId) return;
+          setBusy(false);
+          setSending(false);
+          scheduleMessagesRefresh();
+          break;
+        case "session.error":
+          if (event.properties.sessionID && event.properties.sessionID !== conversationId) return;
+          setBusy(false);
+          setSending(false);
+          if (event.properties.error) setError(formatOpenCodeError(event.properties.error));
+          break;
+        case "session.updated":
+          if (event.properties.info.directory !== directory) return;
+          setConversations((current) => current.some((item) => item.id === event.properties.info.id)
+            ? current.map((item) => item.id === event.properties.info.id ? event.properties.info : item).sort((left, right) => sessionUpdatedAt(right) - sessionUpdatedAt(left))
+            : [event.properties.info, ...current]);
+          break;
+        case "file.edited":
+          scheduleMessagesRefresh();
+          break;
+      }
+    };
+    return () => {
+      eventSource.close();
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+    };
+  }, [base, conversationId, directory, loadDiffs, loadMessages, request]);
+
+  useEffect(() => {
+    const feed = feedRef.current;
+    if (feed && pinnedToBottomRef.current) feed.scrollTop = feed.scrollHeight;
+  }, [messages, pendingPermissions]);
+
+  async function createConversation() {
+    setError("");
+    try {
+      const created = await request<OpenCodeSession>("/session", {
+        method: "POST",
+        body: JSON.stringify({ title: session.title || "Anvil session" })
+      });
+      setConversations((current) => [created, ...current.filter((item) => item.id !== created.id)]);
+      setConversationId(created.id);
+    } catch (createError) {
+      setError(createError instanceof Error ? createError.message : String(createError));
+    }
+  }
+
+  async function sendMessage(event: React.FormEvent) {
+    event.preventDefault();
+    const text = draft.trim();
+    if ((!text && attachments.length === 0) || !conversationId || sending || busy) return;
+    const chosenModel = modelParts(model);
+    if (!chosenModel) {
+      setError("Choose a model using provider/model format.");
+      return;
+    }
+    setError("");
+    setSending(true);
+    setBusy(true);
+    try {
+      const fileParts = await Promise.all(attachments.map(async ({ file }) => ({
+        type: "file" as const,
+        mime: file.type || "application/octet-stream",
+        filename: file.name,
+        url: await readFileDataURL(file)
+      })));
+      const parts = [...fileParts, ...(text ? [{ type: "text" as const, text }] : [])];
+      await request<void>(`/session/${encodeURIComponent(conversationId)}/prompt_async`, {
+        method: "POST",
+        body: JSON.stringify({ model: chosenModel, agent, parts })
+      });
+      setDraft("");
+      setAttachments([]);
+      await loadMessages(conversationId);
+    } catch (sendError) {
+      setDraft(text);
+      setBusy(false);
+      setSending(false);
+      setError(sendError instanceof Error ? sendError.message : String(sendError));
+    }
+  }
+
+  async function stopGeneration() {
+    if (!conversationId) return;
+    try {
+      await request<boolean>(`/session/${encodeURIComponent(conversationId)}/abort`, { method: "POST" });
+      setBusy(false);
+      setSending(false);
+    } catch (abortError) {
+      setError(abortError instanceof Error ? abortError.message : String(abortError));
+    }
+  }
+
+  async function answerPermission(permission: OpenCodePermission, response: "once" | "always" | "reject") {
+    setRespondingPermission(permission.id);
+    setError("");
+    try {
+      await request<boolean>(`/session/${encodeURIComponent(conversationId)}/permissions/${encodeURIComponent(permission.id)}`, {
+        method: "POST",
+        body: JSON.stringify({ response })
+      });
+      setPendingPermissions((current) => current.filter((item) => item.id !== permission.id));
+    } catch (permissionError) {
+      setError(permissionError instanceof Error ? permissionError.message : String(permissionError));
+    } finally {
+      setRespondingPermission(null);
+    }
+  }
+
+  return (
+    <div className="opencode-chat">
+      <div className="opencode-chat-toolbar">
+        <div className="oc-toolbar-left">
+          <span className="oc-brand-mark">✳</span>
+          <div className="oc-toolbar-title">
+            <strong>Agent chat</strong>
+            <span className={`oc-connection ${connection}`}><i />{connection === "connected" ? (busy ? "Working" : "Connected") : connection === "connecting" ? "Connecting…" : connection === "reconnecting" ? "Reconnecting…" : "Disconnected"}</span>
+          </div>
+        </div>
+        <div className="oc-toolbar-controls">
+          <select aria-label="OpenCode conversation" value={conversationId} onChange={(event) => setConversationId(event.target.value)} disabled={conversations.length === 0}>
+            {conversations.map((item) => <option key={item.id} value={item.id}>{item.title || "Untitled conversation"}</option>)}
+          </select>
+          <button className="oc-new-chat" type="button" onClick={() => void createConversation()} title="Start another chat">＋ New chat</button>
+        </div>
+      </div>
+
+      {diffs.length > 0 && <details className="oc-changes">
+        <summary>Changed files <span>{diffs.length}</span></summary>
+        <div className="oc-change-list">{diffs.map((diff) => <div className="oc-change-row" key={diff.file}><code>{diff.file}</code><span><i>+{diff.additions}</i> <b>−{diff.deletions}</b></span></div>)}</div>
+      </details>}
+
+      {error && <div className="oc-chat-error" role="alert"><span>{error}</span><button type="button" onClick={() => setError("")} aria-label="Dismiss error">×</button></div>}
+
+      <div className="oc-chat-feed" ref={feedRef} onScroll={(event) => {
+        const target = event.currentTarget;
+        pinnedToBottomRef.current = target.scrollHeight - target.scrollTop - target.clientHeight < 96;
+      }}>
+        {loadingMessages && messages.length === 0 && <div className="oc-chat-empty"><span className="loader" /><p>Loading conversation…</p></div>}
+        {!loadingMessages && messages.length === 0 && <div className="oc-chat-empty"><span className="oc-empty-spark">✳</span><strong>What should we work on?</strong><p>Describe a change, ask a question, or have the agent explore the project.</p></div>}
+        {messages.map((message) => <OpenCodeMessageView key={message.info.id} message={message} />)}
+        {pendingPermissions.map((permission) => <div className="oc-permission-card" key={permission.id}>
+          <div className="oc-permission-heading"><span className="oc-permission-icon">!</span><div><strong>Permission required</strong><small>{permission.title || permission.type}</small></div></div>
+          <p>{permissionDetail(permission)}</p>
+          {permission.pattern && <code className="oc-permission-pattern">{Array.isArray(permission.pattern) ? permission.pattern.join(", ") : permission.pattern}</code>}
+          <div className="oc-permission-actions">
+            <button type="button" disabled={respondingPermission === permission.id} onClick={() => void answerPermission(permission, "reject")}>Reject</button>
+            <button type="button" disabled={respondingPermission === permission.id} onClick={() => void answerPermission(permission, "always")}>Always allow</button>
+            <button type="button" className="allow-once" disabled={respondingPermission === permission.id} onClick={() => void answerPermission(permission, "once")}>{respondingPermission === permission.id ? "Sending…" : "Allow once"}</button>
+          </div>
+        </div>)}
+      </div>
+
+      <form className="oc-composer" onSubmit={(event) => void sendMessage(event)}>
+        {attachments.length > 0 && <div className="oc-attachments">{attachments.map(({ id, file }) => <span className="oc-attachment" key={id}><span>▧</span><span className="oc-attachment-name">{file.name}<small>{formatFileSize(file.size)}</small></span><button type="button" aria-label={`Remove ${file.name}`} onClick={() => setAttachments((current) => current.filter((item) => item.id !== id))}>×</button></span>)}</div>}
+        <textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => {
+          if (event.key === "Enter" && !event.shiftKey) {
+            event.preventDefault();
+            event.currentTarget.form?.requestSubmit();
+          }
+        }} placeholder="Ask the agent to build, fix, or explain something…" aria-label="Message the OpenCode agent" disabled={!conversationId} />
+        <div className="oc-composer-footer">
+          <div className="oc-composer-settings">
+            <input ref={fileInputRef} className="oc-file-input" type="file" multiple onChange={(event) => {
+              const selected = Array.from(event.target.files || []);
+              const oversized = selected.find((file) => file.size > 15 * 1024 * 1024);
+              if (oversized) setError(`${oversized.name} is larger than the 15 MB attachment limit.`);
+              else setAttachments((current) => [...current, ...selected.map((file) => ({ id: crypto.randomUUID(), file }))]);
+              event.target.value = "";
+            }} />
+            <button className="oc-attach-button" type="button" title="Attach files or images" aria-label="Attach files or images" onClick={() => fileInputRef.current?.click()}>＋</button>
+            <label className="sr-only" htmlFor={`oc-agent-${session.id}`}>Agent</label>
+            <select id={`oc-agent-${session.id}`} value={agent} onChange={(event) => setAgent(event.target.value)} aria-label="OpenCode agent">
+              {agents.length > 0 ? agents.map((item) => <option key={item.name} value={item.name}>{item.name}</option>) : <><option value="build">build</option><option value="plan">plan</option></>}
+            </select>
+            <label className="sr-only" htmlFor={`oc-model-${session.id}`}>Model</label>
+            <input id={`oc-model-${session.id}`} list={`oc-model-options-${session.id}`} value={model} onChange={(event) => onModelChange(event.target.value)} aria-label="OpenCode model" />
+            <datalist id={`oc-model-options-${session.id}`}>{models.map((item) => <option value={item.value} key={item.value}>{item.label}</option>)}</datalist>
+          </div>
+          <div className="oc-composer-actions">
+            {busy && <button type="button" className="oc-stop-button" onClick={() => void stopGeneration()}>Stop</button>}
+            <span className="oc-composer-hint">Enter to send · Shift+Enter for newline</span>
+            <button type="submit" className="oc-send-button" disabled={(!draft.trim() && attachments.length === 0) || !conversationId || busy}>{sending ? "Sending…" : "Send"}<span>↑</span></button>
+          </div>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function formatOpenCodeError(error: unknown) {
+  if (typeof error === "string") return error;
+  if (error && typeof error === "object" && "data" in error) {
+    const data = (error as { data?: unknown }).data;
+    if (data && typeof data === "object" && "message" in data) return String((data as { message: unknown }).message);
+  }
+  return "OpenCode reported an error.";
+}
