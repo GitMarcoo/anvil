@@ -71,6 +71,9 @@ func TestIsMissingSandboxRuntimeUsesCLIOutput(t *testing.T) {
 	if !isMissingSandboxRuntime(errors.New(`list docker sandbox ports: exit status 1: runtime not found`)) {
 		t.Fatal("expected missing runtime output to be recognized")
 	}
+	if !isMissingSandboxRuntime(errors.New(`publish ports: no container endpoint with IP address found`)) {
+		t.Fatal("expected missing sandbox endpoint output to be recognized")
+	}
 	if isMissingSandboxRuntime(errors.New(`list docker sandbox ports: exit status 1: refresh token failed deadline exceeded`)) {
 		t.Fatal("OAuth timeout must not be treated as a missing sandbox")
 	}

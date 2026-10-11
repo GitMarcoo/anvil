@@ -346,11 +346,13 @@ func parsePublishedHostPort(output string, sandboxPort string) string {
 
 func (s *SBX) Remove(ctx context.Context, id string) error {
 	cmd := exec.CommandContext(ctx, "sbx", "rm", "--force", Name(id))
-	cmd.Stdout = s.stdout
-	cmd.Stderr = s.stderr
 	cmd.Env = os.Environ()
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("remove docker sandbox: %w", err)
+	output, err := cmd.CombinedOutput()
+	if len(output) > 0 && s.stdout != nil {
+		_, _ = s.stdout.Write(output)
+	}
+	if err != nil {
+		return fmt.Errorf("remove docker sandbox: %w: %s", err, strings.TrimSpace(string(output)))
 	}
 	return nil
 }

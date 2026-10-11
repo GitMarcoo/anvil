@@ -171,19 +171,17 @@ func restoreOpenCodeWebSession(ctx context.Context, srv *server.Server, session 
 	sbx := sandbox.NewSBX(os.Stdout, os.Stderr)
 	var hostPort string
 	var err error
+	recreateAttempted := false
 	if session.Status == "failed" {
-		if removeErr := sbx.Remove(ctx, session.ID); removeErr != nil {
-			logger.Warn("remove partial sandbox before retry", "error", removeErr)
-		}
 		err = recreateOpenCodeWebSandbox(ctx, sbx, session)
-		if err == nil {
-			hostPort, err = restoreOpenCodeWebRuntime(ctx, sbx, session)
-		}
-	} else {
+		recreateAttempted = true
+	}
+	if err == nil {
 		hostPort, err = restoreOpenCodeWebRuntime(ctx, sbx, session)
 	}
-	if err != nil && isMissingSandboxRuntime(err) {
+	if err != nil && !recreateAttempted && isMissingSandboxRuntime(err) {
 		logger.Warn("restore opencode web runtime missing; recreating sandbox", "error", err)
+		recreateAttempted = true
 		if recreateErr := recreateOpenCodeWebSandbox(ctx, sbx, session); recreateErr != nil {
 			err = recreateErr
 		} else {
@@ -239,6 +237,9 @@ func restoreTerminalSession(ctx context.Context, srv *server.Server, session *se
 }
 
 func recreateOpenCodeWebSandbox(ctx context.Context, sbx *sandbox.SBX, session *server.Session) error {
+	if err := sbx.Remove(ctx, session.ID); err != nil && !isMissingSandboxRuntime(err) {
+		return fmt.Errorf("remove sandbox before recreate: %w", err)
+	}
 	if err := sbx.CreateSession(ctx, sandbox.SessionSpec{ID: session.ID, Agent: "opencode", Template: sessionTemplate(os.Getenv("ANVIL_TEMPLATE"), "opencode"), WorkspacePath: session.WorkspacePath, PublishPorts: sessionPublishedPorts(session)}); err != nil {
 		return fmt.Errorf("recreate sandbox: %w", err)
 	}
@@ -274,7 +275,7 @@ func restoreOpenCodeWebRuntime(ctx context.Context, sbx *sandbox.SBX, session *s
 
 func isMissingSandboxRuntime(err error) bool {
 	message := strings.ToLower(err.Error())
-	return strings.Contains(message, "runtime not found") || strings.Contains(message, "sandbox not found") || strings.Contains(message, "no such sandbox")
+	return strings.Contains(message, "runtime not found") || strings.Contains(message, "sandbox not found") || strings.Contains(message, "no such sandbox") || strings.Contains(message, "no container endpoint with ip address found")
 }
 
 func defaultSessionModel(model string) string {
