@@ -232,7 +232,7 @@ func (s *Server) publishedHostPorts(ctx context.Context, session *Session) (map[
 	if name == "" {
 		name = "anvil-" + session.ID
 	}
-	portsCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	portsCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(portsCtx, "sbx", "ports", name)
 	output, err := cmd.CombinedOutput()
@@ -241,7 +241,7 @@ func (s *Server) publishedHostPorts(ctx context.Context, session *Session) (map[
 	}
 	hostPorts := parseSandboxHostPorts(string(output))
 	s.mu.Lock()
-	s.previewPortCache[session.ID] = previewPortCacheEntry{hostPorts: hostPorts, expiresAt: now.Add(5 * time.Second)}
+	s.previewPortCache[session.ID] = previewPortCacheEntry{hostPorts: hostPorts, expiresAt: now.Add(30 * time.Second)}
 	s.mu.Unlock()
 	return hostPorts, nil
 }

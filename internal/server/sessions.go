@@ -402,6 +402,7 @@ func (s *Server) updateSession(id string, fn func(*Session)) {
 	defer s.mu.Unlock()
 	if session := s.sessions[id]; session != nil {
 		fn(session)
+		delete(s.previewPortCache, id)
 		s.saveSessionLocked(session)
 	}
 }
