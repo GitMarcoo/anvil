@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { groupModelOptions, type ModelOption } from "./modelOptions";
 import type {
   Agent as OpenCodeAgent,
   Event as OpenCodeEvent,
@@ -21,11 +22,6 @@ type ChatWorkspace = {
 type MessageEnvelope = {
   info: OpenCodeMessage;
   parts: OpenCodePart[];
-};
-
-type ModelOption = {
-  value: string;
-  label: string;
 };
 
 type PendingFile = {
@@ -57,7 +53,9 @@ type OpenCodeChatCache = {
 type OpenCodeChatProps = {
   session: ChatWorkspace;
   model: string;
+  models: ModelOption[];
   onModelChange: (model: string) => void;
+  onModelsChange: (models: ModelOption[]) => void;
 };
 
 function apiURL(base: string, path: string, directory: string) {
@@ -207,7 +205,7 @@ function OpenCodeMessageView({ message }: { message: MessageEnvelope }) {
   );
 }
 
-export function OpenCodeChat({ session, model, onModelChange }: OpenCodeChatProps) {
+export function OpenCodeChat({ session, model, models, onModelChange, onModelsChange }: OpenCodeChatProps) {
   const base = `/opencode/${encodeURIComponent(session.id)}`;
   const directory = session.workspacePath || "";
   const [initialCache] = useState(() => readOpenCodeChatCache(session.id));
@@ -217,7 +215,6 @@ export function OpenCodeChat({ session, model, onModelChange }: OpenCodeChatProp
   const messages = messagesByConversation[conversationId] || [];
   const [agents, setAgents] = useState<OpenCodeAgent[]>([]);
   const [agent, setAgent] = useState("build");
-  const [models, setModels] = useState<ModelOption[]>([]);
   const [drafts, setDrafts] = useState<Record<string, string>>(() => initialCache.drafts || {});
   const draft = drafts[conversationId] || "";
   const [attachmentsByConversation, setAttachmentsByConversation] = useState<Record<string, PendingFile[]>>({});
@@ -406,15 +403,17 @@ export function OpenCodeChat({ session, model, onModelChange }: OpenCodeChatProp
       setAgents(primary);
       if (primary.length > 0 && !primary.some((item) => item.name === agent)) setAgent(primary.find((item) => item.name === "build")?.name || primary[0].name);
     }).catch(() => undefined);
-    void request<{ providers: OpenCodeProvider[]; default: Record<string, string> }>("/config/providers").then((result) => {
+    void request<{ all: OpenCodeProvider[]; connected: string[] }>("/provider").then((result) => {
       if (cancelled) return;
-      const options = result.providers.flatMap((provider) => Object.values(provider.models)
+      const connectedProviders = new Set(result.connected);
+      const options = result.all.filter((provider) => connectedProviders.has(provider.id)).flatMap((provider) => Object.values(provider.models)
         .filter((item) => item.status !== "deprecated")
-        .map((item) => ({ value: `${provider.id}/${item.id}`, label: `${provider.name} · ${item.name}` })));
-      setModels(options.sort((left, right) => left.label.localeCompare(right.label)));
+        .map((item) => ({ value: `${provider.id}/${item.id}`, label: item.name, providerId: provider.id, providerName: provider.name })));
+      const sortedOptions = options.sort((left, right) => `${left.providerName} ${left.label}`.localeCompare(`${right.providerName} ${right.label}`));
+      onModelsChange(sortedOptions);
     }).catch(() => undefined);
     return () => { cancelled = true; };
-  }, [directory, request, session.title]);
+  }, [directory, onModelsChange, request, session.title]);
 
   useEffect(() => {
     if (!conversationId) return;
@@ -606,6 +605,7 @@ export function OpenCodeChat({ session, model, onModelChange }: OpenCodeChatProp
   }
 
   const activeQueue = queuedMessages.filter((item) => item.conversationId === conversationId);
+  const modelGroups = groupModelOptions(models);
   const queuePaused = pausedQueueIds.includes(conversationId);
   const queueNeedsAttachments = activeQueue[0]?.missingAttachmentNames?.length;
 
@@ -685,8 +685,12 @@ export function OpenCodeChat({ session, model, onModelChange }: OpenCodeChatProp
               {agents.length > 0 ? agents.map((item) => <option key={item.name} value={item.name}>{item.name}</option>) : <><option value="build">build</option><option value="plan">plan</option></>}
             </select>
             <label className="sr-only" htmlFor={`oc-model-${session.id}`}>Model</label>
-            <input id={`oc-model-${session.id}`} list={`oc-model-options-${session.id}`} value={model} onChange={(event) => onModelChange(event.target.value)} aria-label="OpenCode model" />
-            <datalist id={`oc-model-options-${session.id}`}>{models.map((item) => <option value={item.value} key={item.value}>{item.label}</option>)}</datalist>
+            <select id={`oc-model-${session.id}`} className="oc-model-select" value={model} onChange={(event) => onModelChange(event.target.value)} aria-label="OpenCode provider and model">
+              {model && !models.some((item) => item.value === model) && <option value={model}>{model}</option>}
+              {modelGroups.map((group) => <optgroup label={group.providerName} key={group.providerId}>
+                {group.options.map((item) => <option value={item.value} key={item.value}>{item.label}</option>)}
+              </optgroup>)}
+            </select>
           </div>
           <div className="oc-composer-actions">
             {busy && <button type="button" className="oc-stop-button" onClick={() => void stopGeneration()}>Stop</button>}

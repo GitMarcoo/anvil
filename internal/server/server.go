@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"anvil/internal/config"
+	gitpkg "anvil/internal/git"
 )
 
 type Executor func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error
@@ -39,6 +40,7 @@ type Server struct {
 	stopper           SessionStopper
 	store             SessionStore
 	taskStore         TaskStore
+	gitClient         *gitpkg.Client
 	taskWebhookURL    string
 	taskWebhookSecret string
 	logger            *slog.Logger
@@ -46,6 +48,7 @@ type Server struct {
 	uiDir             string
 
 	mu                  sync.RWMutex
+	gitOps              sync.Mutex
 	tasks               map[string]*Task
 	taskCancels         map[string]context.CancelFunc
 	taskEventLog        map[string][]TaskEvent
@@ -246,6 +249,10 @@ func (s *Server) SetSessionRestarter(restarter SessionRestarter) {
 
 func (s *Server) SetSessionStopper(stopper SessionStopper) {
 	s.stopper = stopper
+}
+
+func (s *Server) SetGitClient(client *gitpkg.Client) {
+	s.gitClient = client
 }
 
 func (s *Server) SetSessionStore(store SessionStore) {

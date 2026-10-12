@@ -52,7 +52,9 @@ func (s *Server) publishSession(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	s.gitOps.Lock()
 	result, err := s.publisher(r.Context(), session, req, s.logger.With("session_id", id))
+	s.gitOps.Unlock()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

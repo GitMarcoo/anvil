@@ -31,6 +31,18 @@ type CommitOptions struct {
 	Message     string
 }
 
+type Branch struct {
+	Name    string `json:"name"`
+	Remote  bool   `json:"remote,omitempty"`
+	Current bool   `json:"current,omitempty"`
+}
+
+type BranchState struct {
+	Current  string   `json:"current"`
+	Default  string   `json:"default"`
+	Branches []Branch `json:"branches"`
+}
+
 func (s ChangeSummary) ChangedFileCount() int {
 	return len(s.ModifiedTracked) + len(s.AddedUntracked) + len(s.Deleted) + len(s.Renamed)
 }
@@ -109,7 +121,103 @@ func (c *Client) Checkout(ctx context.Context, repositoryPath, branch string) er
 }
 
 func (c *Client) CreateBranch(ctx context.Context, repositoryPath, branch string) error {
-	return run(ctx, repositoryPath, "checkout", "-b", branch)
+	if err := validateBranchName(ctx, repositoryPath, branch); err != nil {
+		return err
+	}
+	return run(ctx, repositoryPath, "switch", "-c", branch)
+}
+
+func (c *Client) Branches(ctx context.Context, repositoryPath string) (BranchState, error) {
+	current, err := output(ctx, repositoryPath, "branch", "--show-current")
+	if err != nil {
+		return BranchState{}, err
+	}
+	refs, err := output(ctx, repositoryPath, "for-each-ref", "--format=%(refname:short)%09%(HEAD)", "refs/heads", "refs/remotes/origin")
+	if err != nil {
+		return BranchState{}, err
+	}
+	state := BranchState{Current: strings.TrimSpace(current)}
+	if branch, err := c.DetectDefaultBranch(ctx, repositoryPath); err == nil {
+		state.Default = branch
+	}
+	for _, line := range strings.Split(strings.TrimSpace(refs), "\n") {
+		if line == "" {
+			continue
+		}
+		parts := strings.SplitN(line, "\t", 2)
+		name := parts[0]
+		remote := strings.HasPrefix(name, "origin/")
+		if name == "origin/HEAD" {
+			continue
+		}
+		isCurrent := len(parts) == 2 && parts[1] == "*"
+		state.Branches = append(state.Branches, Branch{Name: name, Remote: remote, Current: isCurrent})
+	}
+	sort.Slice(state.Branches, func(i, j int) bool {
+		if state.Branches[i].Remote != state.Branches[j].Remote {
+			return !state.Branches[i].Remote
+		}
+		return state.Branches[i].Name < state.Branches[j].Name
+	})
+	return state, nil
+}
+
+func (c *Client) SwitchBranch(ctx context.Context, repositoryPath, branch string) error {
+	if strings.HasPrefix(branch, "origin/") {
+		localBranch := strings.TrimPrefix(branch, "origin/")
+		if localBranch == "" || localBranch == "HEAD" {
+			return fmt.Errorf("invalid remote branch %q", branch)
+		}
+		if err := validateBranchName(ctx, repositoryPath, localBranch); err != nil {
+			return err
+		}
+		if _, err := output(ctx, repositoryPath, "show-ref", "--verify", "--quiet", "refs/heads/"+localBranch); err == nil {
+			return run(ctx, repositoryPath, "switch", localBranch)
+		}
+		if _, err := output(ctx, repositoryPath, "show-ref", "--verify", "--quiet", "refs/remotes/"+branch); err != nil {
+			return fmt.Errorf("remote branch %q does not exist", branch)
+		}
+		return run(ctx, repositoryPath, "switch", "--track", "-c", localBranch, branch)
+	}
+	if err := validateBranchName(ctx, repositoryPath, branch); err != nil {
+		return err
+	}
+	return run(ctx, repositoryPath, "switch", branch)
+}
+
+func (c *Client) PullDefaultBranch(ctx context.Context, repositoryPath string) (BranchState, string, error) {
+	state, err := c.Branches(ctx, repositoryPath)
+	if err != nil {
+		return BranchState{}, "", err
+	}
+	if state.Current == "" {
+		return BranchState{}, "", fmt.Errorf("cannot pull into a detached HEAD")
+	}
+	if state.Default == "" {
+		return BranchState{}, "", fmt.Errorf("could not determine the remote default branch")
+	}
+	outputText, err := output(ctx, repositoryPath, "pull", "--no-rebase", "--no-edit", "origin", state.Default)
+	if err != nil {
+		return BranchState{}, "", err
+	}
+	state, err = c.Branches(ctx, repositoryPath)
+	if err != nil {
+		return BranchState{}, outputText, err
+	}
+	return state, strings.TrimSpace(outputText), nil
+}
+
+func validateBranchName(ctx context.Context, repositoryPath, branch string) error {
+	if strings.TrimSpace(branch) == "" {
+		return fmt.Errorf("branch name is required")
+	}
+	if branch != strings.TrimSpace(branch) {
+		return fmt.Errorf("branch name cannot start or end with whitespace")
+	}
+	if err := run(ctx, repositoryPath, "check-ref-format", "--branch", branch); err != nil {
+		return fmt.Errorf("invalid branch name %q: %w", branch, err)
+	}
+	return nil
 }
 
 func (c *Client) Status(ctx context.Context, repositoryPath string) (string, error) {

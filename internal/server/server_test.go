@@ -9,12 +9,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"anvil/internal/config"
+	gitpkg "anvil/internal/git"
 )
 
 func TestCreateAndGetTask(t *testing.T) {
@@ -96,6 +98,53 @@ func TestRootRedirectsToUI(t *testing.T) {
 	}
 	if got := w.Header().Get("Location"); got != "/ui/" {
 		t.Fatalf("Location = %q", got)
+	}
+}
+
+func TestSessionBranchRoutes(t *testing.T) {
+	repo := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, output)
+		}
+	}
+	run("init", "-b", "main")
+	run("config", "user.email", "test@example.com")
+	run("config", "user.name", "Test User")
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("test\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "README.md")
+	run("commit", "-m", "initial")
+
+	srv := NewWithSessions(nil, nil, nil, slog.Default(), "")
+	srv.SetGitClient(gitpkg.NewClient())
+	srv.setSession(&Session{ID: "branch-session", Status: "running", WorkspacePath: repo})
+	get := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(get, httptest.NewRequest(http.MethodGet, "/sessions/branch-session/branches", nil))
+	if get.Code != http.StatusOK {
+		t.Fatalf("get branches status = %d body = %s", get.Code, get.Body.String())
+	}
+	var state gitpkg.BranchState
+	if err := json.NewDecoder(get.Body).Decode(&state); err != nil {
+		t.Fatal(err)
+	}
+	if state.Current != "main" {
+		t.Fatalf("initial branch state = %+v", state)
+	}
+
+	create := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(create, httptest.NewRequest(http.MethodPost, "/sessions/branch-session/branches", strings.NewReader(`{"name":"feature/ui"}`)))
+	if create.Code != http.StatusOK || !strings.Contains(create.Body.String(), `"current":"feature/ui"`) {
+		t.Fatalf("create branch status = %d body = %s", create.Code, create.Body.String())
+	}
+	switchBranch := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(switchBranch, httptest.NewRequest(http.MethodPut, "/sessions/branch-session/branches", strings.NewReader(`{"name":"main"}`)))
+	if switchBranch.Code != http.StatusOK || !strings.Contains(switchBranch.Body.String(), `"current":"main"`) {
+		t.Fatalf("switch branch status = %d body = %s", switchBranch.Code, switchBranch.Body.String())
 	}
 }
 
