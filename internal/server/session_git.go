@@ -10,6 +10,10 @@ type sessionBranchRequest struct {
 	Name string `json:"name"`
 }
 
+type sessionCommitPushRequest struct {
+	Message string `json:"message"`
+}
+
 func (s *Server) getSessionBranches(w http.ResponseWriter, r *http.Request) {
 	session, ok := s.gitWorkspace(w, r)
 	if !ok {
@@ -94,6 +98,30 @@ func (s *Server) pullSessionDefaultBranch(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"state": state, "output": output})
+}
+
+func (s *Server) commitAndPushSessionBranch(w http.ResponseWriter, r *http.Request) {
+	var req sessionCommitPushRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if strings.TrimSpace(req.Message) == "" {
+		writeError(w, http.StatusBadRequest, "commit message is required")
+		return
+	}
+	session, ok := s.gitWorkspace(w, r)
+	if !ok {
+		return
+	}
+	s.gitOps.Lock()
+	defer s.gitOps.Unlock()
+	result, err := s.gitClient.CommitAndPush(r.Context(), session.WorkspacePath, req.Message)
+	if err != nil {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (s *Server) gitWorkspace(w http.ResponseWriter, r *http.Request) (*Session, bool) {

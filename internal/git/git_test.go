@@ -128,6 +128,14 @@ func TestPullDefaultBranchIntoCurrentBranch(t *testing.T) {
 	if contents, err := os.ReadFile(filepath.Join(clone, "from-main.txt")); err != nil || string(contents) != "pulled\n" {
 		t.Fatalf("pulled file = %q, error = %v", contents, err)
 	}
+	writeFile(t, clone, "feature-change.txt", "feature\n")
+	commitResult, err := c.CommitAndPush(ctx, clone, "Add feature change")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !commitResult.Changed || commitResult.Commit == "" || commitResult.Branch != "feature/ui" {
+		t.Fatalf("commit and push result = %+v", commitResult)
+	}
 }
 
 func TestChangeSummaryIncludesUntrackedAndTrackedStates(t *testing.T) {

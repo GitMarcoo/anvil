@@ -206,6 +206,8 @@ function App() {
   const [branchError, setBranchError] = useState("");
   const [branchName, setBranchName] = useState("");
   const [creatingBranch, setCreatingBranch] = useState(false);
+  const [showCommitForm, setShowCommitForm] = useState(false);
+  const [commitMessage, setCommitMessage] = useState("Update workspace changes");
   const [gitBusy, setGitBusy] = useState(false);
   const [repo, setRepo] = useState("");
   const [manualRepo, setManualRepo] = useState(false);
@@ -496,7 +498,9 @@ function App() {
         method: "POST",
         body: JSON.stringify({ createPR: true })
       });
-      setMessage(result.pullRequestUrl || `Publish status: ${result.status}${result.branch ? ` on ${result.branch}` : ""}${typeof result.changedFiles === "number" ? ` (${result.changedFiles} changed file${result.changedFiles === 1 ? "" : "s"})` : ""}`);
+      setMessage(result.pullRequestUrl
+        ? `Published ${result.branch ? `branch ${result.branch}` : "changes"} as a pull request. Use Open pull request to review or merge it.`
+        : `Publish status: ${result.status}${result.branch ? ` on ${result.branch}` : ""}${typeof result.changedFiles === "number" ? ` (${result.changedFiles} changed file${result.changedFiles === 1 ? "" : "s"})` : ""}`);
       await refresh();
     } catch (error) {
       setMessage(error instanceof Error ? `Publish failed: ${error.message}` : `Publish failed: ${String(error)}`);
@@ -537,6 +541,27 @@ function App() {
       setBranchName("");
       setCreatingBranch(false);
       setMessage(`Created and switched to ${state.current}.`);
+    } catch (error) {
+      setBranchError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setGitBusy(false);
+    }
+  }
+
+  async function commitAndPushBranch(event: React.FormEvent) {
+    event.preventDefault();
+    if (!activeSession || !commitMessage.trim()) return;
+    setGitBusy(true);
+    setBranchError("");
+    try {
+      const result = await request<{ branch: string; commit?: string; changed: boolean; output?: string }>(`/sessions/${activeSession.id}/commit-push`, {
+        method: "POST",
+        body: JSON.stringify({ message: commitMessage.trim() })
+      });
+      const state = await request<GitBranchState>(`/sessions/${activeSession.id}/branches`);
+      setBranchState(state);
+      setShowCommitForm(false);
+      setMessage(result.changed ? `Committed ${result.commit} and pushed ${result.branch}.` : result.output || "No workspace changes to commit.");
     } catch (error) {
       setBranchError(error instanceof Error ? error.message : String(error));
     } finally {
@@ -752,6 +777,8 @@ function App() {
             {activeSession && view === "workspace" && (
               <>
                 {activeSession.mode === "opencode-web" && <span className="usage-summary">{activeSession.usage ? `${formatCost(activeSession.usage.cost)} used` : activeSession.status === "running" ? "Cost loading…" : "Cost unavailable"}</span>}
+                {activeSession.pullRequestUrl && <a className="toolbar-button pull-request-link" href={activeSession.pullRequestUrl} target="_blank" rel="noreferrer" aria-label="Open pull request" title="Open pull request">Open PR ↗</a>}
+                {activeSession.pullRequestUrl && <a className="toolbar-button pull-request-link" href={activeSession.pullRequestUrl} target="_blank" rel="noreferrer">Open pull request ↗</a>}
                 {activeSession.status === "running" && <button className="toolbar-button" disabled={busy} type="button" onClick={() => void stopSession(activeSession.id)}>Stop</button>}
                 {canRestart(activeSession) && <button className="toolbar-button" disabled={busy} type="button" onClick={() => void restartSession(activeSession.id)}>Restart</button>}
                 <button className="toolbar-button primary-toolbar-button" disabled={busy || !canPublish(activeSession)} type="button" onClick={() => void publishSession(activeSession.id)}>Publish changes</button>
@@ -797,12 +824,19 @@ function App() {
                 </select>
                 <button type="button" disabled={!branchState || gitBusy} onClick={() => { setCreatingBranch((open) => !open); setBranchName(""); }}>＋ New branch</button>
                 <button className="pull-main-button" type="button" disabled={!branchState?.default || gitBusy} onClick={() => void pullDefaultBranch()}>{gitBusy ? "Working…" : `Pull ${branchState?.default || "main"}`}</button>
+                <button type="button" disabled={!branchState?.current || gitBusy} onClick={() => { setShowCommitForm((open) => !open); setCommitMessage(`Update ${activeSession.title || "workspace changes"}`); }}>Commit &amp; push</button>
               </div>
               {creatingBranch && <form className="branch-create-form" onSubmit={(event) => void createBranch(event)}>
                 <label className="sr-only" htmlFor="new-branch-name">New branch name</label>
                 <input id="new-branch-name" autoFocus value={branchName} onChange={(event) => setBranchName(event.target.value)} placeholder="feature/my-change" />
                 <button type="submit" disabled={gitBusy || !branchName.trim()}>Create</button>
                 <button type="button" className="branch-cancel-button" onClick={() => setCreatingBranch(false)}>Cancel</button>
+              </form>}
+              {showCommitForm && <form className="branch-create-form commit-push-form" onSubmit={(event) => void commitAndPushBranch(event)}>
+                <label className="sr-only" htmlFor="commit-message">Commit message</label>
+                <input id="commit-message" value={commitMessage} onChange={(event) => setCommitMessage(event.target.value)} placeholder="Commit message" />
+                <button type="submit" disabled={gitBusy || !commitMessage.trim()}>{gitBusy ? "Pushing…" : "Commit & push"}</button>
+                <button type="button" className="branch-cancel-button" onClick={() => setShowCommitForm(false)}>Cancel</button>
               </form>}
               {branchError && <p className="branch-error" role="alert">{branchError}</p>}
             </div>
@@ -854,7 +888,7 @@ function App() {
                   {activeSession.status === "running" ? <TerminalSurface key={`${activeSession.id}-shell`} session={activeSession} shell /> : <div className="terminal-unavailable">Start or restart the sandbox to open a shell.</div>}
                 </div>
                 <div className={`inspector-content api-content${workspaceTab === "api" ? " is-active" : ""}`} aria-hidden={workspaceTab !== "api"}>
-                  <ApiClient key={activeSession.id} sessionId={activeSession.id} ports={previewPorts} port={previewPort} onPortChange={setPreviewPort} />
+                  <ApiClient key={activeSession.id} sessionId={activeSession.id} apiToken={apiToken} ports={previewPorts} port={previewPort} onPortChange={setPreviewPort} />
                 </div>
               </section>
             </div>

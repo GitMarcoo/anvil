@@ -58,6 +58,22 @@ func TestSessionTemplateDefaultsToAgent(t *testing.T) {
 	}
 }
 
+func TestSessionPublishDescriptionIncludesAgentReport(t *testing.T) {
+	repositoryPath := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repositoryPath, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repositoryPath, ".git", "ANVIL_MERGE_REQUEST.md"), []byte("## Why\n\nShow the user the actual workspace changes.\n\n## What Was Implemented\n\nAdded a branch toolbar.\n\n## Validation\n\ngo test ./... passed."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	description := sessionPublishDescription(&server.Session{ID: "session-1", Title: "Workspace controls", WorkspacePath: repositoryPath})
+	for _, want := range []string{"Workspace controls", "## Why", "Show the user the actual workspace changes.", "## What Was Implemented", "Added a branch toolbar."} {
+		if !strings.Contains(description, want) {
+			t.Errorf("description does not contain %q:\n%s", want, description)
+		}
+	}
+}
+
 func TestSessionPublishedPortsRetainsPreviewPorts(t *testing.T) {
 	session := &server.Session{Sandbox: &server.Sandbox{PublishedPorts: []string{"3000", "5173"}}}
 	got := sessionPublishedPorts(session)
