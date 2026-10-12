@@ -3,6 +3,8 @@ import { createRoot } from "react-dom/client";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
+import { ApiClient } from "./ApiClient";
+import { groupModelOptions, type ModelOption } from "./modelOptions";
 import { OpenCodeChat } from "./OpenCodeChat";
 import "./styles.css";
 
@@ -49,6 +51,18 @@ type Task = {
   createdAt?: string;
 };
 
+type GitBranch = {
+  name: string;
+  remote?: boolean;
+  current?: boolean;
+};
+
+type GitBranchState = {
+  current: string;
+  default: string;
+  branches: GitBranch[];
+};
+
 type PublicConfig = {
   defaultModel: string;
   defaultSmallModel: string;
@@ -64,9 +78,10 @@ type RepositoryOption = {
 };
 
 type View = "workspace" | "tasks";
-type WorkspaceTab = "preview" | "terminal";
+type WorkspaceTab = "preview" | "terminal" | "api";
 
 const previewCandidates = [5173, 3000, 4173, 8080, 8000];
+const modelOptionsStorageKey = "anvil.connectedModelOptions.v1";
 
 type BrowserCache<T> = { cachedAt: number; value: T };
 
@@ -178,7 +193,7 @@ function App() {
     return cached?.find((session) => session.status === "running")?.id || cached?.[0]?.id || null;
   });
   const [view, setView] = useState<View>("workspace");
-  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("preview");
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("terminal");
   const [chatWidth, setChatWidth] = useState(() => {
     const savedWidth = Number(window.localStorage.getItem("anvil.chatWidth"));
     return Number.isFinite(savedWidth) && savedWidth >= 32 && savedWidth <= 78 ? savedWidth : 62;
@@ -187,12 +202,25 @@ function App() {
   const [previewPort, setPreviewPort] = useState<number | null>(null);
   const [previewScanNonce, setPreviewScanNonce] = useState(0);
   const [previewFrameRevision, setPreviewFrameRevision] = useState(0);
+  const [branchState, setBranchState] = useState<GitBranchState | null>(null);
+  const [branchError, setBranchError] = useState("");
+  const [branchName, setBranchName] = useState("");
+  const [creatingBranch, setCreatingBranch] = useState(false);
+  const [gitBusy, setGitBusy] = useState(false);
   const [repo, setRepo] = useState("");
   const [manualRepo, setManualRepo] = useState(false);
   const [taskPrompt, setTaskPrompt] = useState("Make a small useful change and run tests.");
   const [sessionMode, setSessionMode] = useState<"opencode-web" | "terminal">("opencode-web");
   const [sessionAgent, setSessionAgent] = useState("opencode");
   const [model, setModel] = useState(() => window.localStorage.getItem("anvil.model") || "");
+  const [modelOptions, setModelOptions] = useState<ModelOption[]>(() => {
+    try {
+      const cached = JSON.parse(window.localStorage.getItem(modelOptionsStorageKey) || "null");
+      return Array.isArray(cached) ? cached as ModelOption[] : [];
+    } catch {
+      return [];
+    }
+  });
   const [showNewSession, setShowNewSession] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -202,6 +230,13 @@ function App() {
 
   const activeSession = sessions.find((session) => session.id === activeSessionId) || null;
   const selectedModel = model.trim() || config?.defaultModel || "openai/gpt-5.5";
+  const availableModelOptions = modelOptions.length > 0
+    ? modelOptions
+    : [{ value: selectedModel, label: `Anvil default · ${selectedModel}` }];
+  const sessionModelOptions = availableModelOptions.some((option) => option.value === selectedModel)
+    ? availableModelOptions
+    : [{ value: selectedModel, label: `Selected · ${selectedModel}` }, ...availableModelOptions];
+  const sessionModelGroups = groupModelOptions(sessionModelOptions);
 
   useEffect(() => {
     window.localStorage.setItem("anvil.apiToken", apiToken);
@@ -211,6 +246,10 @@ function App() {
     if (model.trim()) window.localStorage.setItem("anvil.model", model.trim());
     else window.localStorage.removeItem("anvil.model");
   }, [model]);
+
+  useEffect(() => {
+    window.localStorage.setItem(modelOptionsStorageKey, JSON.stringify(modelOptions));
+  }, [modelOptions]);
 
   useEffect(() => {
     if (!model && config?.defaultModel) setModel(config.defaultModel);
@@ -292,6 +331,28 @@ function App() {
       if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [activeSession?.id, activeSession?.status, apiToken, previewScanNonce]);
+
+  useEffect(() => {
+    const sessionId = activeSession?.id;
+    if (!sessionId || !activeSession?.workspacePath) {
+      setBranchState(null);
+      setBranchError("");
+      return;
+    }
+    let cancelled = false;
+    setBranchState(null);
+    setBranchError("");
+    const loadBranches = () => {
+      void request<GitBranchState>(`/sessions/${sessionId}/branches`).then((state) => {
+        if (!cancelled) setBranchState(state);
+      }).catch((error) => {
+        if (!cancelled) setBranchError(error instanceof Error ? error.message : String(error));
+      });
+    };
+    loadBranches();
+    const timer = window.setInterval(loadBranches, 15000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [activeSession?.id, activeSession?.workspacePath, apiToken]);
 
   useEffect(() => {
     if (!activeSession || activeSession.mode !== "opencode-web" || activeSession.status !== "running" || !activeSession.sandbox?.webURL) return;
@@ -391,7 +452,7 @@ function App() {
       });
       setActiveSessionId(created.id);
       setView("workspace");
-      setWorkspaceTab("preview");
+      setWorkspaceTab("terminal");
       setShowNewSession(false);
       setMessage("Your sandbox is starting. The workspace will open here when it is ready.");
       await refresh();
@@ -441,6 +502,60 @@ function App() {
       setMessage(error instanceof Error ? `Publish failed: ${error.message}` : `Publish failed: ${String(error)}`);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function switchBranch(branch: string) {
+    if (!activeSession) return;
+    setGitBusy(true);
+    setBranchError("");
+    try {
+      const state = await request<GitBranchState>(`/sessions/${activeSession.id}/branches`, {
+        method: "PUT",
+        body: JSON.stringify({ name: branch })
+      });
+      setBranchState(state);
+      setMessage(`Switched to ${state.current}.`);
+    } catch (error) {
+      setBranchError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setGitBusy(false);
+    }
+  }
+
+  async function createBranch(event: React.FormEvent) {
+    event.preventDefault();
+    if (!activeSession || !branchName.trim()) return;
+    setGitBusy(true);
+    setBranchError("");
+    try {
+      const state = await request<GitBranchState>(`/sessions/${activeSession.id}/branches`, {
+        method: "POST",
+        body: JSON.stringify({ name: branchName.trim() })
+      });
+      setBranchState(state);
+      setBranchName("");
+      setCreatingBranch(false);
+      setMessage(`Created and switched to ${state.current}.`);
+    } catch (error) {
+      setBranchError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setGitBusy(false);
+    }
+  }
+
+  async function pullDefaultBranch() {
+    if (!activeSession) return;
+    setGitBusy(true);
+    setBranchError("");
+    try {
+      const result = await request<{ state: GitBranchState; output: string }>(`/sessions/${activeSession.id}/pull-main`, { method: "POST" });
+      setBranchState(result.state);
+      setMessage(`Updated ${result.state.current} from ${result.state.default}.${result.output ? ` ${result.output}` : ""}`);
+    } catch (error) {
+      setBranchError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setGitBusy(false);
     }
   }
 
@@ -636,7 +751,7 @@ function App() {
           <div className="topbar-actions">
             {activeSession && view === "workspace" && (
               <>
-                {activeSession.usage && <span className="usage-summary">{formatCost(activeSession.usage.cost)} used</span>}
+                {activeSession.mode === "opencode-web" && <span className="usage-summary">{activeSession.usage ? `${formatCost(activeSession.usage.cost)} used` : activeSession.status === "running" ? "Cost loading…" : "Cost unavailable"}</span>}
                 {activeSession.status === "running" && <button className="toolbar-button" disabled={busy} type="button" onClick={() => void stopSession(activeSession.id)}>Stop</button>}
                 {canRestart(activeSession) && <button className="toolbar-button" disabled={busy} type="button" onClick={() => void restartSession(activeSession.id)}>Restart</button>}
                 <button className="toolbar-button primary-toolbar-button" disabled={busy || !canPublish(activeSession)} type="button" onClick={() => void publishSession(activeSession.id)}>Publish changes</button>
@@ -673,6 +788,24 @@ function App() {
           </section>
         ) : activeSession ? (
           <section className="workspace-area">
+            <div className="branch-toolbar">
+              <div className="branch-toolbar-main">
+                <span className="branch-toolbar-label">Branch</span>
+                <select aria-label="Current git branch" value={branchState?.current || ""} disabled={gitBusy || !branchState} onChange={(event) => void switchBranch(event.target.value)}>
+                  {!branchState?.current && <option value="">{branchState ? "Select a branch…" : "Loading branches…"}</option>}
+                  {branchState?.branches.map((branch) => <option key={branch.name} value={branch.name}>{branch.remote ? `Remote · ${branch.name}` : branch.name}</option>)}
+                </select>
+                <button type="button" disabled={!branchState || gitBusy} onClick={() => { setCreatingBranch((open) => !open); setBranchName(""); }}>＋ New branch</button>
+                <button className="pull-main-button" type="button" disabled={!branchState?.default || gitBusy} onClick={() => void pullDefaultBranch()}>{gitBusy ? "Working…" : `Pull ${branchState?.default || "main"}`}</button>
+              </div>
+              {creatingBranch && <form className="branch-create-form" onSubmit={(event) => void createBranch(event)}>
+                <label className="sr-only" htmlFor="new-branch-name">New branch name</label>
+                <input id="new-branch-name" autoFocus value={branchName} onChange={(event) => setBranchName(event.target.value)} placeholder="feature/my-change" />
+                <button type="submit" disabled={gitBusy || !branchName.trim()}>Create</button>
+                <button type="button" className="branch-cancel-button" onClick={() => setCreatingBranch(false)}>Cancel</button>
+              </form>}
+              {branchError && <p className="branch-error" role="alert">{branchError}</p>}
+            </div>
             <div className="workspace-grid" style={{ "--chat-width": `${chatWidth}fr`, "--inspector-width": `${100 - chatWidth}fr` } as React.CSSProperties}>
               <section className="chat-panel">
                 {activeSession.status === "creating" || activeSession.status === "restoring" ? (
@@ -689,7 +822,7 @@ function App() {
                     </div>
                   </>
                 ) : chatSession ? (
-                  <OpenCodeChat key={activeSession.id} session={activeSession} model={selectedModel} onModelChange={setModel} />
+                  <OpenCodeChat key={activeSession.id} session={activeSession} model={selectedModel} models={modelOptions} onModelChange={setModel} onModelsChange={setModelOptions} />
                 ) : (
                   <div className="chat-content">
                     <div className="workspace-placeholder"><span className="placeholder-icon">⌁</span><strong>{activeSession.status === "running" ? "Chat is not available for this session" : `Sandbox ${activeSession.status}`}</strong><p>{activeSession.error || "Restart this session to bring its workspace back online."}</p>{canRestart(activeSession) && <button className="action-button compact" type="button" onClick={() => void restartSession(activeSession.id)}>Restart session</button>}</div>
@@ -703,6 +836,7 @@ function App() {
                 <div className="inspector-tabs" role="tablist" aria-label="Workspace tools">
                   <button className={workspaceTab === "preview" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "preview"} onClick={() => setWorkspaceTab("preview")}><span>▣</span> Preview{previewPorts.length > 0 && <i className="tab-live-dot" />}</button>
                   <button className={workspaceTab === "terminal" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "terminal"} onClick={() => setWorkspaceTab("terminal")}><span>›_</span> Terminal</button>
+                  <button className={workspaceTab === "api" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "api"} onClick={() => setWorkspaceTab("api")}><span>⇄</span> API</button>
                 </div>
                 <div className={`inspector-content${workspaceTab === "preview" ? " is-active" : ""}`} aria-hidden={workspaceTab !== "preview"}>
                   <div className="preview-toolbar">
@@ -719,9 +853,12 @@ function App() {
                   <div className="terminal-toolbar"><div><span className="terminal-live-dot" /><strong>Sandbox shell</strong><small>{repositoryName(activeSession.repo) || activeSession.workspacePath || "Workspace"}</small></div><span className="terminal-tools-label">bash</span></div>
                   {activeSession.status === "running" ? <TerminalSurface key={`${activeSession.id}-shell`} session={activeSession} shell /> : <div className="terminal-unavailable">Start or restart the sandbox to open a shell.</div>}
                 </div>
+                <div className={`inspector-content api-content${workspaceTab === "api" ? " is-active" : ""}`} aria-hidden={workspaceTab !== "api"}>
+                  <ApiClient key={activeSession.id} sessionId={activeSession.id} ports={previewPorts} port={previewPort} onPortChange={setPreviewPort} />
+                </div>
               </section>
             </div>
-            <footer className="workspace-footer"><span><i className={`status-dot ${activeSession.status}`} /> {activeSession.status === "running" ? "Sandbox running" : activeSession.status}</span><span>{repositoryName(activeSession.repo) || activeSession.repo}</span><span>{activeSession.sandbox?.name || activeSession.id}</span></footer>
+            <footer className="workspace-footer"><span><i className={`status-dot ${activeSession.status}`} /> {activeSession.status === "running" ? "Sandbox running" : activeSession.status}</span><span>{repositoryName(activeSession.repo) || activeSession.repo}</span>{activeSession.mode === "opencode-web" && <span className="workspace-usage-summary">{activeSession.usage ? `${formatCost(activeSession.usage.cost)} used` : activeSession.status === "running" ? "Cost loading…" : "Cost unavailable"}</span>}<span>{activeSession.sandbox?.name || activeSession.id}</span></footer>
           </section>
         ) : (
           <section className="welcome-view">
@@ -741,7 +878,7 @@ function App() {
           <label htmlFor="session-mode">Start with</label>
           <select id="session-mode" value={sessionMode} onChange={(event) => setSessionMode(event.target.value as "opencode-web" | "terminal")}><option value="opencode-web">Agent chat · OpenCode</option><option value="terminal">Agent terminal</option></select>
           {sessionMode === "terminal" && <><label htmlFor="session-agent">Terminal agent</label><select id="session-agent" value={sessionAgent} onChange={(event) => setSessionAgent(event.target.value)}><option value="opencode">OpenCode</option><option value="claude">Claude Code</option><option value="gemini">Gemini CLI</option></select></>}
-          {(sessionMode === "opencode-web" || sessionAgent === "opencode") && <><label htmlFor="session-model">Model for new OpenCode sessions</label><input id="session-model" list="model-options" value={model || config?.defaultModel || "openai/gpt-5.5"} onChange={(event) => setModel(event.target.value)} placeholder="provider/model" /><datalist id="model-options"><option value={config?.defaultModel || "openai/gpt-5.5"} /><option value="openai/gpt-5.5" /><option value="openai/gpt-5.4" /><option value="openai/gpt-5.4-mini" /><option value="opencode/gpt-5.6-luna" /></datalist><small className="model-help">Use a provider/model ID. Your choice is remembered for future sessions.</small></>}
+          {(sessionMode === "opencode-web" || sessionAgent === "opencode") && <><label htmlFor="session-model">Provider and model</label><select id="session-model" value={selectedModel} onChange={(event) => setModel(event.target.value)}>{sessionModelGroups.map((group) => <optgroup label={group.providerName} key={group.providerId}>{group.options.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</optgroup>)}</select><small className="model-help">{modelOptions.length > 0 ? "Showing models from providers connected to OpenCode. Your choice is remembered." : "Choose Anvil’s configured default. Connected provider models appear here once an OpenCode workspace is available."}</small></>}
           <button className="action-button modal-submit" disabled={busy || !repo.trim()} type="button" onClick={() => void createSession()}>{busy ? "Starting sandbox…" : "Create workspace"}<span>↗</span></button>
         </section>
       </div>}

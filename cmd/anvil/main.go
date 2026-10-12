@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"anvil/internal/config"
+	gitpkg "anvil/internal/git"
 	"anvil/internal/server"
 	"anvil/internal/store"
 
@@ -48,6 +49,7 @@ func newServeCommand() *cobra.Command {
 			}
 			defer sessionStore.Close()
 			srv := server.NewWithSessionPublisher(executeRun, createSession, removeSession, publishSession, logger, cfg.Token)
+			srv.SetGitClient(gitpkg.NewClient())
 			srv.SetSessionRestarter(func(ctx context.Context, session *server.Session, logger *slog.Logger) {
 				if session.Mode == "terminal" {
 					restoreTerminalSession(ctx, srv, session, logger)

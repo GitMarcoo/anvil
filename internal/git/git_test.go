@@ -65,7 +65,17 @@ func TestGitClientLocalRepository(t *testing.T) {
 	if branch != "main" {
 		t.Fatalf("branch = %q, want main", branch)
 	}
+	state, err := c.Branches(ctx, clone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Current != "main" || state.Default != "main" {
+		t.Fatalf("branch state = %+v", state)
+	}
 	if err := c.CreateBranch(ctx, clone, "agent/test-id"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SwitchBranch(ctx, clone, "main"); err != nil {
 		t.Fatal(err)
 	}
 	status, err := c.Status(ctx, clone)
@@ -74,6 +84,49 @@ func TestGitClientLocalRepository(t *testing.T) {
 	}
 	if status == "" {
 		t.Fatal("expected status output")
+	}
+}
+
+func TestPullDefaultBranchIntoCurrentBranch(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	ctx := context.Background()
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	work := filepath.Join(t.TempDir(), "work")
+	clone := filepath.Join(t.TempDir(), "clone")
+	runGit(t, ctx, "", "init", "--bare", remote)
+	runGit(t, ctx, "", "clone", remote, work)
+	runGit(t, ctx, work, "config", "user.email", "test@example.com")
+	runGit(t, ctx, work, "config", "user.name", "Test User")
+	writeFile(t, work, "README.md", "initial\n")
+	runGit(t, ctx, work, "add", ".")
+	runGit(t, ctx, work, "commit", "-m", "initial")
+	runGit(t, ctx, work, "push", "origin", "HEAD:main")
+	runGit(t, ctx, remote, "symbolic-ref", "HEAD", "refs/heads/main")
+	if err := run(ctx, "", "clone", remote, clone); err != nil {
+		t.Fatal(err)
+	}
+	c := NewClient()
+	if err := c.CreateBranch(ctx, clone, "feature/ui"); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, work, "from-main.txt", "pulled\n")
+	runGit(t, ctx, work, "add", ".")
+	runGit(t, ctx, work, "commit", "-m", "update main")
+	runGit(t, ctx, work, "push", "origin", "HEAD:main")
+	state, outputText, err := c.PullDefaultBranch(ctx, clone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Current != "feature/ui" || state.Default != "main" {
+		t.Fatalf("branch state after pull = %+v", state)
+	}
+	if outputText == "" {
+		t.Fatal("expected pull summary")
+	}
+	if contents, err := os.ReadFile(filepath.Join(clone, "from-main.txt")); err != nil || string(contents) != "pulled\n" {
+		t.Fatalf("pulled file = %q, error = %v", contents, err)
 	}
 }
 
