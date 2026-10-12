@@ -17,8 +17,17 @@ type ApiResult = {
   body: string;
 };
 
+type AgentRequest = {
+  name: string;
+  method: string;
+  path: string;
+  headers?: Record<string, string>;
+  body?: unknown;
+};
+
 type ApiClientProps = {
   sessionId: string;
+  apiToken: string;
   ports: number[];
   port: number | null;
   onPortChange: (port: number) => void;
@@ -51,8 +60,12 @@ function formatResponseBody(body: string) {
   }
 }
 
-export function ApiClient({ sessionId, ports, port, onPortChange }: ApiClientProps) {
+export function ApiClient({ sessionId, apiToken, ports, port, onPortChange }: ApiClientProps) {
   const [savedRequests, setSavedRequests] = useState(readSavedRequests);
+  const [agentRequests, setAgentRequests] = useState<SavedRequest[]>([]);
+  const [agentRequestsLoading, setAgentRequestsLoading] = useState(false);
+  const [agentRequestsError, setAgentRequestsError] = useState("");
+  const [agentRefreshKey, setAgentRefreshKey] = useState(0);
   const [draft, setDraft] = useState(newRequest);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -62,17 +75,52 @@ export function ApiClient({ sessionId, ports, port, onPortChange }: ApiClientPro
     window.localStorage.setItem(storageKey, JSON.stringify(savedRequests));
   }, [savedRequests]);
 
+  useEffect(() => {
+    let cancelled = false;
+    const loadAgentRequests = async () => {
+      setAgentRequestsLoading(true);
+      const headers = new Headers();
+      if (apiToken) headers.set("Authorization", `Bearer ${apiToken}`);
+      try {
+        const response = await fetch(`/sessions/${encodeURIComponent(sessionId)}/api-requests`, { headers });
+        if (!response.ok) throw new Error(await response.text() || `${response.status} ${response.statusText}`);
+        const data = await response.json() as { requests?: AgentRequest[] };
+        const imported = (data.requests || []).map((item) => ({
+          id: `agent:${sessionId}:${item.name}`,
+          name: item.name,
+          method: item.method.toUpperCase(),
+          path: item.path,
+          headers: JSON.stringify(item.headers || {}, null, 2),
+          body: item.body === undefined ? "" : typeof item.body === "string" ? item.body : JSON.stringify(item.body, null, 2)
+        }));
+        if (!cancelled) {
+          setAgentRequests(imported);
+          setAgentRequestsError("");
+        }
+      } catch (loadError) {
+        if (!cancelled) setAgentRequestsError(loadError instanceof Error ? loadError.message : String(loadError));
+      } finally {
+        if (!cancelled) setAgentRequestsLoading(false);
+      }
+    };
+    void loadAgentRequests();
+    const timer = window.setInterval(() => void loadAgentRequests(), 15000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [apiToken, agentRefreshKey, sessionId]);
+
   function updateDraft(update: Partial<SavedRequest>) {
     setDraft((current) => ({ ...current, ...update }));
   }
 
   function saveRequest() {
-    setSavedRequests((current) => [draft, ...current.filter((item) => item.id !== draft.id)]);
+    const savedDraft = agentRequests.some((item) => item.id === draft.id) ? { ...draft, id: crypto.randomUUID() } : draft;
+    setDraft(savedDraft);
+    setSavedRequests((current) => [savedDraft, ...current.filter((item) => item.id !== savedDraft.id)]);
     setError("");
   }
 
   function selectSavedRequest(id: string) {
-    const selected = savedRequests.find((item) => item.id === id);
+    const selected = [...agentRequests, ...savedRequests].find((item) => item.id === id);
     if (!selected) return;
     setDraft({ ...selected });
     setResult(null);
@@ -147,14 +195,17 @@ export function ApiClient({ sessionId, ports, port, onPortChange }: ApiClientPro
   }
 
   const isSaved = savedRequests.some((item) => item.id === draft.id);
+  const isAgentRequest = agentRequests.some((item) => item.id === draft.id);
 
   return (
     <div className="api-client">
       <div className="api-client-toolbar">
-        <select aria-label="Saved API requests" value={isSaved ? draft.id : ""} onChange={(event) => selectSavedRequest(event.target.value)}>
-          <option value="">Saved requests ({savedRequests.length})</option>
-          {savedRequests.map((item) => <option value={item.id} key={item.id}>{item.name} · {item.method}</option>)}
+        <select aria-label="Saved API requests" value={isSaved || isAgentRequest ? draft.id : ""} onChange={(event) => selectSavedRequest(event.target.value)}>
+          <option value="">Requests ({agentRequests.length} from agent · {savedRequests.length} saved)</option>
+          {agentRequests.length > 0 && <optgroup label="Prepared by agent">{agentRequests.map((item) => <option value={item.id} key={item.id}>{item.name} · {item.method}</option>)}</optgroup>}
+          {savedRequests.length > 0 && <optgroup label="Saved by you">{savedRequests.map((item) => <option value={item.id} key={item.id}>{item.name} · {item.method}</option>)}</optgroup>}
         </select>
+        <button type="button" title="Refresh requests prepared by the agent" aria-label="Refresh agent requests" disabled={agentRequestsLoading} onClick={() => setAgentRefreshKey((key) => key + 1)}>{agentRequestsLoading ? "…" : "↻"}</button>
         <button type="button" onClick={() => { setDraft(newRequest()); setResult(null); setError(""); }}>＋ New</button>
         <button type="button" onClick={saveRequest}>Save</button>
         {isSaved && <button type="button" className="api-delete-button" onClick={removeSavedRequest} aria-label="Delete saved request" title="Delete saved request">×</button>}
@@ -187,7 +238,8 @@ export function ApiClient({ sessionId, ports, port, onPortChange }: ApiClientPro
           <summary>Request body</summary>
           <textarea aria-label="Request body" spellCheck={false} value={draft.body} onChange={(event) => updateDraft({ body: event.target.value })} placeholder={'{\n  "name": "example"\n}'} />
         </details>}
-        <p className="api-client-hint">Requests are sent through the selected app preview port.</p>
+        <p className="api-client-hint">Agent requests are loaded from .anvil/api-requests.json. Requests are sent through the selected app preview port.</p>
+        {agentRequestsError && <p className="api-agent-error" role="status">Could not load agent requests: {agentRequestsError}</p>}
       </div>
 
       <section className="api-response" aria-label="API response">

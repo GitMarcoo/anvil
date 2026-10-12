@@ -148,6 +148,44 @@ func TestSessionBranchRoutes(t *testing.T) {
 	}
 }
 
+func TestSessionAgentAPIRequestsManifest(t *testing.T) {
+	workspacePath := t.TempDir()
+	manifestPath := filepath.Join(workspacePath, ".anvil", "api-requests.json")
+	if err := os.MkdirAll(filepath.Dir(manifestPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	validManifest := `{"version":1,"requests":[{"name":"List items","method":"GET","path":"/api/items","headers":{"Accept":"application/json"}},{"name":"Create item","method":"POST","path":"/api/items","body":{"name":"Example"}}]}`
+	if err := os.WriteFile(manifestPath, []byte(validManifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srv := NewWithSessions(nil, nil, nil, slog.Default(), "")
+	srv.setSession(&Session{ID: "api-session", Status: "running", WorkspacePath: workspacePath})
+	response := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/sessions/api-session/api-requests", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("get agent requests status = %d body = %s", response.Code, response.Body.String())
+	}
+	var collection struct {
+		Requests []AgentAPIRequest `json:"requests"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&collection); err != nil {
+		t.Fatal(err)
+	}
+	if len(collection.Requests) != 2 || collection.Requests[0].Name != "List items" || collection.Requests[1].Method != http.MethodPost {
+		t.Fatalf("agent API requests = %+v", collection.Requests)
+	}
+
+	invalidManifest := `{"version":1,"requests":[{"name":"External URL","method":"GET","path":"https://example.com"}]}`
+	if err := os.WriteFile(manifestPath, []byte(invalidManifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	response = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/sessions/api-session/api-requests", nil))
+	if response.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("invalid agent requests status = %d body = %s", response.Code, response.Body.String())
+	}
+}
+
 func TestListRepositories(t *testing.T) {
 	forgejo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/user/repos" || r.URL.Query().Get("limit") != "100" {

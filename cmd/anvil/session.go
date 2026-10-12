@@ -487,14 +487,13 @@ func sessionPublishDescription(session *server.Session) string {
 		title = "Publish interactive Anvil session " + session.ID
 	}
 	description.WriteString(title)
-	description.WriteString("\n\n## Overview\n\n")
-	if title := strings.TrimSpace(session.Title); title != "" {
-		description.WriteString(title)
-	} else {
-		description.WriteString("Interactive coding changes made in the Anvil session.")
+	summaryPath := filepath.Join(session.WorkspacePath, ".git", "ANVIL_MERGE_REQUEST.md")
+	if summary, err := os.ReadFile(summaryPath); err == nil && len(summary) <= 64*1024 && strings.TrimSpace(string(summary)) != "" {
+		description.WriteString("\n\n")
+		description.WriteString(strings.TrimSpace(string(summary)))
 	}
-	description.WriteString("\n\n## Anvil Session\n\n")
 	if publicURL := strings.TrimRight(os.Getenv("ANVIL_PUBLIC_URL"), "/"); publicURL != "" {
+		description.WriteString("\n\n## Anvil Session\n\n")
 		description.WriteString("- Anvil UI: ")
 		description.WriteString(publicURL)
 		description.WriteString("/ui/?session=")
@@ -505,8 +504,6 @@ func sessionPublishDescription(session *server.Session) string {
 		description.WriteString("/ui/?session=")
 		description.WriteString(session.ID)
 		description.WriteString("\n")
-	} else {
-		description.WriteString("Set `ANVIL_PUBLIC_URL` on the Anvil server to include clickable session links in PRs.\n")
 	}
 	return description.String()
 }

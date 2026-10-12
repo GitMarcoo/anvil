@@ -43,6 +43,13 @@ type BranchState struct {
 	Branches []Branch `json:"branches"`
 }
 
+type CommitPushResult struct {
+	Branch  string `json:"branch"`
+	Commit  string `json:"commit,omitempty"`
+	Changed bool   `json:"changed"`
+	Output  string `json:"output,omitempty"`
+}
+
 func (s ChangeSummary) ChangedFileCount() int {
 	return len(s.ModifiedTracked) + len(s.AddedUntracked) + len(s.Deleted) + len(s.Renamed)
 }
@@ -205,6 +212,47 @@ func (c *Client) PullDefaultBranch(ctx context.Context, repositoryPath string) (
 		return BranchState{}, outputText, err
 	}
 	return state, strings.TrimSpace(outputText), nil
+}
+
+func (c *Client) CommitAndPush(ctx context.Context, repositoryPath, message string) (CommitPushResult, error) {
+	message = strings.TrimSpace(message)
+	if message == "" {
+		return CommitPushResult{}, fmt.Errorf("commit message is required")
+	}
+	state, err := c.Branches(ctx, repositoryPath)
+	if err != nil {
+		return CommitPushResult{}, err
+	}
+	if state.Current == "" {
+		return CommitPushResult{}, fmt.Errorf("cannot commit and push from a detached HEAD")
+	}
+	status, err := output(ctx, repositoryPath, "status", "--porcelain")
+	if err != nil {
+		return CommitPushResult{}, err
+	}
+	result := CommitPushResult{Branch: state.Current}
+	if strings.TrimSpace(status) == "" {
+		result.Output = "No changes to commit."
+		return result, nil
+	}
+	if err := run(ctx, repositoryPath, "add", "--all"); err != nil {
+		return result, fmt.Errorf("stage workspace changes: %w", err)
+	}
+	if err := run(ctx, repositoryPath, "-c", "user.name=Anvil Agent", "-c", "user.email=anvil@example.invalid", "commit", "-m", message); err != nil {
+		return result, fmt.Errorf("commit workspace changes: %w", err)
+	}
+	result.Changed = true
+	commit, err := output(ctx, repositoryPath, "rev-parse", "--short", "HEAD")
+	if err != nil {
+		return result, fmt.Errorf("read created commit: %w", err)
+	}
+	result.Commit = strings.TrimSpace(commit)
+	pushOutput, err := output(ctx, repositoryPath, "push", "--set-upstream", "origin", state.Current)
+	if err != nil {
+		return result, fmt.Errorf("commit %s created locally, but push failed: %w", result.Commit, err)
+	}
+	result.Output = strings.TrimSpace(pushOutput)
+	return result, nil
 }
 
 func validateBranchName(ctx context.Context, repositoryPath, branch string) error {
