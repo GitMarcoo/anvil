@@ -56,6 +56,8 @@ type OpenCodeChatProps = {
   models: ModelOption[];
   onModelChange: (model: string) => void;
   onModelsChange: (models: ModelOption[]) => void;
+  readOnly?: boolean;
+  onRestart?: () => void;
 };
 
 function apiURL(base: string, path: string, directory: string) {
@@ -205,12 +207,13 @@ function OpenCodeMessageView({ message }: { message: MessageEnvelope }) {
   );
 }
 
-export function OpenCodeChat({ session, model, models, onModelChange, onModelsChange }: OpenCodeChatProps) {
+export function OpenCodeChat({ session, model, models, onModelChange, onModelsChange, readOnly = false, onRestart }: OpenCodeChatProps) {
   const base = `/opencode/${encodeURIComponent(session.id)}`;
   const directory = session.workspacePath || "";
   const [initialCache] = useState(() => readOpenCodeChatCache(session.id));
   const [conversations, setConversations] = useState<OpenCodeSession[]>(() => initialCache.conversations || []);
   const [conversationId, setConversationId] = useState(() => initialCache.activeConversationId || "");
+  const [serverConversationIds, setServerConversationIds] = useState<string[]>([]);
   const [messagesByConversation, setMessagesByConversation] = useState<Record<string, MessageEnvelope[]>>(() => initialCache.messages || {});
   const messages = messagesByConversation[conversationId] || [];
   const [agents, setAgents] = useState<OpenCodeAgent[]>([]);
@@ -224,7 +227,7 @@ export function OpenCodeChat({ session, model, models, onModelChange, onModelsCh
   const [pendingPermissions, setPendingPermissions] = useState<OpenCodePermission[]>([]);
   const [busy, setBusy] = useState(false);
   const [statusConversationId, setStatusConversationId] = useState("");
-  const [connection, setConnection] = useState<"connecting" | "connected" | "reconnecting" | "error">("connecting");
+  const [connection, setConnection] = useState<"connecting" | "connected" | "reconnecting" | "error" | "offline">("connecting");
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [sending, setSending] = useState(false);
   const [respondingPermission, setRespondingPermission] = useState<string | null>(null);
@@ -239,6 +242,7 @@ export function OpenCodeChat({ session, model, models, onModelChange, onModelsCh
   const pausedQueuesRef = useRef(new Set(pausedQueueIds));
 
   const request = useCallback(<T,>(path: string, init: RequestInit = {}) => apiRequest<T>(base, directory, path, init), [base, directory]);
+  const conversationAvailable = !readOnly && serverConversationIds.includes(conversationId);
 
   const setDraft = useCallback((value: string) => {
     if (!conversationId) return;
@@ -372,6 +376,14 @@ export function OpenCodeChat({ session, model, models, onModelChange, onModelsCh
 
   useEffect(() => {
     let cancelled = false;
+    if (readOnly) {
+      setConnection("offline");
+      setBusy(false);
+      setSending(false);
+      setLoadingMessages(false);
+      setStatusConversationId("");
+      return () => { cancelled = true; };
+    }
     const bootstrap = async () => {
       setConnection("connecting");
       setError("");
@@ -379,16 +391,28 @@ export function OpenCodeChat({ session, model, models, onModelChange, onModelsCh
         const listed = await request<OpenCodeSession[]>("/session");
         if (cancelled) return;
         const matching = listed.filter((item) => item.directory === directory).sort((left, right) => sessionUpdatedAt(right) - sessionUpdatedAt(left));
-        setConversations(matching);
         if (matching.length > 0) {
+          setConversations(matching);
+          setServerConversationIds(matching.map((item) => item.id));
           setConversationId((current) => matching.some((item) => item.id === current) ? current : matching[0].id);
+          setConnection("connected");
+        } else if (initialCache.conversations?.length) {
+          const cached = [...initialCache.conversations].sort((left, right) => sessionUpdatedAt(right) - sessionUpdatedAt(left));
+          setConversations(cached);
+          setServerConversationIds([]);
+          setConversationId((current) => cached.some((item) => item.id === current)
+            ? current
+            : cached.some((item) => item.id === initialCache.activeConversationId)
+              ? initialCache.activeConversationId || ""
+              : cached[0].id);
+          setConnection("offline");
+          setError("");
         } else {
-          const created = await request<OpenCodeSession>("/session", { method: "POST", body: JSON.stringify({ title: session.title || "Anvil session" }) });
-          if (cancelled) return;
-          setConversations([created]);
-          setConversationId(created.id);
+          setConversations([]);
+          setServerConversationIds([]);
+          setConversationId("");
+          setConnection("connected");
         }
-        setConnection("connected");
       } catch (loadError) {
         if (!cancelled) {
           setConnection("error");
@@ -413,10 +437,16 @@ export function OpenCodeChat({ session, model, models, onModelChange, onModelsCh
       onModelsChange(sortedOptions);
     }).catch(() => undefined);
     return () => { cancelled = true; };
-  }, [directory, onModelsChange, request, session.title]);
+  }, [directory, initialCache.activeConversationId, initialCache.conversations, onModelsChange, readOnly, request, session.title]);
 
   useEffect(() => {
-    if (!conversationId) return;
+    if (!conversationId || !conversationAvailable) {
+      setStatusConversationId("");
+      setBusy(false);
+      setSending(false);
+      setLoadingMessages(false);
+      return;
+    }
     let cancelled = false;
     setStatusConversationId("");
     setBusy(true);
@@ -504,6 +534,7 @@ export function OpenCodeChat({ session, model, models, onModelChange, onModelsCh
           setConversations((current) => current.some((item) => item.id === event.properties.info.id)
             ? current.map((item) => item.id === event.properties.info.id ? event.properties.info : item).sort((left, right) => sessionUpdatedAt(right) - sessionUpdatedAt(left))
             : [event.properties.info, ...current]);
+          setServerConversationIds((current) => current.includes(event.properties.info.id) ? current : [event.properties.info.id, ...current]);
           break;
         case "file.edited":
           scheduleMessagesRefresh();
@@ -515,11 +546,11 @@ export function OpenCodeChat({ session, model, models, onModelChange, onModelsCh
       eventSource.close();
       if (refreshTimer !== null) window.clearTimeout(refreshTimer);
     };
-  }, [base, conversationId, directory, loadDiffs, loadMessages, request, updateMessages]);
+  }, [base, conversationAvailable, conversationId, directory, loadDiffs, loadMessages, request, updateMessages]);
 
   useEffect(() => {
-    if (conversationId && statusConversationId === conversationId && !busy && !sending) void drainQueue(conversationId);
-  }, [busy, conversationId, drainQueue, sending, statusConversationId]);
+    if (conversationAvailable && statusConversationId === conversationId && !busy && !sending) void drainQueue(conversationId);
+  }, [busy, conversationAvailable, conversationId, drainQueue, sending, statusConversationId]);
 
   useEffect(() => {
     const feed = feedRef.current;
@@ -527,6 +558,7 @@ export function OpenCodeChat({ session, model, models, onModelChange, onModelsCh
   }, [messages, pendingPermissions]);
 
   async function createConversation() {
+    if (readOnly) return;
     setError("");
     try {
       const created = await request<OpenCodeSession>("/session", {
@@ -534,7 +566,9 @@ export function OpenCodeChat({ session, model, models, onModelChange, onModelsCh
         body: JSON.stringify({ title: session.title || "Anvil session" })
       });
       setConversations((current) => [created, ...current.filter((item) => item.id !== created.id)]);
+      setServerConversationIds((current) => current.includes(created.id) ? current : [created.id, ...current]);
       setConversationId(created.id);
+      setConnection("connected");
     } catch (createError) {
       setError(createError instanceof Error ? createError.message : String(createError));
     }
@@ -543,7 +577,7 @@ export function OpenCodeChat({ session, model, models, onModelChange, onModelsCh
   async function sendMessage(event: React.FormEvent) {
     event.preventDefault();
     const text = draft.trim();
-    if ((!text && attachments.length === 0) || !conversationId) return;
+    if ((!text && attachments.length === 0) || !conversationAvailable) return;
     const chosenModel = modelParts(model);
     if (!chosenModel) {
       setError("Choose a model using provider/model format.");
@@ -608,6 +642,7 @@ export function OpenCodeChat({ session, model, models, onModelChange, onModelsCh
   const modelGroups = groupModelOptions(models);
   const queuePaused = pausedQueueIds.includes(conversationId);
   const queueNeedsAttachments = activeQueue[0]?.missingAttachmentNames?.length;
+  const showingCachedConversation = !readOnly && connection === "offline" && conversationId !== "" && !conversationAvailable;
 
   return (
     <div className="opencode-chat">
@@ -616,16 +651,26 @@ export function OpenCodeChat({ session, model, models, onModelChange, onModelsCh
           <span className="oc-brand-mark">✳</span>
           <div className="oc-toolbar-title">
             <strong>Agent chat</strong>
-            <span className={`oc-connection ${connection}`}><i />{connection === "connected" ? (busy ? "Working" : "Connected") : connection === "connecting" ? "Connecting…" : connection === "reconnecting" ? "Reconnecting…" : "Disconnected"}</span>
+            <span className={`oc-connection ${connection}`}><i />{connection === "connected" ? (busy ? "Working" : "Connected") : connection === "connecting" ? "Connecting…" : connection === "reconnecting" ? "Reconnecting…" : connection === "offline" ? (readOnly ? "Sandbox offline" : "Saved copy") : "Disconnected"}</span>
           </div>
         </div>
         <div className="oc-toolbar-controls">
           <select aria-label="OpenCode conversation" value={conversationId} onChange={(event) => setConversationId(event.target.value)} disabled={conversations.length === 0}>
             {conversations.map((item) => <option key={item.id} value={item.id}>{item.title || "Untitled conversation"}</option>)}
           </select>
-          <button className="oc-new-chat" type="button" onClick={() => void createConversation()} title="Start another chat">＋ New chat</button>
+          <button className="oc-new-chat" type="button" onClick={() => void createConversation()} title="Start another chat" disabled={readOnly}>＋ New chat</button>
         </div>
       </div>
+
+      {readOnly && <div className="oc-offline-banner" role="status">
+        <span aria-hidden="true">◷</span>
+        <div className="oc-offline-copy"><strong>Saved chat preview</strong><small>{messages.length > 0 ? "Messages saved in this browser are shown below. Restart to sync the full history and continue chatting." : conversations.length > 0 ? "This browser has the conversation list, but not its messages. Restart to load the saved history." : "Restart the sandbox to load its saved conversations and continue chatting."}</small></div>
+        {onRestart && <button type="button" onClick={onRestart}>Restart session</button>}
+      </div>}
+      {showingCachedConversation && <div className="oc-offline-banner warning" role="status">
+        <span aria-hidden="true">!</span>
+        <div className="oc-offline-copy"><strong>OpenCode did not return this conversation</strong><small>The locally saved copy is shown. Start a new chat or restart the sandbox to retry syncing history.</small></div>
+      </div>}
 
       {diffs.length > 0 && <details className="oc-changes">
         <summary>Changed files <span>{diffs.length}</span></summary>
@@ -639,10 +684,11 @@ export function OpenCodeChat({ session, model, models, onModelChange, onModelsCh
         pinnedToBottomRef.current = target.scrollHeight - target.scrollTop - target.clientHeight < 96;
       }}>
         {loadingMessages && messages.length === 0 && <div className="oc-chat-empty"><span className="loader" /><p>Loading conversation…</p></div>}
-        {!loadingMessages && messages.length === 0 && <div className="oc-chat-empty"><span className="oc-empty-spark">✳</span><strong>What should we work on?</strong><p>Describe a change, ask a question, or have the agent explore the project.</p></div>}
+        {!loadingMessages && messages.length === 0 && readOnly && <div className="oc-chat-empty"><span className="oc-empty-spark">◷</span><strong>{conversations.length > 0 ? "No saved messages on this device" : "Chat history is on the sandbox"}</strong><p>{conversations.length > 0 ? "Restart the sandbox to retrieve the full conversation from OpenCode." : "Restart the sandbox to load your previous conversations and continue where you left off."}</p>{onRestart && <button className="action-button compact" type="button" onClick={onRestart}>Restart session</button>}</div>}
+        {!loadingMessages && messages.length === 0 && !readOnly && <div className="oc-chat-empty"><span className="oc-empty-spark">✳</span><strong>{conversationId ? "What should we work on?" : "Start a conversation"}</strong><p>{conversationId ? "Describe a change, ask a question, or have the agent explore the project." : "Choose + New chat to start an OpenCode conversation in this workspace."}</p></div>}
         {messages.map((message) => <OpenCodeMessageView key={message.info.id} message={message} />)}
         {activeQueue.length > 0 && <section className="oc-queue-list" aria-label="Queued messages">
-          <div className="oc-queue-heading"><strong>{activeQueue.length} queued {activeQueue.length === 1 ? "message" : "messages"}</strong>{queuePaused && !queueNeedsAttachments && <button type="button" disabled={busy || sending} onClick={() => { setQueuePaused(conversationId, false); void drainQueue(conversationId); }}>Resume queue</button>}</div>
+          <div className="oc-queue-heading"><strong>{activeQueue.length} queued {activeQueue.length === 1 ? "message" : "messages"}</strong>{queuePaused && !queueNeedsAttachments && !readOnly && conversationAvailable && <button type="button" disabled={busy || sending} onClick={() => { setQueuePaused(conversationId, false); void drainQueue(conversationId); }}>Resume queue</button>}</div>
           {queueNeedsAttachments && <p className="oc-queue-note">Reattach {activeQueue[0].missingAttachmentNames?.join(", ")} or remove this message to continue the queue.</p>}
           {activeQueue.map((item, index) => <div className="oc-queued-message" key={item.id}>
             <span className="oc-queue-position">{index + 1}</span>
@@ -669,23 +715,23 @@ export function OpenCodeChat({ session, model, models, onModelChange, onModelsCh
             event.preventDefault();
             event.currentTarget.form?.requestSubmit();
           }
-        }} placeholder="Ask the agent to build, fix, or explain something…" aria-label="Message the OpenCode agent" disabled={!conversationId} />
+        }} placeholder={readOnly ? "Restart the sandbox to continue chatting…" : "Ask the agent to build, fix, or explain something…"} aria-label="Message the OpenCode agent" disabled={!conversationAvailable} />
         <div className="oc-composer-footer">
           <div className="oc-composer-settings">
-            <input ref={fileInputRef} className="oc-file-input" type="file" multiple onChange={(event) => {
+            <input ref={fileInputRef} className="oc-file-input" type="file" multiple disabled={readOnly || !conversationAvailable} onChange={(event) => {
               const selected = Array.from(event.target.files || []);
               const oversized = selected.find((file) => file.size > 15 * 1024 * 1024);
               if (oversized) setError(`${oversized.name} is larger than the 15 MB attachment limit.`);
               else setAttachments((current) => [...current, ...selected.map((file) => ({ id: crypto.randomUUID(), file }))]);
               event.target.value = "";
             }} />
-            <button className="oc-attach-button" type="button" title="Attach files or images" aria-label="Attach files or images" onClick={() => fileInputRef.current?.click()}>＋</button>
+            <button className="oc-attach-button" type="button" title="Attach files or images" aria-label="Attach files or images" disabled={readOnly || !conversationAvailable} onClick={() => fileInputRef.current?.click()}>＋</button>
             <label className="sr-only" htmlFor={`oc-agent-${session.id}`}>Agent</label>
-            <select id={`oc-agent-${session.id}`} value={agent} onChange={(event) => setAgent(event.target.value)} aria-label="OpenCode agent">
+            <select id={`oc-agent-${session.id}`} value={agent} disabled={readOnly} onChange={(event) => setAgent(event.target.value)} aria-label="OpenCode agent">
               {agents.length > 0 ? agents.map((item) => <option key={item.name} value={item.name}>{item.name}</option>) : <><option value="build">build</option><option value="plan">plan</option></>}
             </select>
             <label className="sr-only" htmlFor={`oc-model-${session.id}`}>Model</label>
-            <select id={`oc-model-${session.id}`} className="oc-model-select" value={model} onChange={(event) => onModelChange(event.target.value)} aria-label="OpenCode provider and model">
+            <select id={`oc-model-${session.id}`} className="oc-model-select" value={model} disabled={readOnly} onChange={(event) => onModelChange(event.target.value)} aria-label="OpenCode provider and model">
               {model && !models.some((item) => item.value === model) && <option value={model}>{model}</option>}
               {modelGroups.map((group) => <optgroup label={group.providerName} key={group.providerId}>
                 {group.options.map((item) => <option value={item.value} key={item.value}>{item.label}</option>)}
@@ -695,7 +741,7 @@ export function OpenCodeChat({ session, model, models, onModelChange, onModelsCh
           <div className="oc-composer-actions">
             {busy && <button type="button" className="oc-stop-button" onClick={() => void stopGeneration()}>Stop</button>}
             <span className="oc-composer-hint">Enter to send · Shift+Enter for newline</span>
-            <button type="submit" className="oc-send-button" disabled={(!draft.trim() && attachments.length === 0) || !conversationId || statusConversationId !== conversationId}>{busy || sending ? "Queue" : "Send"}<span>↑</span></button>
+            <button type="submit" className="oc-send-button" disabled={(!draft.trim() && attachments.length === 0) || !conversationAvailable || statusConversationId !== conversationId}>{busy || sending ? "Queue" : "Send"}<span>↑</span></button>
           </div>
         </div>
       </form>

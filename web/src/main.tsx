@@ -122,7 +122,7 @@ function TerminalSurface({ session, shell }: { session: Session; shell: boolean 
       scrollSensitivity: 5,
       fastScrollSensitivity: 10,
       scrollOnUserInput: true,
-      fontSize: 13,
+      fontSize: window.matchMedia("(max-width: 600px)").matches ? 14 : 13,
       fontFamily: '"SFMono-Regular", Consolas, "Liberation Mono", monospace',
       theme: { background: "#101411", foreground: "#e5eee6", cursor: "#b7ee78" }
     });
@@ -196,7 +196,7 @@ function App() {
     return cached?.find((session) => session.status === "running")?.id || cached?.[0]?.id || null;
   });
   const [view, setView] = useState<View>("workspace");
-  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("terminal");
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("preview");
   const [mobileWorkspacePane, setMobileWorkspacePane] = useState<"chat" | "tools">("chat");
   const [chatWidth, setChatWidth] = useState(() => {
     const savedWidth = Number(window.localStorage.getItem("anvil.chatWidth"));
@@ -778,8 +778,6 @@ function App() {
     return value < 0.01 ? "<$0.01" : `$${value.toFixed(2)}`;
   }
 
-  const chatSession = activeSession?.mode === "opencode-web" && activeSession.sandbox?.webURL;
-
   return (
     <main className="app-shell">
       <aside className="sidebar">
@@ -795,8 +793,8 @@ function App() {
         <label className="sr-only" htmlFor="session-search">Search workspaces</label>
         <input id="session-search" className="session-search" type="search" value={sessionSearch} onChange={(event) => setSessionSearch(event.target.value)} placeholder="Search repositories and sessions" />
 
-        <div className="sidebar-label"><span>MAIN SANDBOXES</span><span>{mainSessions.length}</span></div>
-        <nav className="session-list" aria-label="Main sandboxes">
+        <div className={`sidebar-label main-session-label${mainSessions.length === 0 ? " empty" : ""}`}><span>MAIN SANDBOXES</span><span>{mainSessions.length}</span></div>
+        <nav className={`session-list main-session-list${mainSessions.length === 0 ? " empty" : ""}`} aria-label="Main sandboxes">
           {mainSessions.map((session) => (
             <button className={`session-link${activeSessionId === session.id && view === "workspace" ? " selected" : ""}`} key={session.id} type="button" onClick={() => selectSession(session)}>
               <span className={`status-dot ${session.status}`} />
@@ -850,7 +848,6 @@ function App() {
               <>
                 {activeSession.mode === "opencode-web" && <span className="usage-summary">{activeSession.usage ? `${formatCost(activeSession.usage.cost)} used` : activeSession.status === "running" ? "Cost loading…" : "Cost unavailable"}</span>}
                 {activeSession.pullRequestUrl && <a className="toolbar-button pull-request-link" href={activeSession.pullRequestUrl} target="_blank" rel="noreferrer" aria-label="Open pull request" title="Open pull request">Open PR ↗</a>}
-                {activeSession.pullRequestUrl && <a className="toolbar-button pull-request-link" href={activeSession.pullRequestUrl} target="_blank" rel="noreferrer">Open pull request ↗</a>}
                 {activeSession.status === "running" && <button className="toolbar-button" disabled={busy} type="button" onClick={() => void stopSession(activeSession.id)}>Stop</button>}
                 {canRestart(activeSession) && <button className="toolbar-button" disabled={busy} type="button" onClick={() => void restartSession(activeSession.id)}>Restart</button>}
                 <button className="toolbar-button primary-toolbar-button" disabled={busy || !canPublish(activeSession)} type="button" onClick={() => void publishSession(activeSession.id)}>Publish changes</button>
@@ -918,15 +915,14 @@ function App() {
               </form>}
               {branchError && <p className="branch-error" role="alert">{branchError}</p>}
             </div>
-            <div className="mobile-workspace-tabs" role="tablist" aria-label="Workspace view">
-              <button className={mobileWorkspacePane === "chat" ? "active" : ""} type="button" role="tab" aria-selected={mobileWorkspacePane === "chat"} onClick={() => setMobileWorkspacePane("chat")}>Chat</button>
-              <button className={mobileWorkspacePane === "tools" && workspaceTab === "preview" ? "active" : ""} type="button" role="tab" aria-selected={mobileWorkspacePane === "tools" && workspaceTab === "preview"} onClick={() => { setMobileWorkspacePane("tools"); setWorkspaceTab("preview"); }}>Preview</button>
-              <button className={mobileWorkspacePane === "tools" && workspaceTab === "terminal" ? "active" : ""} type="button" role="tab" aria-selected={mobileWorkspacePane === "tools" && workspaceTab === "terminal"} onClick={() => { setMobileWorkspacePane("tools"); setWorkspaceTab("terminal"); }}>Terminal</button>
-              <button className={mobileWorkspacePane === "tools" && workspaceTab === "api" ? "active" : ""} type="button" role="tab" aria-selected={mobileWorkspacePane === "tools" && workspaceTab === "api"} onClick={() => { setMobileWorkspacePane("tools"); setWorkspaceTab("api"); }}>API</button>
+            <div className="mobile-workspace-tabs" role="group" aria-label="Workspace views">
+              <button className={mobileWorkspacePane === "chat" ? "active" : ""} type="button" aria-pressed={mobileWorkspacePane === "chat"} onClick={() => setMobileWorkspacePane("chat")}>Chat</button>
+              <button className={mobileWorkspacePane === "tools" && workspaceTab === "terminal" ? "active" : ""} type="button" aria-pressed={mobileWorkspacePane === "tools" && workspaceTab === "terminal"} onClick={() => { setMobileWorkspacePane("tools"); setWorkspaceTab("terminal"); }}>Shell</button>
+              {previewPort ? <a className="mobile-preview-link" href={previewUrl(activeSession, previewPort)} target="_blank" rel="noreferrer" aria-label={`Open app preview on port ${previewPort} in a new tab`}>Preview ↗</a> : <button type="button" aria-pressed={mobileWorkspacePane === "tools" && workspaceTab === "preview"} onClick={() => { setMobileWorkspacePane("tools"); setWorkspaceTab("preview"); }}>Preview</button>}
             </div>
             <div className="workspace-grid" style={{ "--chat-width": `${chatWidth}fr`, "--inspector-width": `${100 - chatWidth}fr` } as React.CSSProperties}>
               <section className={`chat-panel${mobileWorkspacePane === "tools" ? " mobile-pane-hidden" : ""}`}>
-                {activeSession.status === "creating" || activeSession.status === "restoring" ? (
+                {activeSession.status === "creating" || (activeSession.mode === "terminal" && activeSession.status === "restoring") ? (
                   <div className="chat-content">
                     <div className="workspace-placeholder"><span className="loader" /><strong>{activeSession.status === "creating" ? "Preparing your sandbox" : "Waking up your sandbox"}</strong><p>Cloning the repository and starting the workspace…</p></div>
                   </div>
@@ -939,8 +935,8 @@ function App() {
                     <TerminalSurface key={`${activeSession.id}-agent`} session={activeSession} shell={false} />
                     </div>
                   </>
-                ) : chatSession ? (
-                  <OpenCodeChat key={activeSession.id} session={activeSession} model={selectedModel} models={modelOptions} onModelChange={setModel} onModelsChange={setModelOptions} />
+                ) : activeSession.mode === "opencode-web" ? (
+                  <OpenCodeChat key={activeSession.id} session={activeSession} model={selectedModel} models={modelOptions} onModelChange={setModel} onModelsChange={setModelOptions} readOnly={activeSession.status !== "running" || !activeSession.sandbox?.webURL} onRestart={canRestart(activeSession) ? () => void restartSession(activeSession.id) : undefined} />
                 ) : (
                   <div className="chat-content">
                     <div className="workspace-placeholder"><span className="placeholder-icon">⌁</span><strong>{activeSession.status === "running" ? "Chat is not available for this session" : `Sandbox ${activeSession.status}`}</strong><p>{activeSession.error || "Restart this session to bring its workspace back online."}</p>{canRestart(activeSession) && <button className="action-button compact" type="button" onClick={() => void restartSession(activeSession.id)}>Restart session</button>}</div>
