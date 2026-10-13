@@ -30,3 +30,11 @@ func TestTerminalExecArgsUsesConfiguredDefaultModel(t *testing.T) {
 		t.Fatalf("terminal args did not include ANVIL_MODEL: %s", joined)
 	}
 }
+
+func TestTerminalExecArgsEnablesRequestedJVMDebugEnvironment(t *testing.T) {
+	session := &Session{ID: "session-1", Agent: "shell", WorkspacePath: "/workspace/repo", DebugEnabled: true}
+	args := terminalExecArgs(session, session.ID, session.Agent, "exec bash -l")
+	if !strings.Contains(strings.Join(args, " "), "--env ANVIL_JDWP=1") {
+		t.Fatalf("debug-enabled terminal args = %#v", args)
+	}
+}

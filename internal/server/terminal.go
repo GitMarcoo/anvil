@@ -102,6 +102,9 @@ func terminalExecArgs(session *Session, id string, agent string, startCommand st
 			args = append(args, "--env", "OPENAI_API_KEY="+apiKey)
 		}
 	}
+	if session.DebugEnabled {
+		args = append(args, "--env", "ANVIL_JDWP=1")
+	}
 	args = append(args, "-it", "anvil-"+id, "--", "sh", "-lc", "cd "+terminalShellQuote(session.WorkspacePath)+" && "+startCommand)
 	return args
 }

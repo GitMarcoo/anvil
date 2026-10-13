@@ -161,6 +161,17 @@ func TestOpenCodeServerArgsPassConfigToSandbox(t *testing.T) {
 	}
 }
 
+func TestOpenCodeServerArgsOnlyEnablesJVMDebugWhenRequested(t *testing.T) {
+	args := openCodeServerArgsWithDebug("task-1", "/repo", "openai/gpt-5.5", "", "4096", true)
+	if !strings.Contains(strings.Join(args, " "), "--env ANVIL_JDWP=1") {
+		t.Fatalf("debug-enabled server args = %#v", args)
+	}
+	args = openCodeServerArgs("task-1", "/repo", "openai/gpt-5.5", "", "4096")
+	if strings.Contains(strings.Join(args, " "), "ANVIL_JDWP") {
+		t.Fatalf("default server args unexpectedly enable JVM debug: %#v", args)
+	}
+}
+
 func TestWaitForOpenCodeServer(t *testing.T) {
 	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/global/health" {

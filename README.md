@@ -313,6 +313,10 @@ The new-session dialog lets you choose an OpenCode `provider/model` identifier. 
 
 OpenCode session/message storage is redirected into `.git/anvil-opencode-data` in the workspace clone, so chat history survives sandbox removal and restart while the workspace is retained. Existing sandbox storage is copied there the first time the updated runtime starts, when it is still available.
 
+## Local IntelliJ and JVM Debugging
+
+Anvil's local Docker Sandbox sessions mount the Anvil host workspace into the microVM. For a laptop IntelliJ workflow, a proof of concept uses SSHFS to mount that same host path locally and Docker Sandboxes' SSH proxy to forward the JVM debug port privately. Create sessions with the **JVM remote debugging** option to set `ANVIL_JDWP=1`; the sample backend enables JDWP only when that flag is set and binds it to sandbox loopback. Setup, IntelliJ configuration, SSH tunnel instructions, risks, and troubleshooting are documented in [`examples/intellij-jvm-debug/README.md`](examples/intellij-jvm-debug/README.md).
+
 
 ## OpenAPI
 

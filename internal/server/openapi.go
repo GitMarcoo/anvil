@@ -124,6 +124,7 @@ const openAPISpec = `{
           "baseBranch": {"type": "string"},
           "template": {"type": "string"},
           "model": {"type": "string"},
+          "debugEnabled": {"type": "boolean", "default": false, "description": "Expose ANVIL_JDWP=1 to session processes. Does not publish a debug port."},
           "mode": {"type": "string", "enum": ["opencode-tui", "opencode-web", "terminal", "shell"], "default": "opencode-tui"},
           "agent": {"type": "string", "enum": ["opencode", "claude", "gemini", "shell"]},
           "workspaceRoot": {"type": "string"},

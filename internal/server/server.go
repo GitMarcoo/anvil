@@ -102,6 +102,7 @@ type Session struct {
 	Mode                string    `json:"mode"`
 	Agent               string    `json:"agent,omitempty"`
 	Model               string    `json:"model,omitempty"`
+	DebugEnabled        bool      `json:"debugEnabled,omitempty"`
 	Title               string    `json:"title,omitempty"`
 	RepositoryURL       string    `json:"repo,omitempty"`
 	WorkspacePath       string    `json:"workspacePath,omitempty"`
@@ -161,6 +162,7 @@ type CreateSessionRequest struct {
 	BaseBranch    string   `json:"baseBranch,omitempty"`
 	Template      string   `json:"template,omitempty"`
 	Model         string   `json:"model,omitempty"`
+	DebugEnabled  bool     `json:"debugEnabled,omitempty"`
 	Mode          string   `json:"mode,omitempty"`
 	Agent         string   `json:"agent,omitempty"`
 	WorkspaceRoot string   `json:"workspaceRoot,omitempty"`

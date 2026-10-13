@@ -23,6 +23,7 @@ type Session = {
   mode: string;
   agent?: string;
   model?: string;
+  debugEnabled?: boolean;
   title?: string;
   repo?: string;
   workspacePath?: string;
@@ -214,6 +215,7 @@ function App() {
   const [taskPrompt, setTaskPrompt] = useState("Make a small useful change and run tests.");
   const [sessionMode, setSessionMode] = useState<"opencode-web" | "terminal">("opencode-web");
   const [sessionAgent, setSessionAgent] = useState("opencode");
+  const [enableJavaDebug, setEnableJavaDebug] = useState(false);
   const [model, setModel] = useState(() => window.localStorage.getItem("anvil.model") || "");
   const [modelOptions, setModelOptions] = useState<ModelOption[]>(() => {
     try {
@@ -449,6 +451,7 @@ function App() {
           workspaceRoot: config?.defaultWorkspaceRoot || "",
           publishPorts: previewCandidates.map(String),
           keepWorkspace: true,
+          debugEnabled: enableJavaDebug,
           model: agent === "opencode" ? selectedModel : ""
         })
       });
@@ -772,6 +775,7 @@ function App() {
             <strong>{view === "tasks" ? "Automated tasks" : activeSession?.title || (activeSession ? repositoryName(activeSession.repo) : "Your coding workspace")}</strong>
             {activeSession && view === "workspace" && <span className={`topbar-status ${activeSession.status}`}><i />{activeSession.status}</span>}
             {activeSession?.model && view === "workspace" && <span className="model-badge" title="Model used by this session">{activeSession.model}</span>}
+            {activeSession?.debugEnabled && view === "workspace" && <span className="debug-badge" title="Session commands have ANVIL_JDWP=1">JDWP enabled</span>}
           </div>
           <div className="topbar-actions">
             {activeSession && view === "workspace" && (
@@ -911,6 +915,7 @@ function App() {
           <button className="manual-repo-toggle" type="button" onClick={() => setManualRepo((value) => !value)}>{manualRepo ? "Choose from repository list" : "Enter repository URL instead"}</button>
           <label htmlFor="session-mode">Start with</label>
           <select id="session-mode" value={sessionMode} onChange={(event) => setSessionMode(event.target.value as "opencode-web" | "terminal")}><option value="opencode-web">Agent chat · OpenCode</option><option value="terminal">Agent terminal</option></select>
+          <label className="debug-toggle"><input type="checkbox" checked={enableJavaDebug} onChange={(event) => setEnableJavaDebug(event.target.checked)} /><span><strong>Enable JVM remote debugging</strong><small>Sets ANVIL_JDWP=1 for sandbox commands. Configure your app to start JDWP on 127.0.0.1:5005 only when this flag is set.</small></span></label>
           {sessionMode === "terminal" && <><label htmlFor="session-agent">Terminal agent</label><select id="session-agent" value={sessionAgent} onChange={(event) => setSessionAgent(event.target.value)}><option value="opencode">OpenCode</option><option value="claude">Claude Code</option><option value="gemini">Gemini CLI</option></select></>}
           {(sessionMode === "opencode-web" || sessionAgent === "opencode") && <><label htmlFor="session-model">Provider and model</label><select id="session-model" value={selectedModel} onChange={(event) => setModel(event.target.value)}>{sessionModelGroups.map((group) => <optgroup label={group.providerName} key={group.providerId}>{group.options.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</optgroup>)}</select><small className="model-help">{modelOptions.length > 0 ? "Showing models from providers connected to OpenCode. Your choice is remembered." : "Choose Anvil’s configured default. Connected provider models appear here once an OpenCode workspace is available."}</small></>}
           <button className="action-button modal-submit" disabled={busy || !repo.trim()} type="button" onClick={() => void createSession()}>{busy ? "Starting sandbox…" : "Create workspace"}<span>↗</span></button>

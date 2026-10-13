@@ -84,6 +84,7 @@ func createSession(ctx context.Context, req server.CreateSessionRequest, id stri
 			Mode:          mode,
 			Agent:         agent,
 			Model:         model,
+			DebugEnabled:  req.DebugEnabled,
 			RepositoryURL: req.RepositoryURL,
 			WorkspacePath: repositoryPath,
 			Sandbox:       sessionSandboxInfo(id, ports, webURL, openCodeSessionID),
@@ -98,7 +99,7 @@ func createSession(ctx context.Context, req server.CreateSessionRequest, id stri
 		return failedSession(err)
 	}
 	if mode == "opencode-web" {
-		if err := sbx.StartOpenCodeServer(ctx, id, repositoryPath, model, defaultSessionSmallModel(), "4096"); err != nil {
+		if err := sbx.StartOpenCodeServerWithDebug(ctx, id, repositoryPath, model, defaultSessionSmallModel(), "4096", req.DebugEnabled); err != nil {
 			return failedSession(err)
 		}
 		hostPort, err := sbx.PublishedHostPort(ctx, id, "4096")
@@ -329,7 +330,7 @@ func restoreOpenCodeWebRuntime(ctx context.Context, sbx *sandbox.SBX, session *s
 	if hostPort == "" {
 		return "", fmt.Errorf("published port: no published port")
 	}
-	if err := sbx.StartOpenCodeServer(ctx, session.ID, session.WorkspacePath, defaultSessionModel(session.Model), defaultSessionSmallModel(), "4096"); err != nil {
+	if err := sbx.StartOpenCodeServerWithDebug(ctx, session.ID, session.WorkspacePath, defaultSessionModel(session.Model), defaultSessionSmallModel(), "4096", session.DebugEnabled); err != nil {
 		return "", err
 	}
 	webURL := "http://localhost:" + hostPort

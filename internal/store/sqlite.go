@@ -49,6 +49,7 @@ func (s *SQLite) migrate(ctx context.Context) error {
 		mode TEXT NOT NULL,
 		title TEXT NOT NULL DEFAULT '',
 		model TEXT NOT NULL DEFAULT '',
+		debug_enabled INTEGER NOT NULL DEFAULT 0,
 		repo TEXT NOT NULL DEFAULT '',
 		workspace_path TEXT NOT NULL DEFAULT '',
 		sandbox_name TEXT NOT NULL DEFAULT '',
@@ -85,6 +86,7 @@ func (s *SQLite) migrate(ctx context.Context) error {
 	}{
 		{name: "title", def: "TEXT NOT NULL DEFAULT ''"},
 		{name: "model", def: "TEXT NOT NULL DEFAULT ''"},
+		{name: "debug_enabled", def: "INTEGER NOT NULL DEFAULT 0"},
 		{name: "agent", def: "TEXT NOT NULL DEFAULT ''"},
 		{name: "publish_branch", def: "TEXT NOT NULL DEFAULT ''"},
 		{name: "pull_request_url", def: "TEXT NOT NULL DEFAULT ''"},
@@ -189,7 +191,7 @@ func (s *SQLite) addColumnIfMissing(ctx context.Context, table string, name stri
 }
 
 func (s *SQLite) LoadSessions(ctx context.Context) ([]*server.Session, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, status, error, mode, agent, title, model, repo, workspace_path, sandbox_name, ssh_host, attach_command, shell_command, web_url, open_code_session_id, published_ports, publish_branch, pull_request_url, last_published_commit, created_at, ended_at FROM sessions WHERE status != 'deleted' ORDER BY created_at`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, status, error, mode, agent, title, model, debug_enabled, repo, workspace_path, sandbox_name, ssh_host, attach_command, shell_command, web_url, open_code_session_id, published_ports, publish_branch, pull_request_url, last_published_commit, created_at, ended_at FROM sessions WHERE status != 'deleted' ORDER BY created_at`)
 	if err != nil {
 		return nil, err
 	}
@@ -200,11 +202,13 @@ func (s *SQLite) LoadSessions(ctx context.Context) ([]*server.Session, error) {
 		var session server.Session
 		var sandbox server.Sandbox
 		var portsJSON string
+		var debugEnabled int
 		var createdAt string
 		var endedAt string
-		if err := rows.Scan(&session.ID, &session.Status, &session.Error, &session.Mode, &session.Agent, &session.Title, &session.Model, &session.RepositoryURL, &session.WorkspacePath, &sandbox.Name, &sandbox.SSHHost, &sandbox.AttachCommand, &sandbox.ShellCommand, &sandbox.WebURL, &sandbox.OpenCodeSessionID, &portsJSON, &session.PublishBranch, &session.PullRequestURL, &session.LastPublishedCommit, &createdAt, &endedAt); err != nil {
+		if err := rows.Scan(&session.ID, &session.Status, &session.Error, &session.Mode, &session.Agent, &session.Title, &session.Model, &debugEnabled, &session.RepositoryURL, &session.WorkspacePath, &sandbox.Name, &sandbox.SSHHost, &sandbox.AttachCommand, &sandbox.ShellCommand, &sandbox.WebURL, &sandbox.OpenCodeSessionID, &portsJSON, &session.PublishBranch, &session.PullRequestURL, &session.LastPublishedCommit, &createdAt, &endedAt); err != nil {
 			return nil, err
 		}
+		session.DebugEnabled = debugEnabled != 0
 		if err := json.Unmarshal([]byte(portsJSON), &sandbox.PublishedPorts); err != nil {
 			return nil, fmt.Errorf("decode published ports for session %s: %w", session.ID, err)
 		}
@@ -242,10 +246,14 @@ func (s *SQLite) SaveSession(ctx context.Context, session *server.Session) error
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO sessions (id, status, error, mode, agent, title, model, repo, workspace_path, sandbox_name, ssh_host, attach_command, shell_command, web_url, open_code_session_id, published_ports, publish_branch, pull_request_url, last_published_commit, created_at, ended_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET status=excluded.status, error=excluded.error, mode=excluded.mode, agent=excluded.agent, title=excluded.title, model=excluded.model, repo=excluded.repo, workspace_path=excluded.workspace_path, sandbox_name=excluded.sandbox_name, ssh_host=excluded.ssh_host, attach_command=excluded.attach_command, shell_command=excluded.shell_command, web_url=excluded.web_url, open_code_session_id=excluded.open_code_session_id, published_ports=excluded.published_ports, publish_branch=excluded.publish_branch, pull_request_url=excluded.pull_request_url, last_published_commit=excluded.last_published_commit, created_at=excluded.created_at, ended_at=excluded.ended_at`,
-		session.ID, session.Status, session.Error, session.Mode, session.Agent, session.Title, session.Model, session.RepositoryURL, session.WorkspacePath, sandbox.Name, sandbox.SSHHost, sandbox.AttachCommand, sandbox.ShellCommand, sandbox.WebURL, sandbox.OpenCodeSessionID, string(portsJSON), session.PublishBranch, session.PullRequestURL, session.LastPublishedCommit, formatTime(session.CreatedAt), formatTime(session.EndedAt))
+	debugEnabled := 0
+	if session.DebugEnabled {
+		debugEnabled = 1
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO sessions (id, status, error, mode, agent, title, model, debug_enabled, repo, workspace_path, sandbox_name, ssh_host, attach_command, shell_command, web_url, open_code_session_id, published_ports, publish_branch, pull_request_url, last_published_commit, created_at, ended_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET status=excluded.status, error=excluded.error, mode=excluded.mode, agent=excluded.agent, title=excluded.title, model=excluded.model, debug_enabled=excluded.debug_enabled, repo=excluded.repo, workspace_path=excluded.workspace_path, sandbox_name=excluded.sandbox_name, ssh_host=excluded.ssh_host, attach_command=excluded.attach_command, shell_command=excluded.shell_command, web_url=excluded.web_url, open_code_session_id=excluded.open_code_session_id, published_ports=excluded.published_ports, publish_branch=excluded.publish_branch, pull_request_url=excluded.pull_request_url, last_published_commit=excluded.last_published_commit, created_at=excluded.created_at, ended_at=excluded.ended_at`,
+		session.ID, session.Status, session.Error, session.Mode, session.Agent, session.Title, session.Model, debugEnabled, session.RepositoryURL, session.WorkspacePath, sandbox.Name, sandbox.SSHHost, sandbox.AttachCommand, sandbox.ShellCommand, sandbox.WebURL, sandbox.OpenCodeSessionID, string(portsJSON), session.PublishBranch, session.PullRequestURL, session.LastPublishedCommit, formatTime(session.CreatedAt), formatTime(session.EndedAt))
 	if err != nil {
 		return fmt.Errorf("save session %s: %w", session.ID, err)
 	}

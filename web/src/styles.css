@@ -71,6 +71,7 @@ kbd { margin-left: auto; padding: 3px 5px; border: 1px solid rgba(220, 237, 211,
 .topbar-status i, .forgejo-indicator i { width: 6px; height: 6px; display: inline-block; border-radius: 50%; background: #737e71; }
 .topbar-status.running i, .forgejo-indicator i { background: #a9df75; box-shadow: 0 0 8px rgba(169, 223, 117, .28); }
 .model-badge { max-width: 180px; overflow: hidden; padding: 4px 7px; border: 1px solid rgba(185, 237, 127, .14); border-radius: 5px; background: rgba(185, 237, 127, .045); color: #a9c493; font: 8px var(--mono); text-overflow: ellipsis; white-space: nowrap; }
+.debug-badge { padding: 4px 7px; border: 1px solid rgba(130, 187, 230, .2); border-radius: 5px; background: rgba(130, 187, 230, .06); color: #9ec4e4; font: 8px var(--mono); white-space: nowrap; }
 .topbar-actions { display: flex; align-items: center; gap: 8px; }
 .usage-summary { margin-right: 5px; color: #98a394; font: 10px var(--mono); white-space: nowrap; }
 .toolbar-button { min-height: 31px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 7px; background: rgba(255, 255, 255, .025); color: #b5beb1; font-size: 10px; cursor: pointer; }
@@ -369,6 +370,11 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
 .new-session-modal h2 { margin: 0; color: #e6ece1; font: 600 22px/1.2 Manrope, sans-serif; letter-spacing: -.045em; }
 .modal-description { margin: 9px 0 22px; color: #8d9888; font-size: 11px; line-height: 1.65; }
 .new-session-modal label { display: block; margin: 15px 0 7px; color: #b1bbae; font-size: 10px; font-weight: 600; }
+.new-session-modal label.debug-toggle { display: flex; align-items: flex-start; gap: 9px; margin: 18px 0 0; color: #b1bbae; font-weight: 400; cursor: pointer; }
+.new-session-modal .debug-toggle input { width: 14px; min-height: 14px; flex: 0 0 14px; margin: 1px 0 0; accent-color: var(--accent); }
+.debug-toggle strong, .debug-toggle small { display: block; }
+.debug-toggle strong { color: #cdd7c7; font-size: 10px; font-weight: 600; }
+.debug-toggle small { margin-top: 5px; color: #788475; font-size: 9px; line-height: 1.5; }
 .new-session-modal input, .new-session-modal select, .task-composer textarea { width: 100%; min-height: 38px; padding: 9px 11px; border: 1px solid rgba(224, 237, 221, .13); border-radius: 7px; background: #111511; color: #e2e8dd; font-size: 11px; outline: none; }
 .new-session-modal select option { background: #171c17; }
 .new-session-modal input:focus, .new-session-modal select:focus, .task-composer textarea:focus { border-color: rgba(185, 237, 127, .48); }
@@ -463,7 +469,7 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
   .new-session-button { gap: 5px; font-size: 9px; }
   .new-session-button > span { font-size: 14px; }
   .topbar-actions button.toolbar-button:not(.primary-toolbar-button) { display: none; }
-  .topbar-status, .model-badge { display: none; }
+  .topbar-status, .model-badge, .debug-badge { display: none; }
   .pull-request-link { padding: 0 6px; font-size: 8px; }
   .primary-toolbar-button { padding: 0 7px; font-size: 8px; }
   .chat-panel { height: 58dvh; min-height: 360px; }

@@ -138,13 +138,17 @@ func (s *SBX) PublishPort(ctx context.Context, name string, port string) error {
 }
 
 func (s *SBX) StartOpenCodeServer(ctx context.Context, id string, workspacePath string, model string, smallModel string, port string) error {
+	return s.StartOpenCodeServerWithDebug(ctx, id, workspacePath, model, smallModel, port, false)
+}
+
+func (s *SBX) StartOpenCodeServerWithDebug(ctx context.Context, id string, workspacePath string, model string, smallModel string, port string, debugEnabled bool) error {
 	if port == "" {
 		port = "4096"
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	cmd := exec.Command("sbx", openCodeServerArgs(id, workspacePath, model, smallModel, port)...)
+	cmd := exec.Command("sbx", openCodeServerArgsWithDebug(id, workspacePath, model, smallModel, port, debugEnabled)...)
 	cmd.Stdout = s.stdout
 	cmd.Stderr = s.stderr
 	if err := cmd.Start(); err != nil {
@@ -159,12 +163,21 @@ func (s *SBX) WaitForOpenCodeServer(ctx context.Context, webURL string) error {
 }
 
 func openCodeServerArgs(id string, workspacePath string, model string, smallModel string, port string) []string {
+	return openCodeServerArgsWithDebug(id, workspacePath, model, smallModel, port, false)
+}
+
+func openCodeServerArgsWithDebug(id string, workspacePath string, model string, smallModel string, port string, debugEnabled bool) []string {
 	instructionsPath := filepath.Join(workspacePath, ".git", workspace.AgentInstructionsFilename)
 	dataHome := OpenCodeDataHome(workspacePath)
-	return []string{
-		"exec", "--env", openCodeConfigEnvWithInstructions(model, smallModel, []string{instructionsPath}), "--env", "OPENAI_API_KEY=" + configuredOpenAIAPIKey(), "--env", "ANVIL_OPENCODE_DATA_HOME=" + dataHome, Name(id), "--",
-		"sh", "-lc", "cd " + shellQuote(workspacePath) + " && " + OpenCodeStorageSetup() + " && exec opencode serve --hostname 0.0.0.0 --port " + shellQuote(port),
+	args := []string{"exec", "--env", openCodeConfigEnvWithInstructions(model, smallModel, []string{instructionsPath})}
+	if debugEnabled {
+		args = append(args, "--env", "ANVIL_JDWP=1")
 	}
+	args = append(args,
+		"--env", "OPENAI_API_KEY="+configuredOpenAIAPIKey(), "--env", "ANVIL_OPENCODE_DATA_HOME="+dataHome, Name(id), "--",
+		"sh", "-lc", "cd "+shellQuote(workspacePath)+" && "+OpenCodeStorageSetup()+" && exec opencode serve --hostname 0.0.0.0 --port "+shellQuote(port),
+	)
+	return args
 }
 
 func OpenCodeDataHome(workspacePath string) string {

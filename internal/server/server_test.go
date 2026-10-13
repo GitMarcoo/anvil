@@ -343,7 +343,7 @@ func TestCreateGetAndDeleteSession(t *testing.T) {
 		"",
 	)
 
-	body := `{"repo":"https://forgejo.example.com/owner/repo.git","mode":"opencode-tui","model":"openai/gpt-5.5","publishPorts":["4096"]}`
+	body := `{"repo":"https://forgejo.example.com/owner/repo.git","mode":"opencode-tui","model":"openai/gpt-5.5","debugEnabled":true,"publishPorts":["4096"]}`
 	req := httptest.NewRequest(http.MethodPost, "/sessions", strings.NewReader(body))
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, req)
@@ -354,7 +354,7 @@ func TestCreateGetAndDeleteSession(t *testing.T) {
 	if err := json.NewDecoder(w.Body).Decode(&created); err != nil {
 		t.Fatal(err)
 	}
-	if created.ID == "" || created.Title != "" || created.Model != "openai/gpt-5.5" || created.Sandbox == nil || created.Sandbox.Name == "" {
+	if created.ID == "" || created.Title != "" || created.Model != "openai/gpt-5.5" || !created.DebugEnabled || created.Sandbox == nil || created.Sandbox.Name == "" {
 		t.Fatalf("created = %+v", created)
 	}
 
