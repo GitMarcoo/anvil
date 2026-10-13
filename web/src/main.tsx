@@ -24,6 +24,7 @@ type Session = {
   agent?: string;
   model?: string;
   debugEnabled?: boolean;
+  isMain?: boolean;
   title?: string;
   repo?: string;
   workspacePath?: string;
@@ -185,6 +186,7 @@ function App() {
   const [sessions, setSessions] = useState<Session[]>(() => readBrowserCache<Session[]>("sessions") || []);
   const [sessionsLoaded, setSessionsLoaded] = useState(() => readBrowserCache<Session[]>("sessions") !== undefined);
   const [tasks, setTasks] = useState<Task[]>(() => readBrowserCache<Task[]>("tasks") || []);
+  const [sessionSearch, setSessionSearch] = useState("");
   const [repositories, setRepositories] = useState<RepositoryOption[]>([]);
   const [config, setConfig] = useState<PublicConfig | null>(() => readBrowserCache<PublicConfig>("config", 60 * 60 * 1000) || null);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(() => {
@@ -195,6 +197,7 @@ function App() {
   });
   const [view, setView] = useState<View>("workspace");
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("terminal");
+  const [mobileWorkspacePane, setMobileWorkspacePane] = useState<"chat" | "tools">("chat");
   const [chatWidth, setChatWidth] = useState(() => {
     const savedWidth = Number(window.localStorage.getItem("anvil.chatWidth"));
     return Number.isFinite(savedWidth) && savedWidth >= 32 && savedWidth <= 78 ? savedWidth : 62;
@@ -211,6 +214,9 @@ function App() {
   const [commitMessage, setCommitMessage] = useState("Update workspace changes");
   const [gitBusy, setGitBusy] = useState(false);
   const [repo, setRepo] = useState("");
+  const [sessionBaseBranch, setSessionBaseBranch] = useState("");
+  const [createAsMain, setCreateAsMain] = useState(true);
+  const [taskBaseBranch, setTaskBaseBranch] = useState("");
   const [manualRepo, setManualRepo] = useState(false);
   const [taskPrompt, setTaskPrompt] = useState("Make a small useful change and run tests.");
   const [sessionMode, setSessionMode] = useState<"opencode-web" | "terminal">("opencode-web");
@@ -233,6 +239,11 @@ function App() {
   const [tokenDraft, setTokenDraft] = useState(() => window.localStorage.getItem("anvil.apiToken") || "");
 
   const activeSession = sessions.find((session) => session.id === activeSessionId) || null;
+  const normalizedSessionSearch = sessionSearch.trim().toLowerCase();
+  const visibleSessions = sessions.filter((session) => !normalizedSessionSearch || [session.title, repositoryName(session.repo), session.repo, session.mode, session.id]
+    .some((value) => value?.toLowerCase().includes(normalizedSessionSearch)));
+  const mainSessions = visibleSessions.filter((session) => session.isMain);
+  const recentSessions = visibleSessions.filter((session) => !session.isMain);
   const selectedModel = model.trim() || config?.defaultModel || "openai/gpt-5.5";
   const availableModelOptions = modelOptions.length > 0
     ? modelOptions
@@ -241,6 +252,9 @@ function App() {
     ? availableModelOptions
     : [{ value: selectedModel, label: `Selected · ${selectedModel}` }, ...availableModelOptions];
   const sessionModelGroups = groupModelOptions(sessionModelOptions);
+  const disposableBaseBranch = branchState?.current && branchState.branches.some((branch) => branch.remote && branch.name === `origin/${branchState.current}`)
+    ? branchState.current
+    : branchState?.default || "";
 
   useEffect(() => {
     window.localStorage.setItem("anvil.apiToken", apiToken);
@@ -263,6 +277,8 @@ function App() {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
+        setSessionBaseBranch("");
+        setCreateAsMain(!sessions.some((session) => session.isMain && session.repo === repo));
         setShowNewSession(true);
       } else if (event.key === "Escape") {
         setShowNewSession(false);
@@ -270,7 +286,7 @@ function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [repo, sessions]);
 
   useEffect(() => {
     let cancelled = false;
@@ -437,6 +453,35 @@ function App() {
     }
   }
 
+  function openNewSession(options: { repo?: string; isMain?: boolean; baseBranch?: string } = {}) {
+    const nextRepo = options.repo ?? repo;
+    if (options.repo) setRepo(options.repo);
+    setSessionBaseBranch(options.baseBranch || "");
+    setCreateAsMain(options.isMain ?? !sessions.some((session) => session.isMain && session.repo === nextRepo));
+    setShowNewSession(true);
+    setMessage("");
+  }
+
+  function openTaskFromMain() {
+    if (!activeSession) return;
+    setRepo(activeSession.repo || "");
+    setTaskBaseBranch(disposableBaseBranch);
+    setView("tasks");
+  }
+
+  async function setMainSandbox(session: Session) {
+    try {
+      const updated = await request<Session>(`/sessions/${session.id}/main`, {
+        method: "PUT",
+        body: JSON.stringify({ isMain: !session.isMain })
+      });
+      setSessions((current) => current.map((item) => item.repo === updated.repo ? { ...item, isMain: item.id === updated.id && updated.isMain } : item));
+      setMessage(updated.isMain ? `${repositoryName(updated.repo)} is now its Main sandbox.` : "Main sandbox unpinned.");
+    } catch (error) {
+      setMessage(error instanceof Error ? `Main sandbox update failed: ${error.message}` : `Main sandbox update failed: ${String(error)}`);
+    }
+  }
+
   async function createSession() {
     setBusy(true);
     try {
@@ -445,6 +490,7 @@ function App() {
         method: "POST",
         body: JSON.stringify({
           repo,
+          baseBranch: sessionBaseBranch.trim(),
           mode: sessionMode,
           agent,
           template: config?.defaultTemplate || defaultTemplate(agent),
@@ -452,14 +498,16 @@ function App() {
           publishPorts: previewCandidates.map(String),
           keepWorkspace: true,
           debugEnabled: enableJavaDebug,
+          isMain: createAsMain,
           model: agent === "opencode" ? selectedModel : ""
         })
       });
       setActiveSessionId(created.id);
       setView("workspace");
       setWorkspaceTab("terminal");
+      setMobileWorkspacePane("chat");
       setShowNewSession(false);
-      setMessage("Your sandbox is starting. The workspace will open here when it is ready.");
+      setMessage(createAsMain ? "Your Main sandbox is starting and will stay available for this repository." : "Your disposable session is starting from the latest pushed branch.");
       await refresh();
     } catch (error) {
       setMessage(error instanceof Error ? `Create session failed: ${error.message}` : `Create session failed: ${String(error)}`);
@@ -476,6 +524,7 @@ function App() {
         body: JSON.stringify({
           repo,
           task: taskPrompt,
+          baseBranch: taskBaseBranch.trim(),
           model: selectedModel,
           template: config?.defaultTemplate || "docker/sandbox-templates:opencode",
           workspaceRoot: config?.defaultWorkspaceRoot || "",
@@ -632,6 +681,7 @@ function App() {
   function selectSession(session: Session) {
     setActiveSessionId(session.id);
     setView("workspace");
+    setMobileWorkspacePane("chat");
     const next = new URL(window.location.href);
     next.searchParams.set("session", session.id);
     window.history.replaceState({}, "", next);
@@ -738,13 +788,31 @@ function App() {
           <span><strong>anvil</strong><small>AGENT WORKSPACE</small></span>
         </button>
 
-        <button className="new-session-button" type="button" onClick={() => { setShowNewSession(true); setMessage(""); }}>
+        <button className="new-session-button" type="button" onClick={() => openNewSession()}>
           <span aria-hidden="true">＋</span> New session <kbd>⌘ K</kbd>
         </button>
 
-        <div className="sidebar-label"><span>RECENT SESSIONS</span><span>{sessions.length}</span></div>
-        <nav className="session-list" aria-label="Previous sessions">
-          {sessions.map((session) => (
+        <label className="sr-only" htmlFor="session-search">Search workspaces</label>
+        <input id="session-search" className="session-search" type="search" value={sessionSearch} onChange={(event) => setSessionSearch(event.target.value)} placeholder="Search repositories and sessions" />
+
+        <div className="sidebar-label"><span>MAIN SANDBOXES</span><span>{mainSessions.length}</span></div>
+        <nav className="session-list" aria-label="Main sandboxes">
+          {mainSessions.map((session) => (
+            <button className={`session-link${activeSessionId === session.id && view === "workspace" ? " selected" : ""}`} key={session.id} type="button" onClick={() => selectSession(session)}>
+              <span className={`status-dot ${session.status}`} />
+              <span className="session-link-copy">
+                <strong>{session.title || repositoryName(session.repo) || "New workspace"}</strong>
+                <small><i className="session-main-tag">MAIN</i> {repositoryName(session.repo) || session.mode} · {formatRelativeDate(session.createdAt)}</small>
+              </span>
+              {session.status === "running" && <span className="session-live-mark" title="Running" />}
+            </button>
+          ))}
+          {mainSessions.length === 0 && <p className="sidebar-empty">{normalizedSessionSearch ? "No main sandbox matches." : "Pin a session as Main for quick access."}</p>}
+        </nav>
+
+        <div className="sidebar-label"><span>DISPOSABLE SESSIONS</span><span>{recentSessions.length}</span></div>
+        <nav className="session-list recent-session-list" aria-label="Disposable sessions">
+          {recentSessions.map((session) => (
             <button className={`session-link${activeSessionId === session.id && view === "workspace" ? " selected" : ""}`} key={session.id} type="button" onClick={() => selectSession(session)}>
               <span className={`status-dot ${session.status}`} />
               <span className="session-link-copy">
@@ -754,7 +822,7 @@ function App() {
               {session.status === "running" && <span className="session-live-mark" title="Running" />}
             </button>
           ))}
-          {sessions.length === 0 && <p className="sidebar-empty">{sessionsLoaded ? "Your sessions will show up here." : "Loading sessions…"}</p>}
+          {recentSessions.length === 0 && <p className="sidebar-empty">{sessionsLoaded ? "No disposable sessions match." : "Loading sessions…"}</p>}
         </nav>
 
         <div className="sidebar-bottom">
@@ -805,6 +873,9 @@ function App() {
             <div className="task-composer">
               <label htmlFor="task-prompt">What should the agent work on?</label>
               <textarea id="task-prompt" value={taskPrompt} onChange={(event) => setTaskPrompt(event.target.value)} />
+              <label htmlFor="task-base-branch">Base branch (optional)</label>
+              <input id="task-base-branch" value={taskBaseBranch} onChange={(event) => setTaskBaseBranch(event.target.value)} placeholder="Repository default branch" />
+              <small className="task-base-branch-help">The task clones the latest pushed version of this branch. Push Main sandbox changes first if you want them included.</small>
               <div className="task-composer-footer"><span>Runs tests and creates a pull request when complete.</span><button type="button" disabled={busy || !repo.trim()} onClick={() => void createTask()}>Run task <span>↗</span></button></div>
             </div>
             <div className="tasks-heading"><h2>Recent runs</h2><span>{tasks.length} total</span></div>
@@ -829,6 +900,9 @@ function App() {
                 <button type="button" disabled={!branchState || gitBusy} onClick={() => { setCreatingBranch((open) => !open); setBranchName(""); }}>＋ New branch</button>
                 <button className="pull-main-button" type="button" disabled={!branchState?.default || gitBusy} onClick={() => void pullDefaultBranch()}>{gitBusy ? "Working…" : `Pull ${branchState?.default || "main"}`}</button>
                 <button type="button" disabled={!branchState?.current || gitBusy} onClick={() => { setShowCommitForm((open) => !open); setCommitMessage(`Update ${activeSession.title || "workspace changes"}`); }}>Commit &amp; push</button>
+                <button className={activeSession.isMain ? "main-session-active" : ""} type="button" onClick={() => void setMainSandbox(activeSession)}>{activeSession.isMain ? "Main sandbox ✓" : "Make main"}</button>
+                <button type="button" disabled={!activeSession.repo} onClick={() => openNewSession({ repo: activeSession.repo, isMain: false, baseBranch: disposableBaseBranch })}>New disposable</button>
+                <button type="button" disabled={!activeSession.repo} onClick={openTaskFromMain}>Run task</button>
               </div>
               {creatingBranch && <form className="branch-create-form" onSubmit={(event) => void createBranch(event)}>
                 <label className="sr-only" htmlFor="new-branch-name">New branch name</label>
@@ -844,8 +918,14 @@ function App() {
               </form>}
               {branchError && <p className="branch-error" role="alert">{branchError}</p>}
             </div>
+            <div className="mobile-workspace-tabs" role="tablist" aria-label="Workspace view">
+              <button className={mobileWorkspacePane === "chat" ? "active" : ""} type="button" role="tab" aria-selected={mobileWorkspacePane === "chat"} onClick={() => setMobileWorkspacePane("chat")}>Chat</button>
+              <button className={mobileWorkspacePane === "tools" && workspaceTab === "preview" ? "active" : ""} type="button" role="tab" aria-selected={mobileWorkspacePane === "tools" && workspaceTab === "preview"} onClick={() => { setMobileWorkspacePane("tools"); setWorkspaceTab("preview"); }}>Preview</button>
+              <button className={mobileWorkspacePane === "tools" && workspaceTab === "terminal" ? "active" : ""} type="button" role="tab" aria-selected={mobileWorkspacePane === "tools" && workspaceTab === "terminal"} onClick={() => { setMobileWorkspacePane("tools"); setWorkspaceTab("terminal"); }}>Terminal</button>
+              <button className={mobileWorkspacePane === "tools" && workspaceTab === "api" ? "active" : ""} type="button" role="tab" aria-selected={mobileWorkspacePane === "tools" && workspaceTab === "api"} onClick={() => { setMobileWorkspacePane("tools"); setWorkspaceTab("api"); }}>API</button>
+            </div>
             <div className="workspace-grid" style={{ "--chat-width": `${chatWidth}fr`, "--inspector-width": `${100 - chatWidth}fr` } as React.CSSProperties}>
-              <section className="chat-panel">
+              <section className={`chat-panel${mobileWorkspacePane === "tools" ? " mobile-pane-hidden" : ""}`}>
                 {activeSession.status === "creating" || activeSession.status === "restoring" ? (
                   <div className="chat-content">
                     <div className="workspace-placeholder"><span className="loader" /><strong>{activeSession.status === "creating" ? "Preparing your sandbox" : "Waking up your sandbox"}</strong><p>Cloning the repository and starting the workspace…</p></div>
@@ -870,11 +950,11 @@ function App() {
 
               <div className="workspace-divider" role="separator" aria-label="Resize chat and tools panels" aria-orientation="vertical" aria-valuemin={32} aria-valuemax={78} aria-valuenow={Math.round(chatWidth)} tabIndex={0} onPointerDown={startWorkspaceResize} onPointerMove={moveWorkspaceResize} onPointerUp={stopWorkspaceResize} onPointerCancel={stopWorkspaceResize} onKeyDown={keyboardWorkspaceResize} />
 
-              <section className="inspector-panel">
+              <section className={`inspector-panel${mobileWorkspacePane === "chat" ? " mobile-pane-hidden" : ""}`}>
                 <div className="inspector-tabs" role="tablist" aria-label="Workspace tools">
-                  <button className={workspaceTab === "preview" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "preview"} onClick={() => setWorkspaceTab("preview")}><span>▣</span> Preview{previewPorts.length > 0 && <i className="tab-live-dot" />}</button>
-                  <button className={workspaceTab === "terminal" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "terminal"} onClick={() => setWorkspaceTab("terminal")}><span>›_</span> Terminal</button>
-                  <button className={workspaceTab === "api" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "api"} onClick={() => setWorkspaceTab("api")}><span>⇄</span> API</button>
+                  <button className={workspaceTab === "preview" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "preview"} onClick={() => { setWorkspaceTab("preview"); setMobileWorkspacePane("tools"); }}><span>▣</span> Preview{previewPorts.length > 0 && <i className="tab-live-dot" />}</button>
+                  <button className={workspaceTab === "terminal" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "terminal"} onClick={() => { setWorkspaceTab("terminal"); setMobileWorkspacePane("tools"); }}><span>›_</span> Terminal</button>
+                  <button className={workspaceTab === "api" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "api"} onClick={() => { setWorkspaceTab("api"); setMobileWorkspacePane("tools"); }}><span>⇄</span> API</button>
                 </div>
                 <div className={`inspector-content${workspaceTab === "preview" ? " is-active" : ""}`} aria-hidden={workspaceTab !== "preview"}>
                   <div className="preview-toolbar">
@@ -900,7 +980,7 @@ function App() {
           </section>
         ) : (
           <section className="welcome-view">
-            <div className="welcome-copy"><span className="welcome-spark">✳</span><p className="eyebrow">YOUR AI CODING WORKSPACE</p><h1>Make something<br /><em>worth shipping.</em></h1><p>Start a session to chat with an agent, run your app, and see the result without leaving your workspace.</p><button className="action-button" type="button" onClick={() => setShowNewSession(true)}>Start a new session <span>↗</span></button></div>
+            <div className="welcome-copy"><span className="welcome-spark">✳</span><p className="eyebrow">YOUR AI CODING WORKSPACE</p><h1>Make something<br /><em>worth shipping.</em></h1><p>Start a session to chat with an agent, run your app, and see the result without leaving your workspace.</p><button className="action-button" type="button" onClick={() => openNewSession()}>Start a new session <span>↗</span></button></div>
             <div className="welcome-art" aria-hidden="true"><div className="art-window"><div className="art-window-top"><i /><i /><i /><span>localhost:5173</span></div><div className="art-window-body"><div className="art-nav" /><div className="art-title" /><div className="art-title short" /><div className="art-cards"><i /><i /><i /></div><div className="art-glow" /></div></div><div className="art-chat"><span>✳</span><i /><i className="short" /><b>Building your idea…</b></div></div>
           </section>
         )}
@@ -911,8 +991,12 @@ function App() {
           <button className="modal-close" type="button" aria-label="Close dialog" onClick={() => setShowNewSession(false)}>×</button>
           <span className="modal-mark">✳</span><p className="eyebrow">NEW WORKSPACE</p><h2 id="new-session-title">What are we building?</h2><p className="modal-description">Choose a repository. Anvil creates an isolated sandbox for your session.</p>
           <label htmlFor="repo-select">Repository</label>
-          {!manualRepo && repositories.length > 0 ? <select id="repo-select" value={repo} onChange={(event) => setRepo(event.target.value)}>{repositories.map((repository) => <option key={repository.cloneUrl} value={repository.cloneUrl}>{repository.fullName}</option>)}</select> : <input id="repo-select" value={repo} onChange={(event) => setRepo(event.target.value)} placeholder="ssh://git@host/owner/repo.git" />}
+          {!manualRepo && repositories.length > 0 ? <select id="repo-select" value={repo} onChange={(event) => { const nextRepo = event.target.value; setRepo(nextRepo); setSessionBaseBranch(""); setCreateAsMain(!sessions.some((session) => session.isMain && session.repo === nextRepo)); }}>{repositories.map((repository) => <option key={repository.cloneUrl} value={repository.cloneUrl}>{repository.fullName}</option>)}</select> : <input id="repo-select" value={repo} onChange={(event) => { const nextRepo = event.target.value; setRepo(nextRepo); setSessionBaseBranch(""); setCreateAsMain(!sessions.some((session) => session.isMain && session.repo === nextRepo)); }} placeholder="ssh://git@host/owner/repo.git" />}
           <button className="manual-repo-toggle" type="button" onClick={() => setManualRepo((value) => !value)}>{manualRepo ? "Choose from repository list" : "Enter repository URL instead"}</button>
+          <label className="main-session-toggle"><input type="checkbox" checked={createAsMain} onChange={(event) => setCreateAsMain(event.target.checked)} /><span><strong>Keep as this repository’s Main sandbox</strong><small>One Main sandbox is pinned per repository. Replacing it keeps the previous session available under Disposable sessions.</small></span></label>
+          <label htmlFor="session-base-branch">Start from branch (optional)</label>
+          <input id="session-base-branch" value={sessionBaseBranch} onChange={(event) => setSessionBaseBranch(event.target.value)} placeholder="Repository default branch" />
+          <small className="model-help">Sessions clone the latest pushed version of this branch. Uncommitted changes in another session are not copied.</small>
           <label htmlFor="session-mode">Start with</label>
           <select id="session-mode" value={sessionMode} onChange={(event) => setSessionMode(event.target.value as "opencode-web" | "terminal")}><option value="opencode-web">Agent chat · OpenCode</option><option value="terminal">Agent terminal</option></select>
           <label className="debug-toggle"><input type="checkbox" checked={enableJavaDebug} onChange={(event) => setEnableJavaDebug(event.target.checked)} /><span><strong>Enable JVM remote debugging</strong><small>Sets ANVIL_JDWP=1 for sandbox commands. Configure your app to start JDWP on 127.0.0.1:5005 only when this flag is set.</small></span></label>

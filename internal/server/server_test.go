@@ -394,6 +394,24 @@ func TestCreateGetAndDeleteSession(t *testing.T) {
 	}
 }
 
+func TestMainSandboxIsUniquePerRepository(t *testing.T) {
+	srv := NewWithSessions(nil, nil, nil, slog.Default(), "")
+	first := &Session{ID: "main-one", Status: "running", RepositoryURL: "ssh://git@example.com/team/repo.git", WorkspacePath: "/work/one", IsMain: true}
+	second := &Session{ID: "main-two", Status: "running", RepositoryURL: first.RepositoryURL, WorkspacePath: "/work/two"}
+	srv.setSession(first)
+	srv.setSession(second)
+	response := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodPut, "/sessions/main-two/main", strings.NewReader(`{"isMain":true}`)))
+	if response.Code != http.StatusOK {
+		t.Fatalf("set main status = %d body = %s", response.Code, response.Body.String())
+	}
+	firstMain := srv.sessionSnapshot(first.ID).IsMain
+	secondMain := srv.sessionSnapshot(second.ID).IsMain
+	if firstMain || !secondMain {
+		t.Fatalf("main flags after promotion: first=%v second=%v", firstMain, secondMain)
+	}
+}
+
 func TestDeletingWhileSessionCreatesCleansLateWorkspace(t *testing.T) {
 	creating := make(chan struct{})
 	releaseCreate := make(chan struct{})

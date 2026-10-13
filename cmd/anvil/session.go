@@ -85,6 +85,7 @@ func createSession(ctx context.Context, req server.CreateSessionRequest, id stri
 			Agent:         agent,
 			Model:         model,
 			DebugEnabled:  req.DebugEnabled,
+			IsMain:        req.IsMain,
 			RepositoryURL: req.RepositoryURL,
 			WorkspacePath: repositoryPath,
 			Sandbox:       sessionSandboxInfo(id, ports, webURL, openCodeSessionID),

@@ -264,6 +264,7 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		session.Status = "deleted"
+		session.IsMain = false
 		session.EndedAt = endedAt
 	})
 	session.Status = "deleted"
@@ -367,6 +368,7 @@ func (s *Server) runSessionCreate(id string, req CreateSessionRequest) {
 		current.WorkspacePath = session.WorkspacePath
 		current.Agent = session.Agent
 		current.Model = session.Model
+		current.IsMain = session.IsMain
 		current.Sandbox = session.Sandbox
 	})
 	if deleted && session != nil && s.remover != nil {
@@ -382,8 +384,37 @@ func (s *Server) runSessionCreate(id string, req CreateSessionRequest) {
 func (s *Server) setSession(session *Session) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.unmarkOtherMainSessionsLocked(session)
 	s.sessions[session.ID] = session
 	s.saveSessionLocked(session)
+}
+
+func (s *Server) unmarkOtherMainSessionsLocked(session *Session) {
+	if session == nil || !session.IsMain {
+		return
+	}
+	for _, existing := range s.sessions {
+		if existing.ID == session.ID || !existing.IsMain || strings.TrimSpace(existing.RepositoryURL) != strings.TrimSpace(session.RepositoryURL) {
+			continue
+		}
+		existing.IsMain = false
+		s.saveSessionLocked(existing)
+	}
+}
+
+func (s *Server) setSessionMain(id string, isMain bool) *Session {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session := s.sessions[id]
+	if session == nil || session.Status == "deleted" {
+		return nil
+	}
+	if isMain {
+		s.unmarkOtherMainSessionsLocked(&Session{ID: session.ID, RepositoryURL: session.RepositoryURL, IsMain: true})
+	}
+	session.IsMain = isMain
+	s.saveSessionLocked(session)
+	return cloneSession(session)
 }
 
 func (s *Server) updateSession(id string, fn func(*Session)) {
@@ -391,6 +422,7 @@ func (s *Server) updateSession(id string, fn func(*Session)) {
 	defer s.mu.Unlock()
 	if session := s.sessions[id]; session != nil {
 		fn(session)
+		s.unmarkOtherMainSessionsLocked(session)
 		delete(s.previewPortCache, id)
 		if session.Status == "deleted" {
 			delete(s.titleRefreshAfter, id)

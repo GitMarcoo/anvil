@@ -25,6 +25,7 @@ func TestSQLiteSessionRoundTrip(t *testing.T) {
 		Title:         "Fix flaky tests",
 		Model:         "openai/gpt-5.5",
 		DebugEnabled:  true,
+		IsMain:        true,
 		RepositoryURL: "ssh://git@example.com/owner/repo.git",
 		WorkspacePath: "/var/lib/anvil/workspaces/anvil-session-1/repo",
 		Sandbox: &server.Sandbox{
@@ -53,7 +54,7 @@ func TestSQLiteSessionRoundTrip(t *testing.T) {
 		t.Fatalf("loaded sessions = %d, want 1", len(loaded))
 	}
 	got := loaded[0]
-	if got.ID != session.ID || got.Status != session.Status || got.Title != session.Title || got.Model != session.Model || got.WorkspacePath != session.WorkspacePath || got.DebugEnabled != session.DebugEnabled {
+	if got.ID != session.ID || got.Status != session.Status || got.Title != session.Title || got.Model != session.Model || got.WorkspacePath != session.WorkspacePath || got.DebugEnabled != session.DebugEnabled || got.IsMain != session.IsMain {
 		t.Fatalf("loaded session = %+v", got)
 	}
 	if got.Sandbox == nil || got.Sandbox.WebURL != session.Sandbox.WebURL || got.Sandbox.OpenCodeSessionID != session.Sandbox.OpenCodeSessionID || len(got.Sandbox.PublishedPorts) != 1 {
