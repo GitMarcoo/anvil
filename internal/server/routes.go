@@ -28,6 +28,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /sessions/{id}/publish", s.publishSession)
 	mux.HandleFunc("POST /sessions/{id}/stop", s.stopSession)
 	mux.HandleFunc("POST /sessions/{id}/restart", s.restartSession)
+	mux.HandleFunc("POST /sessions/{id}/ide-access", s.grantSessionIDEAccess)
+	mux.HandleFunc("DELETE /sessions/{id}/ide-access", s.revokeSessionIDEAccess)
 	mux.HandleFunc("GET /sessions/{id}/opencode/debug", s.debugOpenCodeSession)
 	mux.HandleFunc("DELETE /sessions/{id}", s.deleteSession)
 	mux.Handle("GET /terminal/{id}", websocket.Handler(s.terminal))

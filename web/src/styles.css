@@ -81,6 +81,7 @@ kbd { margin-left: auto; padding: 3px 5px; border: 1px solid rgba(220, 237, 211,
 .usage-summary { margin-right: 5px; color: #98a394; font: 10px var(--mono); white-space: nowrap; }
 .toolbar-button { min-height: 31px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 7px; background: rgba(255, 255, 255, .025); color: #b5beb1; font-size: 10px; cursor: pointer; }
 .toolbar-button:hover:not(:disabled) { background: rgba(255, 255, 255, .075); }
+.ide-connect-button { border-color: rgba(185, 237, 127, .22); color: #d2e8c1; }
 .pull-request-link { display: inline-flex; align-items: center; border-color: rgba(185, 237, 127, .25); color: #c8e6b1; text-decoration: none; }
 .toolbar-button:disabled, .icon-button:disabled { opacity: .5; cursor: not-allowed; }
 .primary-toolbar-button { color: #d9f4c0; border-color: rgba(185, 237, 127, .26); background: rgba(185, 237, 127, .1); }
@@ -405,6 +406,22 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
 .new-session-modal input, .new-session-modal select, .task-composer textarea { width: 100%; min-height: 38px; padding: 9px 11px; border: 1px solid rgba(224, 237, 221, .13); border-radius: 7px; background: #111511; color: #e2e8dd; font-size: 11px; outline: none; }
 .new-session-modal select option { background: #171c17; }
 .new-session-modal input:focus, .new-session-modal select:focus, .task-composer textarea:focus { border-color: rgba(185, 237, 127, .48); }
+.ide-connection-modal { width: min(100%, 560px); }
+.ide-connection-modal .modal-description { margin-bottom: 16px; }
+.ide-connection-modal label { margin-top: 12px; }
+.ide-connection-value { min-width: 0; display: block; padding: 9px 10px; border: 1px solid rgba(224, 237, 221, .1); border-radius: 6px; background: #111511; color: #c5d1bf; font: 10px/1.5 var(--mono); overflow-wrap: anywhere; }
+.ide-path-row { display: flex; align-items: stretch; gap: 7px; }
+.ide-path-row .ide-connection-value { flex: 1; }
+.ide-path-row button { flex: 0 0 auto; }
+.ide-connection-steps { margin: 15px 0; padding-left: 22px; color: #aab5a4; font-size: 10px; line-height: 1.65; }
+.ide-connection-steps li { padding: 2px 0; }
+.ide-connection-steps code, .ide-connection-note code, .ide-access-requirement code { color: #c9e8b4; font: 9px var(--mono); overflow-wrap: anywhere; }
+.ide-connection-note { margin: 12px 0; color: #879282; font-size: 9px; line-height: 1.5; }
+.ide-access-controls { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 14px; }
+.ide-access-status { color: #bce69d; font-size: 10px; }
+.ide-access-grant { width: 100%; margin-top: 8px; }
+.ide-access-error { margin: 10px 0; color: #e9a194; font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
+.ide-access-requirement { margin-top: 12px; padding: 10px; border: 1px solid rgba(230, 184, 103, .18); border-radius: 7px; background: rgba(93, 70, 34, .13); color: #c5b48f; font-size: 9px; line-height: 1.6; overflow-wrap: anywhere; }
 .manual-repo-toggle { display: block; margin-top: 8px; padding: 0; border: 0; background: transparent; color: #9fba86; font-size: 9px; cursor: pointer; }
 .model-help { display: block; margin-top: 6px; color: #788475; font-size: 9px; line-height: 1.5; }
 .modal-submit { width: 100%; margin-top: 23px; }
@@ -523,7 +540,8 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
 @media (max-width: 430px) {
   .new-session-button { gap: 5px; font-size: 9px; }
   .new-session-button > span { font-size: 14px; }
-  .topbar-actions button.toolbar-button:not(.primary-toolbar-button) { display: none; }
+  .topbar-actions button.toolbar-button:not(.primary-toolbar-button):not(.ide-connect-button) { display: none; }
+  .ide-connect-button { padding: 0 5px; font-size: 7px; }
   .topbar-status, .model-badge, .debug-badge { display: none; }
   .pull-request-link { padding: 0 6px; font-size: 8px; }
   .primary-toolbar-button { padding: 0 7px; font-size: 8px; }

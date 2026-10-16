@@ -24,6 +24,7 @@ type Session = {
   agent?: string;
   model?: string;
   debugEnabled?: boolean;
+  ideAccessUser?: string;
   isMain?: boolean;
   title?: string;
   repo?: string;
@@ -70,6 +71,8 @@ type PublicConfig = {
   defaultSmallModel: string;
   defaultTemplate?: string;
   defaultWorkspaceRoot?: string;
+  ideAccessUser?: string;
+  ideAccessEnabled?: boolean;
   forgejoConfigured: boolean;
 };
 
@@ -232,6 +235,11 @@ function App() {
     }
   });
   const [showNewSession, setShowNewSession] = useState(false);
+  const [ideDialogSessionId, setIdeDialogSessionId] = useState<string | null>(null);
+  const [ideHost, setIDEHost] = useState(() => window.localStorage.getItem("anvil.ideHost") || window.location.hostname);
+  const [ideAccessBusy, setIDEAccessBusy] = useState(false);
+  const [ideAccessError, setIDEAccessError] = useState("");
+  const [idePathCopied, setIDEPathCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [authRequired, setAuthRequired] = useState(false);
@@ -239,6 +247,7 @@ function App() {
   const [tokenDraft, setTokenDraft] = useState(() => window.localStorage.getItem("anvil.apiToken") || "");
 
   const activeSession = sessions.find((session) => session.id === activeSessionId) || null;
+  const ideDialogSession = sessions.find((session) => session.id === ideDialogSessionId) || null;
   const normalizedSessionSearch = sessionSearch.trim().toLowerCase();
   const visibleSessions = sessions.filter((session) => !normalizedSessionSearch || [session.title, repositoryName(session.repo), session.repo, session.mode, session.id]
     .some((value) => value?.toLowerCase().includes(normalizedSessionSearch)));
@@ -270,6 +279,12 @@ function App() {
   }, [modelOptions]);
 
   useEffect(() => {
+    const host = ideHost.trim();
+    if (host) window.localStorage.setItem("anvil.ideHost", host);
+    else window.localStorage.removeItem("anvil.ideHost");
+  }, [ideHost]);
+
+  useEffect(() => {
     if (!model && config?.defaultModel) setModel(config.defaultModel);
   }, [config?.defaultModel, model]);
 
@@ -282,6 +297,7 @@ function App() {
         setShowNewSession(true);
       } else if (event.key === "Escape") {
         setShowNewSession(false);
+        setIdeDialogSessionId(null);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -440,6 +456,33 @@ function App() {
     if (configResult.status === "fulfilled") {
       setConfig(configResult.value);
       writeBrowserCache("config", configResult.value);
+    }
+  }
+
+  async function changeIDEAccess(grant: boolean) {
+    if (!ideDialogSession) return;
+    setIDEAccessBusy(true);
+    setIDEAccessError("");
+    try {
+      const updated = await request<Session>(`/sessions/${ideDialogSession.id}/ide-access`, { method: grant ? "POST" : "DELETE" });
+      setSessions((current) => current.map((session) => session.id === updated.id ? updated : session));
+      setIDEAccessError("");
+    } catch (error) {
+      setIDEAccessError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setIDEAccessBusy(false);
+    }
+  }
+
+  async function copyIDEWorkspacePath() {
+    const path = ideDialogSession?.workspacePath;
+    if (!path) return;
+    try {
+      await navigator.clipboard.writeText(path);
+      setIDEPathCopied(true);
+      window.setTimeout(() => setIDEPathCopied(false), 1600);
+    } catch {
+      setIDEAccessError("Clipboard access is unavailable. Select and copy the workspace path manually.");
     }
   }
 
@@ -847,6 +890,7 @@ function App() {
             {activeSession && view === "workspace" && (
               <>
                 {activeSession.mode === "opencode-web" && <span className="usage-summary">{activeSession.usage ? `${formatCost(activeSession.usage.cost)} used` : activeSession.status === "running" ? "Cost loading…" : "Cost unavailable"}</span>}
+                {activeSession.workspacePath && <button className="toolbar-button ide-connect-button" type="button" onClick={() => { setIDEAccessError(""); setIdeDialogSessionId(activeSession.id); }}>Connect IDE</button>}
                 {activeSession.pullRequestUrl && <a className="toolbar-button pull-request-link" href={activeSession.pullRequestUrl} target="_blank" rel="noreferrer" aria-label="Open pull request" title="Open pull request">Open PR ↗</a>}
                 {activeSession.status === "running" && <button className="toolbar-button" disabled={busy} type="button" onClick={() => void stopSession(activeSession.id)}>Stop</button>}
                 {canRestart(activeSession) && <button className="toolbar-button" disabled={busy} type="button" onClick={() => void restartSession(activeSession.id)}>Restart</button>}
@@ -981,6 +1025,39 @@ function App() {
           </section>
         )}
       </section>
+
+      {ideDialogSession && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setIdeDialogSessionId(null); }}>
+        <section className="new-session-modal ide-connection-modal" role="dialog" aria-modal="true" aria-labelledby="ide-connection-title">
+          <button className="modal-close" type="button" aria-label="Close IDE connection details" onClick={() => setIdeDialogSessionId(null)}>×</button>
+          <span className="modal-mark">↗</span>
+          <p className="eyebrow">REMOTE IDE</p>
+          <h2 id="ide-connection-title">Open this session in GoLand</h2>
+          <p className="modal-description">JetBrains Gateway connects over SSH and opens the session workspace on the Anvil host. It does not use SSHFS or macFUSE.</p>
+
+          <label htmlFor="ide-ssh-host">SSH host or alias</label>
+          <input id="ide-ssh-host" value={ideHost} onChange={(event) => setIDEHost(event.target.value)} placeholder="anvil.example.com" />
+          <label>SSH user</label>
+          <div className="ide-connection-value">{config?.ideAccessUser || "Not configured on Anvil"}</div>
+          <label>Remote project path</label>
+          <div className="ide-path-row"><code className="ide-connection-value ide-workspace-path">{ideDialogSession.workspacePath || "Workspace path unavailable"}</code><button className="toolbar-button" type="button" disabled={!ideDialogSession.workspacePath} onClick={() => void copyIDEWorkspacePath()}>{idePathCopied ? "Copied" : "Copy path"}</button></div>
+
+          <ol className="ide-connection-steps">
+            <li>In GoLand, choose <strong>Remote Development → SSH</strong>.</li>
+            <li>Connect to <code>{ideHost || "your Anvil SSH host"}</code> as <code>{config?.ideAccessUser || "the configured IDE user"}</code>.</li>
+            <li>Select GoLand as the backend and open the remote project path above.</li>
+          </ol>
+          <p className="ide-connection-note">Anvil sessions stay private by default. Granting access applies permissions only to this session’s workspace, including files the agent creates.</p>
+          {ideAccessError && <p className="ide-access-error" role="alert">{ideAccessError}</p>}
+
+          {ideDialogSession.ideAccessUser ? (
+            <div className="ide-access-controls"><span className="ide-access-status">IDE access granted to {ideDialogSession.ideAccessUser}</span><button className="toolbar-button" type="button" disabled={ideAccessBusy || !config?.ideAccessEnabled} onClick={() => void changeIDEAccess(false)}>{ideAccessBusy ? "Updating…" : "Revoke access"}</button></div>
+          ) : config?.ideAccessEnabled ? (
+            <button className="action-button ide-access-grant" type="button" disabled={ideAccessBusy || !ideDialogSession.workspacePath} onClick={() => void changeIDEAccess(true)}>{ideAccessBusy ? "Granting access…" : `Grant access to ${config.ideAccessUser}`}</button>
+          ) : (
+            <div className="ide-access-requirement" role="status">An Anvil administrator must set <code>ANVIL_IDE_USER</code> and <code>ANVIL_API_TOKEN</code> to enable per-session access grants.</div>
+          )}
+        </section>
+      </div>}
 
       {showNewSession && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowNewSession(false); }}>
         <section className="new-session-modal" role="dialog" aria-modal="true" aria-labelledby="new-session-title">

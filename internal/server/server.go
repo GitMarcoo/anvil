@@ -21,6 +21,11 @@ type SessionPublisher func(ctx context.Context, session *Session, req PublishSes
 type SessionRestarter func(ctx context.Context, session *Session, logger *slog.Logger)
 type SessionStopper func(ctx context.Context, session *Session, logger *slog.Logger) error
 
+type IDEAccessManager interface {
+	Grant(ctx context.Context, session *Session, username string) error
+	Revoke(ctx context.Context, session *Session, username string) error
+}
+
 type SessionStore interface {
 	LoadSessions(ctx context.Context) ([]*Session, error)
 	SaveSession(ctx context.Context, session *Session) error
@@ -38,6 +43,7 @@ type Server struct {
 	publisher         SessionPublisher
 	restarter         SessionRestarter
 	stopper           SessionStopper
+	ideAccessManager  IDEAccessManager
 	store             SessionStore
 	taskStore         TaskStore
 	gitClient         *gitpkg.Client
@@ -103,6 +109,7 @@ type Session struct {
 	Agent               string    `json:"agent,omitempty"`
 	Model               string    `json:"model,omitempty"`
 	DebugEnabled        bool      `json:"debugEnabled,omitempty"`
+	IDEAccessUser       string    `json:"ideAccessUser,omitempty"`
 	IsMain              bool      `json:"isMain,omitempty"`
 	Title               string    `json:"title,omitempty"`
 	RepositoryURL       string    `json:"repo,omitempty"`
@@ -223,6 +230,8 @@ type PublicConfig struct {
 	DefaultSmallModel    string `json:"defaultSmallModel"`
 	DefaultTemplate      string `json:"defaultTemplate,omitempty"`
 	DefaultWorkspaceRoot string `json:"defaultWorkspaceRoot,omitempty"`
+	IDEAccessUser        string `json:"ideAccessUser,omitempty"`
+	IDEAccessEnabled     bool   `json:"ideAccessEnabled"`
 	ForgejoConfigured    bool   `json:"forgejoConfigured"`
 }
 
@@ -244,7 +253,7 @@ func NewWithSessionPublisher(executor Executor, creator SessionCreator, remover 
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Server{executor: executor, creator: creator, remover: remover, publisher: publisher, logger: logger, token: token, tasks: map[string]*Task{}, taskCancels: map[string]context.CancelFunc{}, taskEventLog: map[string][]TaskEvent{}, taskWatchers: map[string]map[chan TaskEvent]struct{}{}, sessions: map[string]*Session{}, previewPortCache: map[string]previewPortCacheEntry{}, titleRefreshPending: map[string]bool{}, titleRefreshAfter: map[string]time.Time{}, runs: make(chan struct{}, 1)}
+	return &Server{executor: executor, creator: creator, remover: remover, publisher: publisher, ideAccessManager: systemIDEAccessManager{}, logger: logger, token: token, tasks: map[string]*Task{}, taskCancels: map[string]context.CancelFunc{}, taskEventLog: map[string][]TaskEvent{}, taskWatchers: map[string]map[chan TaskEvent]struct{}{}, sessions: map[string]*Session{}, previewPortCache: map[string]previewPortCacheEntry{}, titleRefreshPending: map[string]bool{}, titleRefreshAfter: map[string]time.Time{}, runs: make(chan struct{}, 1)}
 }
 
 func (s *Server) SetSessionRestarter(restarter SessionRestarter) {
@@ -253,6 +262,10 @@ func (s *Server) SetSessionRestarter(restarter SessionRestarter) {
 
 func (s *Server) SetSessionStopper(stopper SessionStopper) {
 	s.stopper = stopper
+}
+
+func (s *Server) SetIDEAccessManager(manager IDEAccessManager) {
+	s.ideAccessManager = manager
 }
 
 func (s *Server) SetGitClient(client *gitpkg.Client) {
@@ -404,11 +417,17 @@ func (s *Server) getConfig(w http.ResponseWriter, r *http.Request) {
 		s.proxyOpenCodeWithID(w, r, id, "/opencode/"+id)
 		return
 	}
+	ideAccessUser := ""
+	if s.token != "" {
+		ideAccessUser = strings.TrimSpace(os.Getenv("ANVIL_IDE_USER"))
+	}
 	writeJSON(w, http.StatusOK, PublicConfig{
 		DefaultModel:         firstEnv("ANVIL_MODEL", config.DefaultModel),
 		DefaultSmallModel:    firstEnv("ANVIL_SMALL_MODEL", config.DefaultSmallModel),
 		DefaultTemplate:      os.Getenv("ANVIL_TEMPLATE"),
 		DefaultWorkspaceRoot: os.Getenv("ANVIL_WORKSPACE_ROOT"),
+		IDEAccessUser:        ideAccessUser,
+		IDEAccessEnabled:     ideAccessUser != "" && s.ideAccessManager != nil,
 		ForgejoConfigured:    os.Getenv("ANVIL_FORGEJO_URL") != "" && os.Getenv("ANVIL_FORGEJO_TOKEN") != "",
 	})
 }
