@@ -25,6 +25,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /sessions/{id}/api-requests", s.getSessionAPIRequests)
 	mux.HandleFunc("GET /sessions/{id}/preview", s.listPreviewPorts)
 	mux.HandleFunc("GET /sessions/{id}/usage", s.getSessionUsage)
+	mux.HandleFunc("GET /sessions/{id}/editor", s.sessionEditor)
+	mux.HandleFunc("GET /sessions/{id}/editor/open", s.openSessionEditor)
 	mux.HandleFunc("POST /sessions/{id}/publish", s.publishSession)
 	mux.HandleFunc("POST /sessions/{id}/stop", s.stopSession)
 	mux.HandleFunc("POST /sessions/{id}/restart", s.restartSession)
@@ -51,7 +53,7 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("GET /ui/", http.StripPrefix("/ui/", spaFileServer(s.uiDir)))
 		mux.Handle("GET /ui", http.RedirectHandler("/ui/", http.StatusFound))
 	}
-	return s.auth(mux)
+	return s.routeProxyRequests(mux)
 }
 
 func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {

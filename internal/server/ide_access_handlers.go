@@ -7,10 +7,6 @@ import (
 )
 
 func (s *Server) grantSessionIDEAccess(w http.ResponseWriter, r *http.Request) {
-	if s.token == "" {
-		writeError(w, http.StatusServiceUnavailable, "IDE access grants require ANVIL_API_TOKEN to be configured")
-		return
-	}
 	if s.ideAccessManager == nil {
 		writeError(w, http.StatusServiceUnavailable, "IDE access grants are not configured")
 		return
@@ -49,10 +45,6 @@ func (s *Server) grantSessionIDEAccess(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) revokeSessionIDEAccess(w http.ResponseWriter, r *http.Request) {
-	if s.token == "" {
-		writeError(w, http.StatusServiceUnavailable, "IDE access grants require ANVIL_API_TOKEN to be configured")
-		return
-	}
 	if s.ideAccessManager == nil {
 		writeError(w, http.StatusServiceUnavailable, "IDE access grants are not configured")
 		return

@@ -27,7 +27,6 @@ type AgentRequest = {
 
 type ApiClientProps = {
   sessionId: string;
-  apiToken: string;
   ports: number[];
   port: number | null;
   onPortChange: (port: number) => void;
@@ -60,7 +59,7 @@ function formatResponseBody(body: string) {
   }
 }
 
-export function ApiClient({ sessionId, apiToken, ports, port, onPortChange }: ApiClientProps) {
+export function ApiClient({ sessionId, ports, port, onPortChange }: ApiClientProps) {
   const [savedRequests, setSavedRequests] = useState(readSavedRequests);
   const [agentRequests, setAgentRequests] = useState<SavedRequest[]>([]);
   const [agentRequestsLoading, setAgentRequestsLoading] = useState(false);
@@ -79,10 +78,8 @@ export function ApiClient({ sessionId, apiToken, ports, port, onPortChange }: Ap
     let cancelled = false;
     const loadAgentRequests = async () => {
       setAgentRequestsLoading(true);
-      const headers = new Headers();
-      if (apiToken) headers.set("Authorization", `Bearer ${apiToken}`);
       try {
-        const response = await fetch(`/sessions/${encodeURIComponent(sessionId)}/api-requests`, { headers });
+        const response = await fetch(`/sessions/${encodeURIComponent(sessionId)}/api-requests`);
         if (!response.ok) throw new Error(await response.text() || `${response.status} ${response.statusText}`);
         const data = await response.json() as { requests?: AgentRequest[] };
         const imported = (data.requests || []).map((item) => ({
@@ -106,7 +103,7 @@ export function ApiClient({ sessionId, apiToken, ports, port, onPortChange }: Ap
     void loadAgentRequests();
     const timer = window.setInterval(() => void loadAgentRequests(), 15000);
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [apiToken, agentRefreshKey, sessionId]);
+  }, [agentRefreshKey, sessionId]);
 
   function updateDraft(update: Partial<SavedRequest>) {
     setDraft((current) => ({ ...current, ...update }));

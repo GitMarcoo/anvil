@@ -30,27 +30,14 @@ func (m *recordingIDEAccessManager) Revoke(_ context.Context, session *Session, 
 	return m.err
 }
 
-func TestGrantSessionIDEAccessRequiresAPIAuthentication(t *testing.T) {
-	t.Setenv("ANVIL_IDE_USER", "marco")
-	srv := New(nil, nil, "")
-	srv.setSession(&Session{ID: "session-1", Status: "running", WorkspacePath: "/var/lib/anvil/workspaces/anvil-session-1/repo"})
-
-	response := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/sessions/session-1/ide-access", nil))
-	if response.Code != http.StatusServiceUnavailable {
-		t.Fatalf("status = %d, want %d; body = %s", response.Code, http.StatusServiceUnavailable, response.Body.String())
-	}
-}
-
 func TestGrantAndRevokeSessionIDEAccess(t *testing.T) {
 	t.Setenv("ANVIL_IDE_USER", "marco")
 	manager := &recordingIDEAccessManager{}
-	srv := New(nil, nil, "api-secret")
+	srv := New(nil, nil)
 	srv.SetIDEAccessManager(manager)
 	srv.setSession(&Session{ID: "session-1", Status: "running", Mode: "opencode-web", WorkspacePath: "/var/lib/anvil/workspaces/anvil-session-1/repo"})
 
 	grantRequest := httptest.NewRequest(http.MethodPost, "/sessions/session-1/ide-access", nil)
-	grantRequest.Header.Set("Authorization", "Bearer api-secret")
 	grantResponse := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(grantResponse, grantRequest)
 	if grantResponse.Code != http.StatusOK {
@@ -68,7 +55,6 @@ func TestGrantAndRevokeSessionIDEAccess(t *testing.T) {
 	}
 
 	revokeRequest := httptest.NewRequest(http.MethodDelete, "/sessions/session-1/ide-access", nil)
-	revokeRequest.Header.Set("Authorization", "Bearer api-secret")
 	revokeResponse := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(revokeResponse, revokeRequest)
 	if revokeResponse.Code != http.StatusOK {
@@ -86,11 +72,10 @@ func TestGrantAndRevokeSessionIDEAccess(t *testing.T) {
 func TestGrantSessionIDEAccessRequiresConfiguredUser(t *testing.T) {
 	t.Setenv("ANVIL_IDE_USER", "")
 	manager := &recordingIDEAccessManager{}
-	srv := New(nil, nil, "api-secret")
+	srv := New(nil, nil)
 	srv.SetIDEAccessManager(manager)
 	srv.setSession(&Session{ID: "session-1", Status: "running", WorkspacePath: "/var/lib/anvil/workspaces/anvil-session-1/repo"})
 	request := httptest.NewRequest(http.MethodPost, "/sessions/session-1/ide-access", nil)
-	request.Header.Set("Authorization", "Bearer api-secret")
 	response := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(response, request)
 	if response.Code != http.StatusServiceUnavailable {
@@ -101,11 +86,10 @@ func TestGrantSessionIDEAccessRequiresConfiguredUser(t *testing.T) {
 	}
 }
 
-func TestPublicConfigOnlyExposesIDEAccessWhenTokenAndUserAreConfigured(t *testing.T) {
+func TestPublicConfigExposesIDEAccessWhenUserIsConfigured(t *testing.T) {
 	t.Setenv("ANVIL_IDE_USER", "marco")
-	srv := New(nil, nil, "api-secret")
+	srv := New(nil, nil)
 	request := httptest.NewRequest(http.MethodGet, "/config", nil)
-	request.Header.Set("Authorization", "Bearer api-secret")
 	response := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
@@ -119,7 +103,8 @@ func TestPublicConfigOnlyExposesIDEAccessWhenTokenAndUserAreConfigured(t *testin
 		t.Fatalf("IDE config = %+v, want IDE access enabled for marco", config)
 	}
 
-	srv = New(nil, nil, "")
+	srv = New(nil, nil)
+	t.Setenv("ANVIL_IDE_USER", "")
 	response = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/config", nil))
 	config = PublicConfig{}
@@ -127,7 +112,7 @@ func TestPublicConfigOnlyExposesIDEAccessWhenTokenAndUserAreConfigured(t *testin
 		t.Fatal(err)
 	}
 	if config.IDEAccessEnabled || config.IDEAccessUser != "" {
-		t.Fatalf("IDE access config without API token = %+v, want disabled and hidden", config)
+		t.Fatalf("IDE access config without configured user = %+v, want disabled and hidden", config)
 	}
 }
 

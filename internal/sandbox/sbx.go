@@ -20,6 +20,8 @@ import (
 
 const sbxOpenCodeAgent = "opencode"
 
+const VSCodePort = "13337"
+
 type SBX struct {
 	stdout io.Writer
 	stderr io.Writer
@@ -161,6 +163,91 @@ func (s *SBX) StartOpenCodeServerWithDebug(ctx context.Context, id string, works
 func (s *SBX) WaitForOpenCodeServer(ctx context.Context, webURL string) error {
 	return waitForOpenCodeWeb(ctx, &http.Client{Timeout: 2 * time.Second}, strings.TrimRight(webURL, "/"))
 }
+
+func (s *SBX) StartVSCodeServer(ctx context.Context, id string, workspacePath string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	cmd := exec.Command("sbx", vscodeServerArgs(id, workspacePath)...)
+	cmd.Stdout = s.stdout
+	cmd.Stderr = s.stderr
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("start VS Code web editor: %w", err)
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
+}
+
+func vscodeServerArgs(id string, workspacePath string) []string {
+	command := vscodeServerCommand(workspacePath)
+	return []string{"exec", Name(id), "--", "sh", "-lc", command}
+}
+
+func vscodeServerCommand(workspacePath string) string {
+	dataPath := filepath.Join(workspacePath, ".git", "anvil-vscode")
+	binaryPath := filepath.Join(dataPath, "code-server", "bin", "code-server")
+	archiveName := "code-server-" + codeServerVersion + "-linux-"
+	return "set -eu; " +
+		"data=" + shellQuote(dataPath) + "; workspace=" + shellQuote(workspacePath) + "; version=" + shellQuote(codeServerVersion) + "; " +
+		"if [ ! -x " + shellQuote(binaryPath) + " ]; then " +
+		"case \"$(uname -m)\" in x86_64|amd64) arch=amd64 ;; aarch64|arm64) arch=arm64 ;; *) echo 'unsupported VS Code editor architecture' >&2; exit 1 ;; esac; " +
+		"mkdir -p \"$data\"; archive=\"$data/code-server.tar.gz\"; " +
+		"url=\"https://github.com/coder/code-server/releases/download/v$version/" + archiveName + "${arch}.tar.gz\"; " +
+		"if command -v curl >/dev/null 2>&1; then curl -fsSL \"$url\" -o \"$archive\"; " +
+		"elif command -v wget >/dev/null 2>&1; then wget -q \"$url\" -O \"$archive\"; " +
+		"else echo 'curl or wget is required to install the VS Code web editor' >&2; exit 1; fi; " +
+		"tar -xzf \"$archive\" -C \"$data\"; mv \"$data/" + archiveName + "${arch}\" \"$data/code-server\"; rm -f \"$archive\"; " +
+		"fi; exec \"$data/code-server/bin/code-server\" --bind-addr 0.0.0.0:" + VSCodePort + " --auth none --disable-telemetry --disable-update-check --disable-workspace-trust --user-data-dir \"$data/user-data\" --extensions-dir \"$data/extensions\" \"$workspace\""
+}
+
+func (s *SBX) VSCodeServerAvailable(ctx context.Context, webURL string) bool {
+	client := &http.Client{Timeout: 2 * time.Second}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(webURL, "/")+"/", nil)
+	if err != nil {
+		return false
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
+	return resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusBadGateway
+}
+
+func (s *SBX) WaitForVSCodeServer(ctx context.Context, webURL string) error {
+	client := &http.Client{Timeout: 3 * time.Second}
+	deadline := time.Now().Add(4 * time.Minute)
+	var lastErr error
+	for time.Now().Before(deadline) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(webURL, "/")+"/", nil)
+		if err != nil {
+			return err
+		}
+		resp, err := client.Do(req)
+		if err == nil {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
+			_ = resp.Body.Close()
+			if resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusBadGateway {
+				return nil
+			}
+			lastErr = fmt.Errorf("status %s", resp.Status)
+		} else {
+			lastErr = err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+	if lastErr != nil {
+		return fmt.Errorf("wait for VS Code web editor: %w", lastErr)
+	}
+	return fmt.Errorf("wait for VS Code web editor: timed out")
+}
+
+const codeServerVersion = "4.141.0"
 
 func openCodeServerArgs(id string, workspacePath string, model string, smallModel string, port string) []string {
 	return openCodeServerArgsWithDebug(id, workspacePath, model, smallModel, port, false)

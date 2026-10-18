@@ -83,7 +83,7 @@ type RepositoryOption = {
 };
 
 type View = "workspace" | "tasks";
-type WorkspaceTab = "preview" | "terminal" | "api";
+type WorkspaceTab = "preview" | "terminal" | "api" | "editor";
 
 const previewCandidates = [5173, 3000, 4173, 8080, 8000];
 const modelOptionsStorageKey = "anvil.connectedModelOptions.v1";
@@ -190,6 +190,7 @@ function App() {
   const [sessionsLoaded, setSessionsLoaded] = useState(() => readBrowserCache<Session[]>("sessions") !== undefined);
   const [tasks, setTasks] = useState<Task[]>(() => readBrowserCache<Task[]>("tasks") || []);
   const [sessionSearch, setSessionSearch] = useState("");
+  const [mobileSessionsOpen, setMobileSessionsOpen] = useState(false);
   const [repositories, setRepositories] = useState<RepositoryOption[]>([]);
   const [config, setConfig] = useState<PublicConfig | null>(() => readBrowserCache<PublicConfig>("config", 60 * 60 * 1000) || null);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(() => {
@@ -201,6 +202,12 @@ function App() {
   const [view, setView] = useState<View>("workspace");
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("preview");
   const [mobileWorkspacePane, setMobileWorkspacePane] = useState<"chat" | "tools">("chat");
+  const [mobileBranchControlsOpen, setMobileBranchControlsOpen] = useState(false);
+  const [mobileTopbarExpanded, setMobileTopbarExpanded] = useState(false);
+  const [editorURL, setEditorURL] = useState("");
+  const [editorSessionID, setEditorSessionID] = useState("");
+  const [editorLoading, setEditorLoading] = useState(false);
+  const [editorError, setEditorError] = useState("");
   const [chatWidth, setChatWidth] = useState(() => {
     const savedWidth = Number(window.localStorage.getItem("anvil.chatWidth"));
     return Number.isFinite(savedWidth) && savedWidth >= 32 && savedWidth <= 78 ? savedWidth : 62;
@@ -242,9 +249,6 @@ function App() {
   const [idePathCopied, setIDEPathCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const [authRequired, setAuthRequired] = useState(false);
-  const [apiToken, setApiToken] = useState(() => window.localStorage.getItem("anvil.apiToken") || "");
-  const [tokenDraft, setTokenDraft] = useState(() => window.localStorage.getItem("anvil.apiToken") || "");
 
   const activeSession = sessions.find((session) => session.id === activeSessionId) || null;
   const ideDialogSession = sessions.find((session) => session.id === ideDialogSessionId) || null;
@@ -264,10 +268,6 @@ function App() {
   const disposableBaseBranch = branchState?.current && branchState.branches.some((branch) => branch.remote && branch.name === `origin/${branchState.current}`)
     ? branchState.current
     : branchState?.default || "";
-
-  useEffect(() => {
-    window.localStorage.setItem("anvil.apiToken", apiToken);
-  }, [apiToken]);
 
   useEffect(() => {
     if (model.trim()) window.localStorage.setItem("anvil.model", model.trim());
@@ -316,7 +316,7 @@ function App() {
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [apiToken]);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -330,11 +330,11 @@ function App() {
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [apiToken]);
+  }, []);
 
   useEffect(() => {
     if (config?.forgejoConfigured) void refreshRepositories();
-  }, [config?.forgejoConfigured, apiToken]);
+  }, [config?.forgejoConfigured]);
 
   useEffect(() => {
     if (!activeSession || activeSession.status !== "running") {
@@ -366,7 +366,7 @@ function App() {
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [activeSession?.id, activeSession?.status, apiToken, previewScanNonce]);
+  }, [activeSession?.id, activeSession?.status, previewScanNonce]);
 
   useEffect(() => {
     const sessionId = activeSession?.id;
@@ -388,7 +388,7 @@ function App() {
     loadBranches();
     const timer = window.setInterval(loadBranches, 15000);
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [activeSession?.id, activeSession?.workspacePath, apiToken]);
+  }, [activeSession?.id, activeSession?.workspacePath]);
 
   useEffect(() => {
     if (!activeSession || activeSession.mode !== "opencode-web" || activeSession.status !== "running" || !activeSession.sandbox?.webURL) return;
@@ -409,19 +409,32 @@ function App() {
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [activeSession?.id, activeSession?.mode, activeSession?.status, activeSession?.sandbox?.webURL, apiToken]);
+  }, [activeSession?.id, activeSession?.mode, activeSession?.status, activeSession?.sandbox?.webURL]);
 
   async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const headers = new Headers(init.headers);
     if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
-    if (apiToken) headers.set("Authorization", `Bearer ${apiToken}`);
     const response = await fetch(path, { ...init, headers });
-    if (response.status === 401) {
-      setAuthRequired(true);
-      throw new Error("An API token is required to connect to Anvil.");
-    }
     if (!response.ok) throw new Error(await response.text());
     return response.json();
+  }
+
+  async function openSessionEditor() {
+    if (!activeSession || activeSession.status !== "running") return;
+    setWorkspaceTab("editor");
+    setMobileWorkspacePane("tools");
+    setEditorSessionID("");
+    setEditorLoading(true);
+    setEditorError("");
+    try {
+      const editor = await request<{ url: string }>(`/sessions/${activeSession.id}/editor`);
+      setEditorSessionID(activeSession.id);
+      setEditorURL(editor.url);
+    } catch (error) {
+      setEditorError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setEditorLoading(false);
+    }
   }
 
   async function refresh() {
@@ -434,12 +447,9 @@ function App() {
       setActiveSessionId((id) => id && orderedSessions.some((session) => session.id === id)
         ? id
         : orderedSessions.find((session) => session.status === "running")?.id || orderedSessions[0]?.id || null);
-      setAuthRequired(false);
     } catch (error) {
       setSessionsLoaded(true);
-      if (!(error instanceof Error && error.message.includes("API token"))) {
-        setMessage(error instanceof Error ? error.message : String(error));
-      }
+      setMessage(error instanceof Error ? error.message : String(error));
     }
   }
 
@@ -725,6 +735,7 @@ function App() {
     setActiveSessionId(session.id);
     setView("workspace");
     setMobileWorkspacePane("chat");
+    setMobileSessionsOpen(false);
     const next = new URL(window.location.href);
     next.searchParams.set("session", session.id);
     window.history.replaceState({}, "", next);
@@ -823,7 +834,7 @@ function App() {
 
   return (
     <main className="app-shell">
-      <aside className="sidebar">
+      <aside className={`sidebar${mobileSessionsOpen ? " mobile-sessions-open" : " mobile-sessions-collapsed"}`}>
         <button className="brand" type="button" onClick={() => setView("workspace")} aria-label="Anvil home">
           <span className="brand-mark">A</span>
           <span><strong>anvil</strong><small>AGENT WORKSPACE</small></span>
@@ -832,6 +843,7 @@ function App() {
         <button className="new-session-button" type="button" onClick={() => openNewSession()}>
           <span aria-hidden="true">＋</span> New session <kbd>⌘ K</kbd>
         </button>
+        <button className="mobile-session-toggle" type="button" aria-expanded={mobileSessionsOpen} onClick={() => setMobileSessionsOpen((open) => !open)}>{mobileSessionsOpen ? "Hide" : "Sessions"}</button>
 
         <label className="sr-only" htmlFor="session-search">Search workspaces</label>
         <input id="session-search" className="session-search" type="search" value={sessionSearch} onChange={(event) => setSessionSearch(event.target.value)} placeholder="Search repositories and sessions" />
@@ -886,7 +898,7 @@ function App() {
             {activeSession?.model && view === "workspace" && <span className="model-badge" title="Model used by this session">{activeSession.model}</span>}
             {activeSession?.debugEnabled && view === "workspace" && <span className="debug-badge" title="Session commands have ANVIL_JDWP=1">JDWP enabled</span>}
           </div>
-          <div className="topbar-actions">
+          <div className={`topbar-actions${mobileTopbarExpanded ? " mobile-expanded" : ""}`}>
             {activeSession && view === "workspace" && (
               <>
                 {activeSession.mode === "opencode-web" && <span className="usage-summary">{activeSession.usage ? `${formatCost(activeSession.usage.cost)} used` : activeSession.status === "running" ? "Cost loading…" : "Cost unavailable"}</span>}
@@ -900,6 +912,7 @@ function App() {
             )}
             {config?.forgejoConfigured && <span className="forgejo-indicator"><i /> Forgejo</span>}
           </div>
+          {activeSession && view === "workspace" && <button className="mobile-topbar-toggle" type="button" aria-label={mobileTopbarExpanded ? "Hide workspace actions" : "Show workspace actions"} aria-expanded={mobileTopbarExpanded} onClick={() => setMobileTopbarExpanded((expanded) => !expanded)}>{mobileTopbarExpanded ? "Done" : "•••"}</button>}
         </header>
 
         {message && <div className="toast" role="status"><span>{message}</span><button type="button" aria-label="Dismiss message" onClick={() => setMessage("")}>×</button></div>}
@@ -932,37 +945,41 @@ function App() {
         ) : activeSession ? (
           <section className="workspace-area">
             <div className="branch-toolbar">
-              <div className="branch-toolbar-main">
-                <span className="branch-toolbar-label">Branch</span>
-                <select aria-label="Current git branch" value={branchState?.current || ""} disabled={gitBusy || !branchState} onChange={(event) => void switchBranch(event.target.value)}>
-                  {!branchState?.current && <option value="">{branchState ? "Select a branch…" : "Loading branches…"}</option>}
-                  {branchState?.branches.map((branch) => <option key={branch.name} value={branch.name}>{branch.remote ? `Remote · ${branch.name}` : branch.name}</option>)}
-                </select>
-                <button type="button" disabled={!branchState || gitBusy} onClick={() => { setCreatingBranch((open) => !open); setBranchName(""); }}>＋ New branch</button>
-                <button className="pull-main-button" type="button" disabled={!branchState?.default || gitBusy} onClick={() => void pullDefaultBranch()}>{gitBusy ? "Working…" : `Pull ${branchState?.default || "main"}`}</button>
-                <button type="button" disabled={!branchState?.current || gitBusy} onClick={() => { setShowCommitForm((open) => !open); setCommitMessage(`Update ${activeSession.title || "workspace changes"}`); }}>Commit &amp; push</button>
-                <button className={activeSession.isMain ? "main-session-active" : ""} type="button" onClick={() => void setMainSandbox(activeSession)}>{activeSession.isMain ? "Main sandbox ✓" : "Make main"}</button>
-                <button type="button" disabled={!activeSession.repo} onClick={() => openNewSession({ repo: activeSession.repo, isMain: false, baseBranch: disposableBaseBranch })}>New disposable</button>
-                <button type="button" disabled={!activeSession.repo} onClick={openTaskFromMain}>Run task</button>
+              <button className="mobile-branch-toggle" type="button" aria-expanded={mobileBranchControlsOpen} onClick={() => setMobileBranchControlsOpen((open) => !open)}>{mobileBranchControlsOpen ? "Hide workspace controls" : `Branch ${branchState?.current || "loading"} · Controls`}</button>
+              <div className={`mobile-branch-controls${mobileBranchControlsOpen ? " mobile-open" : ""}`}>
+                <div className="branch-toolbar-main">
+                  <span className="branch-toolbar-label">Branch</span>
+                  <select aria-label="Current git branch" value={branchState?.current || ""} disabled={gitBusy || !branchState} onChange={(event) => void switchBranch(event.target.value)}>
+                    {!branchState?.current && <option value="">{branchState ? "Select a branch…" : "Loading branches…"}</option>}
+                    {branchState?.branches.map((branch) => <option key={branch.name} value={branch.name}>{branch.remote ? `Remote · ${branch.name}` : branch.name}</option>)}
+                  </select>
+                  <button type="button" disabled={!branchState || gitBusy} onClick={() => { setCreatingBranch((open) => !open); setBranchName(""); }}>＋ New branch</button>
+                  <button className="pull-main-button" type="button" disabled={!branchState?.default || gitBusy} onClick={() => void pullDefaultBranch()}>{gitBusy ? "Working…" : `Pull ${branchState?.default || "main"}`}</button>
+                  <button type="button" disabled={!branchState?.current || gitBusy} onClick={() => { setShowCommitForm((open) => !open); setCommitMessage(`Update ${activeSession.title || "workspace changes"}`); }}>Commit &amp; push</button>
+                  <button className={activeSession.isMain ? "main-session-active" : ""} type="button" onClick={() => void setMainSandbox(activeSession)}>{activeSession.isMain ? "Main sandbox ✓" : "Make main"}</button>
+                  <button type="button" disabled={!activeSession.repo} onClick={() => openNewSession({ repo: activeSession.repo, isMain: false, baseBranch: disposableBaseBranch })}>New disposable</button>
+                  <button type="button" disabled={!activeSession.repo} onClick={openTaskFromMain}>Run task</button>
+                </div>
+                {creatingBranch && <form className="branch-create-form" onSubmit={(event) => void createBranch(event)}>
+                  <label className="sr-only" htmlFor="new-branch-name">New branch name</label>
+                  <input id="new-branch-name" autoFocus value={branchName} onChange={(event) => setBranchName(event.target.value)} placeholder="feature/my-change" />
+                  <button type="submit" disabled={gitBusy || !branchName.trim()}>Create</button>
+                  <button type="button" className="branch-cancel-button" onClick={() => setCreatingBranch(false)}>Cancel</button>
+                </form>}
+                {showCommitForm && <form className="branch-create-form commit-push-form" onSubmit={(event) => void commitAndPushBranch(event)}>
+                  <label className="sr-only" htmlFor="commit-message">Commit message</label>
+                  <input id="commit-message" value={commitMessage} onChange={(event) => setCommitMessage(event.target.value)} placeholder="Commit message" />
+                  <button type="submit" disabled={gitBusy || !commitMessage.trim()}>{gitBusy ? "Pushing…" : "Commit & push"}</button>
+                  <button type="button" className="branch-cancel-button" onClick={() => setShowCommitForm(false)}>Cancel</button>
+                </form>}
+                {branchError && <p className="branch-error" role="alert">{branchError}</p>}
               </div>
-              {creatingBranch && <form className="branch-create-form" onSubmit={(event) => void createBranch(event)}>
-                <label className="sr-only" htmlFor="new-branch-name">New branch name</label>
-                <input id="new-branch-name" autoFocus value={branchName} onChange={(event) => setBranchName(event.target.value)} placeholder="feature/my-change" />
-                <button type="submit" disabled={gitBusy || !branchName.trim()}>Create</button>
-                <button type="button" className="branch-cancel-button" onClick={() => setCreatingBranch(false)}>Cancel</button>
-              </form>}
-              {showCommitForm && <form className="branch-create-form commit-push-form" onSubmit={(event) => void commitAndPushBranch(event)}>
-                <label className="sr-only" htmlFor="commit-message">Commit message</label>
-                <input id="commit-message" value={commitMessage} onChange={(event) => setCommitMessage(event.target.value)} placeholder="Commit message" />
-                <button type="submit" disabled={gitBusy || !commitMessage.trim()}>{gitBusy ? "Pushing…" : "Commit & push"}</button>
-                <button type="button" className="branch-cancel-button" onClick={() => setShowCommitForm(false)}>Cancel</button>
-              </form>}
-              {branchError && <p className="branch-error" role="alert">{branchError}</p>}
             </div>
             <div className="mobile-workspace-tabs" role="group" aria-label="Workspace views">
               <button className={mobileWorkspacePane === "chat" ? "active" : ""} type="button" aria-pressed={mobileWorkspacePane === "chat"} onClick={() => setMobileWorkspacePane("chat")}>Chat</button>
               <button className={mobileWorkspacePane === "tools" && workspaceTab === "terminal" ? "active" : ""} type="button" aria-pressed={mobileWorkspacePane === "tools" && workspaceTab === "terminal"} onClick={() => { setMobileWorkspacePane("tools"); setWorkspaceTab("terminal"); }}>Shell</button>
               {previewPort ? <a className="mobile-preview-link" href={previewUrl(activeSession, previewPort)} target="_blank" rel="noreferrer" aria-label={`Open app preview on port ${previewPort} in a new tab`}>Preview ↗</a> : <button type="button" aria-pressed={mobileWorkspacePane === "tools" && workspaceTab === "preview"} onClick={() => { setMobileWorkspacePane("tools"); setWorkspaceTab("preview"); }}>Preview</button>}
+              <a className="mobile-preview-link" href={`/sessions/${encodeURIComponent(activeSession.id)}/editor/open`} target="_blank" rel="noreferrer">Editor ↗</a>
             </div>
             <div className="workspace-grid" style={{ "--chat-width": `${chatWidth}fr`, "--inspector-width": `${100 - chatWidth}fr` } as React.CSSProperties}>
               <section className={`chat-panel${mobileWorkspacePane === "tools" ? " mobile-pane-hidden" : ""}`}>
@@ -995,6 +1012,7 @@ function App() {
                   <button className={workspaceTab === "preview" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "preview"} onClick={() => { setWorkspaceTab("preview"); setMobileWorkspacePane("tools"); }}><span>▣</span> Preview{previewPorts.length > 0 && <i className="tab-live-dot" />}</button>
                   <button className={workspaceTab === "terminal" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "terminal"} onClick={() => { setWorkspaceTab("terminal"); setMobileWorkspacePane("tools"); }}><span>›_</span> Terminal</button>
                   <button className={workspaceTab === "api" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "api"} onClick={() => { setWorkspaceTab("api"); setMobileWorkspacePane("tools"); }}><span>⇄</span> API</button>
+                  <button className={workspaceTab === "editor" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "editor"} onClick={() => void openSessionEditor()}>{editorLoading ? "Starting…" : "Editor"}</button>
                 </div>
                 <div className={`inspector-content${workspaceTab === "preview" ? " is-active" : ""}`} aria-hidden={workspaceTab !== "preview"}>
                   <div className="preview-toolbar">
@@ -1012,7 +1030,12 @@ function App() {
                   {activeSession.status === "running" ? <TerminalSurface key={`${activeSession.id}-shell`} session={activeSession} shell /> : <div className="terminal-unavailable">Start or restart the sandbox to open a shell.</div>}
                 </div>
                 <div className={`inspector-content api-content${workspaceTab === "api" ? " is-active" : ""}`} aria-hidden={workspaceTab !== "api"}>
-                  <ApiClient key={activeSession.id} sessionId={activeSession.id} apiToken={apiToken} ports={previewPorts} port={previewPort} onPortChange={setPreviewPort} />
+                  <ApiClient key={activeSession.id} sessionId={activeSession.id} ports={previewPorts} port={previewPort} onPortChange={setPreviewPort} />
+                </div>
+                <div className={`inspector-content editor-content${workspaceTab === "editor" ? " is-active" : ""}`} aria-hidden={workspaceTab !== "editor"}>
+                  {editorSessionID === activeSession.id && editorURL ? <iframe className="vscode-frame" title="VS Code web editor" src={editorURL} allow="clipboard-read; clipboard-write" /> : (
+                    <div className="editor-empty"><span className="preview-empty-icon">⌘</span><strong>{editorLoading ? "Preparing VS Code web editor…" : "Edit this workspace in VS Code"}</strong><p>{editorError || "The editor starts on demand and uses the same files as the agent and terminal."}</p>{!editorLoading && <button className="action-button compact" type="button" disabled={activeSession.status !== "running"} onClick={() => void openSessionEditor()}>{activeSession.status === "running" ? "Start editor" : "Start or restart session"}</button>}</div>
+                  )}
                 </div>
               </section>
             </div>
@@ -1054,7 +1077,7 @@ function App() {
           ) : config?.ideAccessEnabled ? (
             <button className="action-button ide-access-grant" type="button" disabled={ideAccessBusy || !ideDialogSession.workspacePath} onClick={() => void changeIDEAccess(true)}>{ideAccessBusy ? "Granting access…" : `Grant access to ${config.ideAccessUser}`}</button>
           ) : (
-            <div className="ide-access-requirement" role="status">An Anvil administrator must set <code>ANVIL_IDE_USER</code> and <code>ANVIL_API_TOKEN</code> to enable per-session access grants.</div>
+            <div className="ide-access-requirement" role="status">An Anvil administrator must set <code>ANVIL_IDE_USER</code> to enable per-session access grants.</div>
           )}
         </section>
       </div>}
@@ -1079,11 +1102,6 @@ function App() {
         </section>
       </div>}
 
-      {authRequired && <div className="modal-backdrop auth-backdrop"><form className="new-session-modal auth-modal" onSubmit={(event) => { event.preventDefault(); setApiToken(tokenDraft.trim()); setAuthRequired(false); void refresh(); }}>
-        <span className="modal-mark">⌑</span><p className="eyebrow">CONNECT TO ANVIL</p><h2>Enter your API token</h2><p className="modal-description">This server requires a token. It stays in this browser and is sent only to your Anvil instance.</p>
-        <label htmlFor="api-token">API token</label><input autoFocus id="api-token" type="password" value={tokenDraft} onChange={(event) => setTokenDraft(event.target.value)} placeholder="Paste your Anvil API token" />
-        <button className="action-button modal-submit" type="submit">Connect <span>↗</span></button>
-      </form></div>}
     </main>
   );
 }

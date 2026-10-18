@@ -102,7 +102,7 @@ func TestMarkOpenCodeWebSessionsStoppedOnStartup(t *testing.T) {
 		{ID: "restoring", Status: "restoring", Mode: "opencode-web", WorkspacePath: workspacePath},
 		{ID: "creating", Status: "creating", Mode: "terminal"},
 	}
-	srv := server.NewWithSessions(nil, nil, nil, nil, "")
+	srv := server.NewWithSessions(nil, nil, nil, nil)
 	if err := srv.LoadSessions(context.Background(), startupSessionStore{sessions: sessions}); err != nil {
 		t.Fatal(err)
 	}

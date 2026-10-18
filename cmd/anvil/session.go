@@ -146,6 +146,41 @@ func stopSessionSandbox(ctx context.Context, session *server.Session, logger *sl
 	return nil
 }
 
+func startSessionEditor(ctx context.Context, session *server.Session) error {
+	if session == nil || session.Sandbox == nil || session.WorkspacePath == "" {
+		return fmt.Errorf("session workspace is not available")
+	}
+	sbx := sandbox.NewSBX(os.Stdout, os.Stderr)
+	sandboxName := session.Sandbox.Name
+	if sandboxName == "" {
+		sandboxName = sandbox.Name(session.ID)
+	}
+	hostPort, err := sbx.PublishedHostPort(ctx, session.ID, sandbox.VSCodePort)
+	if err != nil || hostPort == "" {
+		if err := sbx.PublishPort(ctx, sandboxName, sandbox.VSCodePort); err != nil {
+			return fmt.Errorf("publish editor port: %w", err)
+		}
+		hostPort, err = sbx.PublishedHostPort(ctx, session.ID, sandbox.VSCodePort)
+		if err != nil {
+			return fmt.Errorf("resolve editor port: %w", err)
+		}
+	}
+	if hostPort == "" {
+		return fmt.Errorf("editor port was not published")
+	}
+	webURL := "http://127.0.0.1:" + hostPort
+	if sbx.VSCodeServerAvailable(ctx, webURL) {
+		return nil
+	}
+	if err := sbx.StartVSCodeServer(ctx, session.ID, session.WorkspacePath); err != nil {
+		return err
+	}
+	if err := sbx.WaitForVSCodeServer(ctx, webURL); err != nil {
+		return err
+	}
+	return nil
+}
+
 func markOpenCodeWebSessionsStoppedOnStartup(srv *server.Server) {
 	for _, session := range srv.SessionsSnapshot() {
 		if session.Mode != "opencode-web" && session.Mode != "terminal" {

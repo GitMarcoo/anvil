@@ -50,7 +50,7 @@ func TestPreviewSessionFromReferer(t *testing.T) {
 }
 
 func TestPreviewRejectsUnpublishedPort(t *testing.T) {
-	srv := New(nil, nil, "")
+	srv := New(nil, nil)
 	srv.setSession(&Session{ID: "session-1", Status: "running", Sandbox: &Sandbox{Name: "anvil-session-1", PublishedPorts: []string{"5173"}}})
 	req := httptest.NewRequest(http.MethodGet, "/preview/session-1/3000/", nil)
 	response := httptest.NewRecorder()
@@ -61,7 +61,7 @@ func TestPreviewRejectsUnpublishedPort(t *testing.T) {
 }
 
 func TestPreviewPortsReturnsEmptyWhenSandboxIsStopped(t *testing.T) {
-	srv := New(nil, nil, "")
+	srv := New(nil, nil)
 	srv.setSession(&Session{ID: "session-1", Status: "stopped", Sandbox: &Sandbox{Name: "anvil-session-1", PublishedPorts: []string{"5173"}}})
 	req := httptest.NewRequest(http.MethodGet, "/sessions/session-1/preview", nil)
 	response := httptest.NewRecorder()
@@ -98,7 +98,7 @@ func TestLocalPreviewDetectsAndProxiesApp(t *testing.T) {
 	}
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	srv := New(nil, nil, "")
+	srv := New(nil, nil)
 	srv.setSession(&Session{ID: "session-1", Status: "running", Sandbox: &Sandbox{Name: "anvil-session-1", PublishedPorts: []string{"5173"}}})
 	handler := srv.Handler()
 

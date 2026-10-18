@@ -48,7 +48,7 @@ func newServeCommand() *cobra.Command {
 				return fmt.Errorf("open store: %w", err)
 			}
 			defer sessionStore.Close()
-			srv := server.NewWithSessionPublisher(executeRun, createSession, removeSession, publishSession, logger, cfg.Token)
+			srv := server.NewWithSessionPublisher(executeRun, createSession, removeSession, publishSession, logger)
 			srv.SetGitClient(gitpkg.NewClient())
 			srv.SetSessionRestarter(func(ctx context.Context, session *server.Session, logger *slog.Logger) {
 				if session.Mode == "terminal" {
@@ -58,6 +58,7 @@ func newServeCommand() *cobra.Command {
 				}
 			})
 			srv.SetSessionStopper(stopSessionSandbox)
+			srv.SetSessionEditorStarter(startSessionEditor)
 			if err := srv.LoadTasks(cmd.Context(), sessionStore); err != nil {
 				return fmt.Errorf("load tasks: %w", err)
 			}
@@ -75,7 +76,6 @@ func newServeCommand() *cobra.Command {
 	}
 
 	cmd.Flags().StringVar(&flags.Address, "address", "", "HTTP listen address")
-	cmd.Flags().StringVar(&flags.Token, "api-token", "", "Bearer token required for API requests")
 	cmd.Flags().StringVar(&flags.DBPath, "db-path", "", "SQLite database path for persistent Anvil state")
 	cmd.Flags().StringVar(&flags.UIDir, "ui-dir", "", "Directory containing built Anvil web UI assets")
 	cmd.Flags().BoolVar(&flags.Verbose, "verbose", false, "Enable debug logging")

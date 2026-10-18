@@ -23,7 +23,7 @@ func TestSessionListReturnsPromptlyAndRefreshesTitleAsynchronously(t *testing.T)
 	}))
 	defer opencode.Close()
 
-	srv := New(nil, nil, "")
+	srv := New(nil, nil)
 	srv.setSession(&Session{ID: "session-1", Status: "running", Mode: "opencode-web", WorkspacePath: workspacePath, Sandbox: &Sandbox{WebURL: opencode.URL}})
 	request := httptest.NewRequest(http.MethodGet, "/sessions", nil)
 	response := httptest.NewRecorder()
@@ -65,7 +65,7 @@ func TestOpenCodeDefaultTitlesAreNotAppliedAsAnvilSessionTitles(t *testing.T) {
 		_ = json.NewEncoder(w).Encode([]openCodeSessionSummary{{ID: "opencode-1", Title: "New session - 2026-10-11", Directory: "/repo"}})
 	}))
 	defer opencode.Close()
-	srv := New(nil, nil, "")
+	srv := New(nil, nil)
 	srv.setSession(&Session{ID: "session-1", Status: "running", Mode: "opencode-web", WorkspacePath: "/repo", Sandbox: &Sandbox{WebURL: opencode.URL}})
 	srv.scheduleOpenCodeTitleRefresh(srv.sessionSnapshot("session-1"))
 	select {

@@ -78,6 +78,7 @@ kbd { margin-left: auto; padding: 3px 5px; border: 1px solid rgba(220, 237, 211,
 .model-badge { max-width: 180px; overflow: hidden; padding: 4px 7px; border: 1px solid rgba(185, 237, 127, .14); border-radius: 5px; background: rgba(185, 237, 127, .045); color: #a9c493; font: 8px var(--mono); text-overflow: ellipsis; white-space: nowrap; }
 .debug-badge { padding: 4px 7px; border: 1px solid rgba(130, 187, 230, .2); border-radius: 5px; background: rgba(130, 187, 230, .06); color: #9ec4e4; font: 8px var(--mono); white-space: nowrap; }
 .topbar-actions { display: flex; align-items: center; gap: 8px; }
+.mobile-session-toggle, .mobile-topbar-toggle, .mobile-branch-toggle { display: none; }
 .usage-summary { margin-right: 5px; color: #98a394; font: 10px var(--mono); white-space: nowrap; }
 .toolbar-button { min-height: 31px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 7px; background: rgba(255, 255, 255, .025); color: #b5beb1; font-size: 10px; cursor: pointer; }
 .toolbar-button:hover:not(:disabled) { background: rgba(255, 255, 255, .075); }
@@ -105,6 +106,7 @@ kbd { margin-left: auto; padding: 3px 5px; border: 1px solid rgba(220, 237, 211,
 .branch-toolbar .commit-push-form { flex-basis: 100%; }
 .branch-toolbar button:disabled { opacity: .45; cursor: not-allowed; }
 .branch-create-form { display: flex; align-items: center; gap: 6px; }
+.mobile-branch-controls { display: contents; }
 .branch-create-form input { width: min(220px, 45vw); }
 .branch-create-form button[type="submit"] { border-color: rgba(185, 237, 127, .24); color: #c9e7b2; }
 .branch-create-form .branch-cancel-button { padding: 0 7px; color: #869280; }
@@ -293,6 +295,11 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
 .preview-empty small { margin-top: 8px; color: #667264; font-size: 8px; }
 .preview-empty button { margin-top: 14px; padding: 0; border: 0; background: transparent; color: #bde792; font-size: 10px; cursor: pointer; }
 .preview-empty button span { margin-left: 4px; }
+.editor-content { background: #101411; }
+.vscode-frame { flex: 1; width: 100%; height: 100%; min-height: 0; border: 0; background: #101411; }
+.editor-empty { flex: 1; display: flex; align-items: center; justify-content: center; flex-direction: column; padding: 24px; text-align: center; background: radial-gradient(ellipse at 50% 37%, rgba(84, 103, 69, .16), transparent 57%), #111511; }
+.editor-empty strong { margin-top: 12px; color: #dce5d7; font-size: 12px; font-weight: 600; }
+.editor-empty p { max-width: 310px; margin: 7px 0 12px; color: #899384; font-size: 10px; line-height: 1.6; }
 .terminal-content { background: #101411; }
 .terminal-toolbar { height: 43px; flex: 0 0 43px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 11px; border-bottom: 1px solid var(--line); background: #171c17; }
 .terminal-toolbar > div { min-width: 0; display: flex; align-items: center; gap: 7px; }
@@ -425,7 +432,6 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
 .manual-repo-toggle { display: block; margin-top: 8px; padding: 0; border: 0; background: transparent; color: #9fba86; font-size: 9px; cursor: pointer; }
 .model-help { display: block; margin-top: 6px; color: #788475; font-size: 9px; line-height: 1.5; }
 .modal-submit { width: 100%; margin-top: 23px; }
-.auth-modal { width: min(100%, 390px); }
 
 .tasks-view { flex: 1; min-height: 0; overflow-y: auto; padding: clamp(28px, 5vw, 65px) clamp(25px, 7vw, 98px); background: radial-gradient(ellipse at 65% 0, rgba(82, 105, 70, .13), transparent 42%), #101310; }
 .page-intro { max-width: 560px; margin-bottom: 27px; }
@@ -569,6 +575,17 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
   .mobile-pane-hidden { display: none !important; }
   .inspector-tabs { display: none; }
   .inspector-content { inset: 0; }
+  .mobile-session-toggle, .mobile-topbar-toggle, .mobile-branch-toggle { display: inline-flex; align-items: center; justify-content: center; }
+  .mobile-session-toggle { position: absolute; z-index: 1; top: 12px; right: 116px; min-height: 34px; padding: 0 9px; border: 1px solid var(--line-strong); border-radius: 7px; background: rgba(255, 255, 255, .025); color: #bdc8b7; font-size: 10px; }
+  .mobile-sessions-collapsed .session-search, .mobile-sessions-collapsed .sidebar-label, .mobile-sessions-collapsed .session-list, .mobile-sessions-collapsed .sidebar-bottom { display: none; }
+  .mobile-sessions-collapsed.sidebar { padding-bottom: 8px; }
+  .topbar { position: relative; overflow: visible; }
+  .mobile-topbar-toggle { width: 36px; height: 32px; flex: 0 0 auto; border: 1px solid var(--line-strong); border-radius: 7px; background: rgba(255, 255, 255, .025); color: #bdc8b7; font-size: 11px; }
+  .topbar-actions { display: none; }
+  .topbar-actions.mobile-expanded { position: absolute; top: calc(100% + 4px); right: 8px; z-index: 8; display: flex; flex-wrap: wrap; justify-content: flex-end; max-width: min(360px, calc(100vw - 16px)); padding: 8px; border: 1px solid var(--line-strong); border-radius: 9px; background: #191e19; box-shadow: 0 12px 35px rgba(0, 0, 0, .38); }
+  .mobile-branch-toggle { width: 100%; min-height: 29px; justify-content: flex-start; padding: 0 8px; border: 1px solid rgba(224, 237, 221, .1); border-radius: 6px; background: rgba(255, 255, 255, .025); color: #aebaa6; font: 9px var(--mono); }
+  .mobile-branch-controls { display: none; }
+  .mobile-branch-controls.mobile-open { display: contents; }
 }
 
 @media (max-width: 600px) {
@@ -578,6 +595,7 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
   .brand strong { font-size: 15px; }
   .brand small { display: none; }
   .new-session-button { top: 8px; right: 9px; min-height: 30px; margin: 0; padding: 0 8px; font-size: 10px; }
+  .mobile-session-toggle { top: 8px; right: 104px; min-height: 30px; }
   .new-session-button > span { font-size: 14px; }
   .session-search { height: 30px; flex-basis: 30px; margin: 7px 4px 4px; font-size: 12px; }
   .sidebar-label { margin-top: 7px; padding: 0 6px; font-size: 8px; }

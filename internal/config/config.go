@@ -24,7 +24,6 @@ const (
 
 type ServeFlags struct {
 	Address string
-	Token   string
 	DBPath  string
 	UIDir   string
 	Verbose bool
@@ -32,7 +31,6 @@ type ServeFlags struct {
 
 type ServeConfig struct {
 	Address string
-	Token   string
 	DBPath  string
 	UIDir   string
 	Verbose bool
@@ -180,7 +178,6 @@ func gitSafeTaskID(id string) bool {
 func LoadServeConfig(flags ServeFlags) ServeConfig {
 	return ServeConfig{
 		Address: firstNonEmpty(flags.Address, os.Getenv("ANVIL_SERVE_ADDRESS"), DefaultServeAddress),
-		Token:   firstNonEmpty(flags.Token, os.Getenv("ANVIL_API_TOKEN")),
 		DBPath:  firstNonEmpty(flags.DBPath, os.Getenv("ANVIL_DB_PATH"), DefaultDBPath),
 		UIDir:   firstNonEmpty(flags.UIDir, os.Getenv("ANVIL_UI_DIR")),
 		Verbose: flags.Verbose,

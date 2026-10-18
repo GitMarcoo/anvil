@@ -5,21 +5,13 @@ import (
 	"strings"
 )
 
-func (s *Server) auth(next http.Handler) http.Handler {
+func (s *Server) routeProxyRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/ui" || strings.HasPrefix(r.URL.Path, "/ui/") {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/opencode/") {
-			next.ServeHTTP(w, r)
-			return
-		}
-		if strings.HasPrefix(r.URL.Path, "/terminal/") {
-			next.ServeHTTP(w, r)
-			return
-		}
-		if strings.HasPrefix(r.URL.Path, "/preview/") {
+		if strings.HasPrefix(r.URL.Path, "/opencode/") || strings.HasPrefix(r.URL.Path, "/terminal/") || strings.HasPrefix(r.URL.Path, "/preview/") {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -38,13 +30,6 @@ func (s *Server) auth(next http.Handler) http.Handler {
 		if s.isOpenCodeRootProxyRequest(r) {
 			next.ServeHTTP(w, r)
 			return
-		}
-		if s.token != "" {
-			got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-			if got == "" || got != s.token {
-				writeError(w, http.StatusUnauthorized, "unauthorized")
-				return
-			}
 		}
 		next.ServeHTTP(w, r)
 	})

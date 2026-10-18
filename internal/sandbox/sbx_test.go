@@ -187,3 +187,30 @@ func TestWaitForOpenCodeServer(t *testing.T) {
 		t.Fatalf("wait for OpenCode server: %v", err)
 	}
 }
+
+func TestVSCodeServerArgsInstallAndServeEditor(t *testing.T) {
+	args := strings.Join(vscodeServerArgs("session-1", "/workspace/repo"), " ")
+	for _, want := range []string{
+		"code-server-" + codeServerVersion + "-linux-",
+		"--bind-addr 0.0.0.0:" + VSCodePort,
+		"--auth none",
+		"--user-data-dir",
+		"--extensions-dir",
+		"/workspace/repo",
+	} {
+		if !strings.Contains(args, want) {
+			t.Errorf("VS Code server args %q do not contain %q", args, want)
+		}
+	}
+}
+
+func TestVSCodeServerAvailable(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	if !NewSBX(io.Discard, io.Discard).VSCodeServerAvailable(context.Background(), server.URL) {
+		t.Fatal("VS Code server was not detected")
+	}
+}

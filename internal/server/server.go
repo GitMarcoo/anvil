@@ -43,6 +43,7 @@ type Server struct {
 	publisher         SessionPublisher
 	restarter         SessionRestarter
 	stopper           SessionStopper
+	editorStarter     SessionEditorStarter
 	ideAccessManager  IDEAccessManager
 	store             SessionStore
 	taskStore         TaskStore
@@ -50,10 +51,10 @@ type Server struct {
 	taskWebhookURL    string
 	taskWebhookSecret string
 	logger            *slog.Logger
-	token             string
 	uiDir             string
 
 	mu                  sync.RWMutex
+	editorMu            sync.Mutex
 	gitOps              sync.Mutex
 	tasks               map[string]*Task
 	taskCancels         map[string]context.CancelFunc
@@ -241,19 +242,25 @@ type PublicRepository struct {
 	HTMLURL  string `json:"htmlUrl,omitempty"`
 }
 
-func New(executor Executor, logger *slog.Logger, token string) *Server {
-	return NewWithSessions(executor, nil, nil, logger, token)
+type SessionEditorStarter func(ctx context.Context, session *Session) error
+
+func New(executor Executor, logger *slog.Logger) *Server {
+	return NewWithSessions(executor, nil, nil, logger)
 }
 
-func NewWithSessions(executor Executor, creator SessionCreator, remover SessionRemover, logger *slog.Logger, token string) *Server {
-	return NewWithSessionPublisher(executor, creator, remover, nil, logger, token)
+func NewWithSessions(executor Executor, creator SessionCreator, remover SessionRemover, logger *slog.Logger) *Server {
+	return NewWithSessionPublisher(executor, creator, remover, nil, logger)
 }
 
-func NewWithSessionPublisher(executor Executor, creator SessionCreator, remover SessionRemover, publisher SessionPublisher, logger *slog.Logger, token string) *Server {
+func NewWithSessionPublisher(executor Executor, creator SessionCreator, remover SessionRemover, publisher SessionPublisher, logger *slog.Logger) *Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Server{executor: executor, creator: creator, remover: remover, publisher: publisher, ideAccessManager: systemIDEAccessManager{}, logger: logger, token: token, tasks: map[string]*Task{}, taskCancels: map[string]context.CancelFunc{}, taskEventLog: map[string][]TaskEvent{}, taskWatchers: map[string]map[chan TaskEvent]struct{}{}, sessions: map[string]*Session{}, previewPortCache: map[string]previewPortCacheEntry{}, titleRefreshPending: map[string]bool{}, titleRefreshAfter: map[string]time.Time{}, runs: make(chan struct{}, 1)}
+	return &Server{executor: executor, creator: creator, remover: remover, publisher: publisher, ideAccessManager: systemIDEAccessManager{}, logger: logger, tasks: map[string]*Task{}, taskCancels: map[string]context.CancelFunc{}, taskEventLog: map[string][]TaskEvent{}, taskWatchers: map[string]map[chan TaskEvent]struct{}{}, sessions: map[string]*Session{}, previewPortCache: map[string]previewPortCacheEntry{}, titleRefreshPending: map[string]bool{}, titleRefreshAfter: map[string]time.Time{}, runs: make(chan struct{}, 1)}
+}
+
+func (s *Server) SetSessionEditorStarter(starter SessionEditorStarter) {
+	s.editorStarter = starter
 }
 
 func (s *Server) SetSessionRestarter(restarter SessionRestarter) {
@@ -417,10 +424,7 @@ func (s *Server) getConfig(w http.ResponseWriter, r *http.Request) {
 		s.proxyOpenCodeWithID(w, r, id, "/opencode/"+id)
 		return
 	}
-	ideAccessUser := ""
-	if s.token != "" {
-		ideAccessUser = strings.TrimSpace(os.Getenv("ANVIL_IDE_USER"))
-	}
+	ideAccessUser := strings.TrimSpace(os.Getenv("ANVIL_IDE_USER"))
 	writeJSON(w, http.StatusOK, PublicConfig{
 		DefaultModel:         firstEnv("ANVIL_MODEL", config.DefaultModel),
 		DefaultSmallModel:    firstEnv("ANVIL_SMALL_MODEL", config.DefaultSmallModel),

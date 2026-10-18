@@ -70,14 +70,15 @@ set +a
 Run Anvil as an API server:
 
 ```bash
-ANVIL_API_TOKEN=change-me ./anvil serve --address :8080
+./anvil serve --address :8080
 ```
+
+HTTP API requests do not require an API token.
 
 Submit a background task:
 
 ```bash
 curl -X POST http://localhost:8080/tasks \
-  -H 'Authorization: Bearer change-me' \
   -H 'Content-Type: application/json' \
   -d '{
     "repo": "ssh://git@git.example.com:30222/owner/repo.git",
@@ -95,14 +96,14 @@ curl -X POST http://localhost:8080/tasks \
 Check status:
 
 ```bash
-curl -H 'Authorization: Bearer change-me' http://localhost:8080/tasks/<task-id>
+curl http://localhost:8080/tasks/<task-id>
 ```
 
 Tasks are autonomous jobs: they run OpenCode with automatic approvals and do not wait for clarification or permission. Hermes can stream lifecycle updates and cancel a running task:
 
 ```bash
-curl -N -H 'Authorization: Bearer change-me' http://localhost:8080/tasks/<task-id>/events
-curl -X POST -H 'Authorization: Bearer change-me' http://localhost:8080/tasks/<task-id>/cancel
+curl -N http://localhost:8080/tasks/<task-id>/events
+curl -X POST http://localhost:8080/tasks/<task-id>/cancel
 ```
 
 Use an interactive session when the work needs human guidance or iterative clarification. Sessions can be stopped, restarted, and published separately from the autonomous task flow.
@@ -115,7 +116,6 @@ Create a persistent manual coding session instead of an automated task:
 
 ```bash
 curl -X POST http://localhost:8080/sessions \
-  -H 'Authorization: Bearer change-me' \
   -H 'Content-Type: application/json' \
   -d '{
     "repo": "ssh://git@git.example.com:30222/owner/repo.git",
@@ -132,14 +132,13 @@ The response includes connection helpers such as `sbx run --name <sandbox>` to a
 List sessions:
 
 ```bash
-curl -H 'Authorization: Bearer change-me' http://localhost:8080/sessions
+curl http://localhost:8080/sessions
 ```
 
 For phone/browser access, create an OpenCode chat session:
 
 ```bash
 curl -X POST http://localhost:8080/sessions \
-  -H 'Authorization: Bearer change-me' \
   -H 'Content-Type: application/json' \
   -d '{
     "repo": "ssh://git@git.example.com:30222/owner/repo.git",
@@ -156,12 +155,13 @@ For a harness-agnostic browser terminal, create a terminal session. The terminal
 
 ```bash
 curl -X POST http://localhost:8080/sessions \
-  -H 'Authorization: Bearer change-me' \
   -H 'Content-Type: application/json' \
   -d '{"repo":"ssh://git@git.example.com:30222/owner/repo.git","mode":"terminal","agent":"claude","template":"docker.io/owner/anvil-claude:v1","keepWorkspace":true}'
 ```
 
 The dashboard lets you choose `Agent chat` or an `Agent terminal`. Terminal sessions use `GET /terminal/<session-id>` over WebSocket and do not require a harness-specific web API. When no template is configured, the dashboard selects `docker/sandbox-templates:opencode`, `docker/sandbox-templates:claude-code`, or `docker/sandbox-templates:gemini` to match the selected agent. An explicitly supplied template must extend the corresponding Docker Sandbox agent template.
+
+The workspace also includes a VS Code web editor. Select **Editor** on desktop to embed code-server alongside chat, preview, terminal, and API tools; on mobile, **Editor** opens in a separate browser tab. The editor starts on demand in the same sandbox, so editor, agent, and terminal changes share the same files. The first launch downloads a pinned code-server release into the workspace's `.git/anvil-vscode` directory; the sandbox needs `curl` or `wget`, `tar`, and outbound access to GitHub Releases. Editor preferences and extensions are kept with that workspace.
 
 ## CLI Flags
 
@@ -203,7 +203,6 @@ Configuration precedence is CLI flags, then environment variables, then defaults
 - `ANVIL_FORGEJO_TOKEN`: Forgejo API token used for pull requests.
 - `ANVIL_PR_REVIEWERS`: comma-separated pull request reviewer usernames.
 - `ANVIL_SERVE_ADDRESS`: HTTP server listen address. Default `:8080`.
-- `ANVIL_API_TOKEN`: optional bearer token required by the HTTP API.
 
 Do not store secrets in Anvil configuration. HTTPS repository URLs containing credentials are rejected. SSH authentication uses the host Git process and the host user's existing SSH configuration.
 
@@ -307,7 +306,7 @@ ANVIL_UI_DIR=/opt/anvil/src/web/dist
 
 The dashboard is served at `/ui/`. It opens into a coding workspace with recent sessions in the left sidebar, a custom OpenCode chat, an interactive sandbox shell, and an application preview. The chat streams messages and tool activity, supports conversation history, model/agent selection, file attachments, stop requests, and OpenCode permission prompts. The preview automatically checks the common development ports `5173`, `3000`, `4173`, `8080`, and `8000`; session sandboxes publish these ports so an app started from the shell can be shown in the workspace. Agents receive sandbox-specific preview instructions outside the cloned repository, including binding to `0.0.0.0` and keeping the development server running. For example, run `npm run dev -- --host 0.0.0.0` from the terminal.
 
-The dashboard also supports automated tasks and publishing session changes as pull requests. A session can be pinned as the Main sandbox for its repository; a repository has one Main pin at a time, while older and parallel sessions remain available under Disposable sessions. New disposable sessions and tasks can start from Main's latest pushed branch. Uncommitted Main workspace files are intentionally not copied into disposable clones; commit and push them first when they should be included. Sessions and tasks run in isolated workspaces. If `ANVIL_API_TOKEN` is set, enter the token in the dashboard when prompted; it is stored in that browser and sent with API requests.
+The dashboard also supports automated tasks and publishing session changes as pull requests. A session can be pinned as the Main sandbox for its repository; a repository has one Main pin at a time, while older and parallel sessions remain available under Disposable sessions. New disposable sessions and tasks can start from Main's latest pushed branch. Uncommitted Main workspace files are intentionally not copied into disposable clones; commit and push them first when they should be included. Sessions and tasks run in isolated workspaces.
 
 The new-session dialog lets you choose an OpenCode `provider/model` identifier. Anvil remembers the selection in that browser and uses it for new OpenCode chat sessions, OpenCode terminal sessions, and automated tasks.
 
@@ -315,7 +314,7 @@ OpenCode session/message storage is redirected into `.git/anvil-opencode-data` i
 
 ## GoLand, IntelliJ, and Remote Debugging
 
-Anvil's local Docker Sandbox sessions mount the Anvil host workspace into the microVM. GoLand can open that same working tree through JetBrains Gateway over SSH, avoiding SSHFS and macFUSE. Configure `ANVIL_IDE_USER` to the host account used by Gateway and keep `ANVIL_API_TOKEN` enabled; the authenticated **Connect IDE** action grants access to the selected session only. Other sessions stay private until explicitly shared. The guide also covers the optional SSHFS route and IntelliJ's Java remote-debugging proof of concept. GoLand's Go debugger (Delve) is not configured by this integration. See [`examples/intellij-jvm-debug/README.md`](examples/intellij-jvm-debug/README.md) for setup and troubleshooting.
+Anvil's local Docker Sandbox sessions mount the Anvil host workspace into the microVM. GoLand can open that same working tree through JetBrains Gateway over SSH, avoiding SSHFS and macFUSE. Configure `ANVIL_IDE_USER` to the host account used by Gateway; the **Connect IDE** action grants access to the selected session only. Other sessions stay private until explicitly shared. The guide also covers the optional SSHFS route and IntelliJ's Java remote-debugging proof of concept. GoLand's Go debugger (Delve) is not configured by this integration. See [`examples/intellij-jvm-debug/README.md`](examples/intellij-jvm-debug/README.md) for setup and troubleshooting.
 
 
 ## OpenAPI
@@ -346,7 +345,7 @@ Then open:
 https://anvil.example.com/ui/
 ```
 
-Set `ANVIL_API_TOKEN` and enter that token in the UI. Anvil's custom chat calls the headless OpenCode API through `/opencode/<session-id>/`, so Caddy only needs to expose the Anvil API server.
+Anvil's custom chat calls the headless OpenCode API through `/opencode/<session-id>/`, so Caddy only needs to expose the Anvil API server.
 
 ## Security Limitations
 

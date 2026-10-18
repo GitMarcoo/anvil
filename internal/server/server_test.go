@@ -24,7 +24,7 @@ func TestCreateAndGetTask(t *testing.T) {
 	srv := New(func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error {
 		runCh <- cfg
 		return nil
-	}, slog.Default(), "")
+	}, slog.Default())
 
 	body := `{"repo":"https://forgejo.example.com/owner/repo.git","task":"do work","timeout":"1m","validationCommands":["go test ./..."]}`
 	req := httptest.NewRequest(http.MethodPost, "/tasks", strings.NewReader(body))
@@ -68,7 +68,7 @@ func TestCreateAndGetTask(t *testing.T) {
 func TestConfigAndOpenAPI(t *testing.T) {
 	t.Setenv("ANVIL_MODEL", "opencode/gpt-5.6-luna")
 	t.Setenv("ANVIL_SMALL_MODEL", "opencode/deepseek-v4-flash-free")
-	srv := New(func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error { return nil }, slog.Default(), "")
+	srv := New(func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error { return nil }, slog.Default())
 	if !json.Valid([]byte(openAPISpec)) || !strings.Contains(openAPISpec, "/tasks/{id}/events") || !strings.Contains(openAPISpec, "externalId") {
 		t.Fatal("OpenAPI spec is invalid or missing Hermes task contract")
 	}
@@ -86,7 +86,7 @@ func TestConfigAndOpenAPI(t *testing.T) {
 }
 
 func TestRootRedirectsToUI(t *testing.T) {
-	srv := New(func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error { return nil }, slog.Default(), "")
+	srv := New(func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error { return nil }, slog.Default())
 	srv.SetUIDir("/tmp/anvil-ui")
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -120,7 +120,7 @@ func TestSessionBranchRoutes(t *testing.T) {
 	run("add", "README.md")
 	run("commit", "-m", "initial")
 
-	srv := NewWithSessions(nil, nil, nil, slog.Default(), "")
+	srv := NewWithSessions(nil, nil, nil, slog.Default())
 	srv.SetGitClient(gitpkg.NewClient())
 	srv.setSession(&Session{ID: "branch-session", Status: "running", WorkspacePath: repo})
 	get := httptest.NewRecorder()
@@ -158,7 +158,7 @@ func TestSessionAgentAPIRequestsManifest(t *testing.T) {
 	if err := os.WriteFile(manifestPath, []byte(validManifest), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	srv := NewWithSessions(nil, nil, nil, slog.Default(), "")
+	srv := NewWithSessions(nil, nil, nil, slog.Default())
 	srv.setSession(&Session{ID: "api-session", Status: "running", WorkspacePath: workspacePath})
 	response := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/sessions/api-session/api-requests", nil))
@@ -203,7 +203,7 @@ func TestListRepositories(t *testing.T) {
 	t.Setenv("ANVIL_FORGEJO_URL", forgejo.URL)
 	t.Setenv("ANVIL_FORGEJO_TOKEN", "secret")
 
-	srv := New(func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error { return nil }, slog.Default(), "")
+	srv := New(func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error { return nil }, slog.Default())
 	req := httptest.NewRequest(http.MethodGet, "/repositories", nil)
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, req)
@@ -218,26 +218,20 @@ func TestListRepositories(t *testing.T) {
 	}
 }
 
-func TestAuthRequired(t *testing.T) {
-	srv := New(func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error { return nil }, slog.Default(), "secret")
-	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
-	w := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(w, req)
-	if w.Code != http.StatusUnauthorized {
-		t.Fatalf("status = %d", w.Code)
-	}
-
-	req = httptest.NewRequest(http.MethodGet, "/healthz", nil)
-	req.Header.Set("Authorization", "Bearer secret")
-	w = httptest.NewRecorder()
-	srv.Handler().ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d", w.Code)
+func TestAPIEndpointsDoNotRequireAuthorization(t *testing.T) {
+	srv := New(func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error { return nil }, slog.Default())
+	for _, path := range []string{"/healthz", "/sessions", "/tasks"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Errorf("GET %s status = %d, want %d", path, w.Code, http.StatusOK)
+		}
 	}
 }
 
 func TestCreateTaskInvalidTimeout(t *testing.T) {
-	srv := New(func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error { return nil }, slog.Default(), "")
+	srv := New(func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error { return nil }, slog.Default())
 	body := []byte(`{"repo":"https://forgejo.example.com/owner/repo.git","task":"do work","timeout":"wat"}`)
 	req := httptest.NewRequest(http.MethodPost, "/tasks", bytes.NewReader(body))
 	w := httptest.NewRecorder()
@@ -248,7 +242,7 @@ func TestCreateTaskInvalidTimeout(t *testing.T) {
 }
 
 func TestTaskEventsReplay(t *testing.T) {
-	srv := New(func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error { return nil }, slog.Default(), "")
+	srv := New(func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error { return nil }, slog.Default())
 	srv.setTask(&Task{ID: "task-1", ExternalID: "hermes-1", Status: "queued"})
 	srv.emitTaskEvent("task-1", "task.queued", "queued", "queued", "Task accepted", nil)
 
@@ -266,7 +260,7 @@ func TestCancelTask(t *testing.T) {
 	srv := New(func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error {
 		<-ctx.Done()
 		return ctx.Err()
-	}, slog.Default(), "")
+	}, slog.Default())
 	srv.setTask(&Task{ID: "task-1", Status: "running"})
 	ctx, cancel := context.WithCancel(context.Background())
 	srv.mu.Lock()
@@ -297,7 +291,7 @@ func TestCancelledQueuedTaskDoesNotWaitForRunner(t *testing.T) {
 	srv := New(func(context.Context, config.RunConfig, *slog.Logger) error {
 		executed = true
 		return nil
-	}, slog.Default(), "")
+	}, slog.Default())
 	srv.runs <- struct{}{}
 	srv.setTask(&Task{ID: "queued-task", Status: "queued", Phase: "queued"})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -340,7 +334,6 @@ func TestCreateGetAndDeleteSession(t *testing.T) {
 			return nil
 		},
 		slog.Default(),
-		"",
 	)
 
 	body := `{"repo":"https://forgejo.example.com/owner/repo.git","mode":"opencode-tui","model":"openai/gpt-5.5","debugEnabled":true,"publishPorts":["4096"]}`
@@ -395,7 +388,7 @@ func TestCreateGetAndDeleteSession(t *testing.T) {
 }
 
 func TestMainSandboxIsUniquePerRepository(t *testing.T) {
-	srv := NewWithSessions(nil, nil, nil, slog.Default(), "")
+	srv := NewWithSessions(nil, nil, nil, slog.Default())
 	first := &Session{ID: "main-one", Status: "running", RepositoryURL: "ssh://git@example.com/team/repo.git", WorkspacePath: "/work/one", IsMain: true}
 	second := &Session{ID: "main-two", Status: "running", RepositoryURL: first.RepositoryURL, WorkspacePath: "/work/two"}
 	srv.setSession(first)
@@ -428,7 +421,6 @@ func TestDeletingWhileSessionCreatesCleansLateWorkspace(t *testing.T) {
 			return nil
 		},
 		slog.Default(),
-		"",
 	)
 
 	createRequest := httptest.NewRequest(http.MethodPost, "/sessions", strings.NewReader(`{"repo":"https://forgejo.example.com/owner/repo.git","mode":"opencode-web"}`))
@@ -484,7 +476,6 @@ func TestRunSessionCreatePreservesWorkspaceOnFailure(t *testing.T) {
 		},
 		nil,
 		slog.Default(),
-		"",
 	)
 	srv.setSession(&Session{ID: "session-1", Status: "creating", Mode: "opencode-web"})
 	srv.runSessionCreate("session-1", CreateSessionRequest{})
@@ -516,7 +507,7 @@ func TestRestartRecoversWorkspaceForLegacyFailedSession(t *testing.T) {
 	t.Setenv("ANVIL_WORKSPACE_ROOT", root)
 
 	restarted := make(chan *Session, 1)
-	srv := NewWithSessions(nil, nil, nil, slog.Default(), "")
+	srv := NewWithSessions(nil, nil, nil, slog.Default())
 	srv.SetSessionRestarter(func(_ context.Context, session *Session, _ *slog.Logger) { restarted <- session })
 	srv.setSession(&Session{ID: "session-1", Status: "failed", Mode: "opencode-web", Sandbox: &Sandbox{Name: "anvil-session-1"}})
 	req := httptest.NewRequest(http.MethodPost, "/sessions/session-1/restart", nil)
@@ -557,7 +548,6 @@ func TestPublishSession(t *testing.T) {
 			return PublishSessionResponse{SessionID: session.ID, Status: "published", Branch: "agent/session-" + session.ID, Commit: "abc123", PullRequestURL: "https://forgejo.example.com/pulls/1", ChangedFiles: 1}, nil
 		},
 		slog.Default(),
-		"",
 	)
 
 	body := `{"repo":"https://forgejo.example.com/owner/repo.git","mode":"opencode-web"}`
