@@ -161,7 +161,7 @@ curl -X POST http://localhost:8080/sessions \
 
 The dashboard lets you choose `Agent chat` or an `Agent terminal`. Terminal sessions use `GET /terminal/<session-id>` over WebSocket and do not require a harness-specific web API. When no template is configured, the dashboard selects `docker/sandbox-templates:opencode`, `docker/sandbox-templates:claude-code`, or `docker/sandbox-templates:gemini` to match the selected agent. An explicitly supplied template must extend the corresponding Docker Sandbox agent template.
 
-The workspace also includes a VS Code web editor. Select **Editor** on desktop to embed code-server alongside chat, preview, terminal, and API tools; on mobile, **Editor** opens in a separate browser tab. The editor starts on demand in the same sandbox, so editor, agent, and terminal changes share the same files. The first launch downloads a pinned code-server release into the workspace's `.git/anvil-vscode` directory; the sandbox needs `curl` or `wget`, `tar`, and outbound access to GitHub Releases. Editor preferences and extensions are kept with that workspace.
+The workspace also includes a VS Code web editor. Select **Editor** and open it in a full-size browser tab; editor, agent, and terminal changes share the same session files. The editor starts on demand and displays a startup screen while it connects. The first launch downloads a pinned code-server release into the workspace's `.git/anvil-vscode` directory; the sandbox needs `curl` or `wget`, `tar`, and outbound access to GitHub Releases. Editor preferences and extensions are kept with that workspace.
 
 ## CLI Flags
 

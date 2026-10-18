@@ -204,10 +204,6 @@ function App() {
   const [mobileWorkspacePane, setMobileWorkspacePane] = useState<"chat" | "tools">("chat");
   const [mobileBranchControlsOpen, setMobileBranchControlsOpen] = useState(false);
   const [mobileTopbarExpanded, setMobileTopbarExpanded] = useState(false);
-  const [editorURL, setEditorURL] = useState("");
-  const [editorSessionID, setEditorSessionID] = useState("");
-  const [editorLoading, setEditorLoading] = useState(false);
-  const [editorError, setEditorError] = useState("");
   const [chatWidth, setChatWidth] = useState(() => {
     const savedWidth = Number(window.localStorage.getItem("anvil.chatWidth"));
     return Number.isFinite(savedWidth) && savedWidth >= 32 && savedWidth <= 78 ? savedWidth : 62;
@@ -417,24 +413,6 @@ function App() {
     const response = await fetch(path, { ...init, headers });
     if (!response.ok) throw new Error(await response.text());
     return response.json();
-  }
-
-  async function openSessionEditor() {
-    if (!activeSession || activeSession.status !== "running") return;
-    setWorkspaceTab("editor");
-    setMobileWorkspacePane("tools");
-    setEditorSessionID("");
-    setEditorLoading(true);
-    setEditorError("");
-    try {
-      const editor = await request<{ url: string }>(`/sessions/${activeSession.id}/editor`);
-      setEditorSessionID(activeSession.id);
-      setEditorURL(editor.url);
-    } catch (error) {
-      setEditorError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setEditorLoading(false);
-    }
   }
 
   async function refresh() {
@@ -1012,7 +990,7 @@ function App() {
                   <button className={workspaceTab === "preview" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "preview"} onClick={() => { setWorkspaceTab("preview"); setMobileWorkspacePane("tools"); }}><span>▣</span> Preview{previewPorts.length > 0 && <i className="tab-live-dot" />}</button>
                   <button className={workspaceTab === "terminal" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "terminal"} onClick={() => { setWorkspaceTab("terminal"); setMobileWorkspacePane("tools"); }}><span>›_</span> Terminal</button>
                   <button className={workspaceTab === "api" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "api"} onClick={() => { setWorkspaceTab("api"); setMobileWorkspacePane("tools"); }}><span>⇄</span> API</button>
-                  <button className={workspaceTab === "editor" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "editor"} onClick={() => void openSessionEditor()}>{editorLoading ? "Starting…" : "Editor"}</button>
+                  <button className={workspaceTab === "editor" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "editor"} onClick={() => { setWorkspaceTab("editor"); setMobileWorkspacePane("tools"); }}>Editor</button>
                 </div>
                 <div className={`inspector-content${workspaceTab === "preview" ? " is-active" : ""}`} aria-hidden={workspaceTab !== "preview"}>
                   <div className="preview-toolbar">
@@ -1033,9 +1011,7 @@ function App() {
                   <ApiClient key={activeSession.id} sessionId={activeSession.id} ports={previewPorts} port={previewPort} onPortChange={setPreviewPort} />
                 </div>
                 <div className={`inspector-content editor-content${workspaceTab === "editor" ? " is-active" : ""}`} aria-hidden={workspaceTab !== "editor"}>
-                  {editorSessionID === activeSession.id && editorURL ? <iframe className="vscode-frame" title="VS Code web editor" src={editorURL} allow="clipboard-read; clipboard-write" /> : (
-                    <div className="editor-empty"><span className="preview-empty-icon">⌘</span><strong>{editorLoading ? "Preparing VS Code web editor…" : "Edit this workspace in VS Code"}</strong><p>{editorError || "The editor starts on demand and uses the same files as the agent and terminal."}</p>{!editorLoading && <button className="action-button compact" type="button" disabled={activeSession.status !== "running"} onClick={() => void openSessionEditor()}>{activeSession.status === "running" ? "Start editor" : "Start or restart session"}</button>}</div>
-                  )}
+                  <div className="editor-empty"><span className="preview-empty-icon">⌘</span><strong>Open this workspace in VS Code</strong><p>The editor opens in a full-size browser tab and shares this session's files with chat and terminal.</p>{activeSession.status === "running" ? <a className="action-button compact" href={`/sessions/${encodeURIComponent(activeSession.id)}/editor/open`} target="_blank" rel="noreferrer">Open VS Code Web ↗</a> : <p>Start or restart the sandbox before opening the editor.</p>}</div>
                 </div>
               </section>
             </div>

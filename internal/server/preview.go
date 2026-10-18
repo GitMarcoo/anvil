@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"anvil/internal/sandbox"
 )
 
 type previewPortCacheEntry struct {
@@ -143,7 +145,7 @@ func (s *Server) proxyPreviewWithID(w http.ResponseWriter, r *http.Request, id s
 		req.Header.Del("Accept-Encoding")
 	}
 	proxy.ModifyResponse = func(resp *http.Response) error {
-		if location := resp.Header.Get("Location"); prefix != "" && strings.HasPrefix(location, "/") {
+		if location := resp.Header.Get("Location"); prefix != "" && port != sandbox.VSCodePort && strings.HasPrefix(location, "/") {
 			resp.Header.Set("Location", prefix+location)
 		}
 		contentType := resp.Header.Get("Content-Type")
@@ -151,7 +153,7 @@ func (s *Server) proxyPreviewWithID(w http.ResponseWriter, r *http.Request, id s
 			resp.Header.Del("Content-Security-Policy")
 			resp.Header.Del("X-Frame-Options")
 		}
-		if prefix == "" || !isRewritablePreviewResponse(contentType) {
+		if !shouldRewritePreviewResponse(port, prefix, contentType) {
 			return nil
 		}
 		body, err := io.ReadAll(resp.Body)
@@ -174,6 +176,10 @@ func (s *Server) proxyPreviewWithID(w http.ResponseWriter, r *http.Request, id s
 
 func isRewritablePreviewResponse(contentType string) bool {
 	return strings.Contains(contentType, "text/html") || strings.Contains(contentType, "text/css") || strings.Contains(contentType, "javascript")
+}
+
+func shouldRewritePreviewResponse(port string, prefix string, contentType string) bool {
+	return prefix != "" && port != sandbox.VSCodePort && isRewritablePreviewResponse(contentType)
 }
 
 func rewritePreviewRootPaths(body []byte, prefix string) []byte {

@@ -10,6 +10,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"anvil/internal/sandbox"
 )
 
 func TestParseSandboxHostPorts(t *testing.T) {
@@ -36,6 +38,18 @@ func TestRewritePreviewRootPaths(t *testing.T) {
 	want := `<script src="/preview/session-1/5173/src/main.tsx"></script><style>body{background:url('/preview/session-1/5173/bg.png');mask:url(/preview/session-1/5173/mask.png)}</style><script>fetch("/preview/session-1/5173/api/data");load("//cdn.example/app.js")</script>`
 	if got := string(rewritePreviewRootPaths(body, "/preview/session-1/5173")); got != want {
 		t.Fatalf("rewritten = %q, want %q", got, want)
+	}
+}
+
+func TestCodeServerPreviewSkipsRootPathRewriting(t *testing.T) {
+	if shouldRewritePreviewResponse(sandbox.VSCodePort, "/preview/session-1/"+sandbox.VSCodePort, "text/html") {
+		t.Fatal("code-server HTML should retain its relative base paths")
+	}
+	if shouldRewritePreviewResponse(sandbox.VSCodePort, "/preview/session-1/"+sandbox.VSCodePort, "application/javascript") {
+		t.Fatal("code-server bundles should pass through without buffering or rewriting")
+	}
+	if !shouldRewritePreviewResponse("5173", "/preview/session-1/5173", "text/html") {
+		t.Fatal("application previews should continue rewriting root paths")
 	}
 }
 
