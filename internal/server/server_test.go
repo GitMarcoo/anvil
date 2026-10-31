@@ -146,6 +146,17 @@ func TestSessionBranchRoutes(t *testing.T) {
 	if switchBranch.Code != http.StatusOK || !strings.Contains(switchBranch.Body.String(), `"current":"main"`) {
 		t.Fatalf("switch branch status = %d body = %s", switchBranch.Code, switchBranch.Body.String())
 	}
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("review me\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "notes.txt"), []byte("not staged\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	review := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(review, httptest.NewRequest(http.MethodGet, "/sessions/branch-session/diff", nil))
+	if review.Code != http.StatusOK || !strings.Contains(review.Body.String(), "review me") || !strings.Contains(review.Body.String(), `"addedUntracked":["notes.txt"]`) {
+		t.Fatalf("get session diff status = %d body = %s", review.Code, review.Body.String())
+	}
 }
 
 func TestSessionAgentAPIRequestsManifest(t *testing.T) {

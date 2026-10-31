@@ -13,16 +13,16 @@ import (
 type Client struct{}
 
 type ChangeSummary struct {
-	ModifiedTracked []string
-	AddedUntracked  []string
-	Deleted         []string
-	Renamed         []Rename
-	DiffStat        string
+	ModifiedTracked []string `json:"modifiedTracked"`
+	AddedUntracked  []string `json:"addedUntracked"`
+	Deleted         []string `json:"deleted"`
+	Renamed         []Rename `json:"renamed"`
+	DiffStat        string   `json:"diffStat"`
 }
 
 type Rename struct {
-	From string
-	To   string
+	From string `json:"from"`
+	To   string `json:"to"`
 }
 
 type CommitOptions struct {
@@ -274,6 +274,10 @@ func (c *Client) Status(ctx context.Context, repositoryPath string) (string, err
 
 func (c *Client) DiffStat(ctx context.Context, repositoryPath string) (string, error) {
 	return output(ctx, repositoryPath, "diff", "--stat")
+}
+
+func (c *Client) ReviewDiff(ctx context.Context, repositoryPath string) (string, error) {
+	return output(ctx, repositoryPath, "diff", "HEAD", "--no-ext-diff", "--unified=3")
 }
 
 func (c *Client) ChangeSummary(ctx context.Context, repositoryPath string) (ChangeSummary, error) {

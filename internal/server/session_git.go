@@ -29,6 +29,29 @@ func (s *Server) getSessionBranches(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, state)
 }
 
+func (s *Server) getSessionDiff(w http.ResponseWriter, r *http.Request) {
+	session, ok := s.gitWorkspace(w, r)
+	if !ok {
+		return
+	}
+	s.gitOps.Lock()
+	defer s.gitOps.Unlock()
+	summary, err := s.gitClient.ChangeSummary(r.Context(), session.WorkspacePath)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "summarize workspace changes: "+err.Error())
+		return
+	}
+	diff, err := s.gitClient.ReviewDiff(r.Context(), session.WorkspacePath)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "read workspace diff: "+err.Error())
+		return
+	}
+	if len(diff) > 1_000_000 {
+		diff = diff[:1_000_000] + "\n… diff truncated at 1 MB …"
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"branch": summary, "diff": diff})
+}
+
 func (s *Server) createSessionBranch(w http.ResponseWriter, r *http.Request) {
 	var req sessionBranchRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {

@@ -700,3 +700,67 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
   .branch-toolbar button, .branch-toolbar select { height: 26px; min-height: 26px; }
   .workspace-footer { min-height: 20px; flex-basis: 20px; }
 }
+
+/* Review and task states stay readable without competing with the workspace. */
+.review-content { overflow: hidden; background: #101411; }
+.review-toolbar { min-height: 48px; flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 13px; border-bottom: 1px solid var(--line); background: #171c17; }
+.review-toolbar > div { min-width: 0; }
+.review-toolbar strong, .review-toolbar small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.review-toolbar strong { color: #d3ddcd; font-size: 12px; }
+.review-toolbar small { margin-top: 4px; color: #879282; font: 10px var(--mono); }
+.review-toolbar button { min-height: 30px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: rgba(255,255,255,.03); color: #c4d0bc; font-size: 11px; cursor: pointer; }
+.review-empty { flex: 1; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 8px; padding: 20px; color: #d2ddca; text-align: center; font-size: 13px; }
+.review-empty span { color: #84907f; font-size: 11px; }
+.review-untracked { flex: 0 0 auto; display: grid; gap: 6px; max-height: 150px; overflow: auto; padding: 10px 13px; border-bottom: 1px solid var(--line); }
+.review-untracked strong { color: #c2ceba; font-size: 11px; }
+.review-untracked code { overflow: hidden; color: #aebba6; font: 10px var(--mono); text-overflow: ellipsis; white-space: nowrap; }
+.review-untracked small { color: #798675; font-size: 10px; }
+.review-diff { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 12px 14px; background: #0c100d; color: #b8c4b2; font: 11px/1.65 var(--mono); tab-size: 4; white-space: pre; }
+.review-diff span { display: inline-block; min-width: 100%; }
+.review-diff .added { color: #b9e5a1; background: rgba(86, 137, 63, .11); }
+.review-diff .removed { color: #e2a39a; background: rgba(147, 69, 56, .12); }
+.review-diff .hunk { color: #9fc5e5; background: rgba(79, 119, 151, .09); }
+.review-diff .meta { color: #a0ac98; font-weight: 600; }
+.task-card { align-items: flex-start; padding: 15px; border-radius: 10px; background: linear-gradient(120deg, rgba(31, 39, 30, .9), rgba(23, 28, 23, .78)); }
+.task-card-copy { flex: 1; min-width: 0; }
+.task-card strong { color: #dce5d6; font-size: 11px; }
+.task-card small { font-size: 10px; }
+.task-progress-copy { margin: 8px 0 0; color: #abb8a4; font-size: 11px; line-height: 1.5; }
+.task-status { padding: 4px 7px; border: 1px solid var(--line); border-radius: 20px; background: rgba(255,255,255,.025); font-size: 10px; }
+.task-status.running, .task-status.queued { color: #e7c17a; border-color: rgba(230,184,103,.2); }
+.task-status.completed { color: #b9e593; border-color: rgba(185,237,127,.2); }
+.task-status.failed, .task-status.cancelled { color: #e39b8d; border-color: rgba(215,121,104,.22); }
+.inline-error { padding: 8px 10px; border-left: 2px solid #d77968; border-radius: 0 5px 5px 0; background: rgba(104,49,41,.16); line-height: 1.5; }
+.sidebar-label { font-size: 10px; }
+.session-link-copy strong { font-size: 12px; }
+.session-link-copy small { font-size: 10px; }
+.topbar-context > strong { font-size: 14px; }
+.topbar-status { font-size: 10px; }
+.toolbar-button { font-size: 11px; }
+.branch-toolbar button, .branch-toolbar select { font-size: 10px; }
+.inspector-tabs { gap: clamp(8px, 1.2vw, 19px); overflow-x: auto; scrollbar-width: none; }
+.inspector-tabs::-webkit-scrollbar { display: none; }
+.inspector-tabs button { flex: 0 0 auto; font-size: 11px; }
+.oc-message-content { font-size: 13px; }
+.oc-message-meta strong { font-size: 10px; }
+.oc-message-meta span { font-size: 9px; }
+.preview-empty strong, .editor-empty strong { font-size: 14px; }
+.preview-empty p, .editor-empty p { font-size: 12px; }
+.api-health-banner { z-index: 4; display: flex; align-items: center; gap: 11px; padding: 10px 16px; border-bottom: 1px solid rgba(215,121,104,.25); background: rgba(79,39,34,.92); color: #f0c1b6; }
+.api-health-dot { width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: #e18e7d; box-shadow: 0 0 9px rgba(225,142,125,.32); }
+.api-health-banner > div { min-width: 0; flex: 1; }
+.api-health-banner strong, .api-health-banner small { display: block; }
+.api-health-banner strong { font-size: 12px; }
+.api-health-banner small { margin-top: 3px; color: #d7a79e; font-size: 10px; line-height: 1.4; overflow-wrap: anywhere; }
+.api-health-banner button { min-height: 30px; padding: 0 10px; border: 1px solid rgba(240,193,182,.25); border-radius: 6px; background: rgba(0,0,0,.12); color: #f2d2ca; font-size: 11px; cursor: pointer; }
+
+@media (max-width: 760px) {
+  .review-diff { font-size: 10px; }
+  .review-toolbar { min-height: 44px; }
+}
+
+@media (max-width: 600px) {
+  .session-link-copy strong { font-size: 11px; }
+  .session-link-copy small { font-size: 9px; }
+  .oc-message-content { font-size: 15px; }
+}

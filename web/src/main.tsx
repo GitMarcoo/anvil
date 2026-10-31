@@ -49,9 +49,20 @@ type Usage = {
 type Task = {
   id: string;
   status: string;
+  phase?: string;
+  message?: string;
   error?: string;
   mode?: string;
   createdAt?: string;
+  startedAt?: string;
+  endedAt?: string;
+};
+
+type TaskEvent = { taskId: string; type: string; status: string; phase?: string; message?: string; error?: string };
+
+type ReviewData = {
+  branch: { modifiedTracked: string[]; addedUntracked: string[]; deleted: string[]; renamed: { from: string; to: string }[]; diffStat: string };
+  diff: string;
 };
 
 type GitBranch = {
@@ -83,7 +94,7 @@ type RepositoryOption = {
 };
 
 type View = "workspace" | "tasks";
-type WorkspaceTab = "preview" | "terminal" | "api" | "editor";
+type WorkspaceTab = "preview" | "terminal" | "api" | "editor" | "review";
 
 const previewCandidates = [5173, 3000, 4173, 8080, 8000];
 const modelOptionsStorageKey = "anvil.connectedModelOptions.v1";
@@ -189,6 +200,8 @@ function App() {
   const [sessions, setSessions] = useState<Session[]>(() => readBrowserCache<Session[]>("sessions") || []);
   const [sessionsLoaded, setSessionsLoaded] = useState(() => readBrowserCache<Session[]>("sessions") !== undefined);
   const [tasks, setTasks] = useState<Task[]>(() => readBrowserCache<Task[]>("tasks") || []);
+  const [apiOffline, setApiOffline] = useState(false);
+  const [taskLoadError, setTaskLoadError] = useState("");
   const [sessionSearch, setSessionSearch] = useState("");
   const [mobileSessionsOpen, setMobileSessionsOpen] = useState(false);
   const [repositories, setRepositories] = useState<RepositoryOption[]>([]);
@@ -214,6 +227,9 @@ function App() {
   const [previewFrameRevision, setPreviewFrameRevision] = useState(0);
   const [branchState, setBranchState] = useState<GitBranchState | null>(null);
   const [branchError, setBranchError] = useState("");
+  const [reviewData, setReviewData] = useState<ReviewData | null>(null);
+  const [reviewError, setReviewError] = useState("");
+  const [reviewLoading, setReviewLoading] = useState(false);
   const [branchName, setBranchName] = useState("");
   const [creatingBranch, setCreatingBranch] = useState(false);
   const [showCommitForm, setShowCommitForm] = useState(false);
@@ -328,6 +344,30 @@ function App() {
     };
   }, []);
 
+  const activeTaskIDs = tasks.filter((task) => task.status === "queued" || task.status === "running").map((task) => task.id).join(",");
+  useEffect(() => {
+    const sources = activeTaskIDs ? activeTaskIDs.split(",").map((id) => {
+      const source = new EventSource(`/tasks/${encodeURIComponent(id)}/events`);
+      const update = (event: Event) => {
+        try {
+          const eventData = JSON.parse((event as MessageEvent<string>).data) as TaskEvent;
+          setTasks((current) => current.map((task) => task.id === eventData.taskId ? {
+            ...task,
+            status: eventData.status,
+            phase: eventData.phase,
+            message: eventData.message,
+            error: eventData.error || task.error
+          } : task));
+        } catch {
+          // The periodic task refresh will recover from malformed events.
+        }
+      };
+      for (const type of ["task.queued", "task.started", "task.completed", "task.failed", "task.cancelled"]) source.addEventListener(type, update);
+      return source;
+    }) : [];
+    return () => sources.forEach((source) => source.close());
+  }, [activeTaskIDs]);
+
   useEffect(() => {
     if (config?.forgejoConfigured) void refreshRepositories();
   }, [config?.forgejoConfigured]);
@@ -387,6 +427,30 @@ function App() {
   }, [activeSession?.id, activeSession?.workspacePath]);
 
   useEffect(() => {
+    const sessionId = activeSession?.id;
+    if (!sessionId || !activeSession?.workspacePath || activeSession.status === "creating") {
+      setReviewData(null);
+      setReviewError("");
+      return;
+    }
+    let cancelled = false;
+    const loadDiff = async () => {
+      setReviewLoading(true);
+      try {
+        const result = await request<ReviewData>(`/sessions/${encodeURIComponent(sessionId)}/diff`);
+        if (!cancelled) { setReviewData(result); setReviewError(""); }
+      } catch (error) {
+        if (!cancelled) setReviewError(error instanceof Error ? error.message : String(error));
+      } finally {
+        if (!cancelled) setReviewLoading(false);
+      }
+    };
+    void loadDiff();
+    const timer = window.setInterval(() => void loadDiff(), 10000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [activeSession?.id, activeSession?.workspacePath, activeSession?.status]);
+
+  useEffect(() => {
     if (!activeSession || activeSession.mode !== "opencode-web" || activeSession.status !== "running" || !activeSession.sandbox?.webURL) return;
     let cancelled = false;
     let timer: number | undefined;
@@ -410,7 +474,7 @@ function App() {
   async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const headers = new Headers(init.headers);
     if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
-    const response = await fetch(path, { ...init, headers });
+    const response = await fetch(path, { ...init, headers, signal: init.signal || AbortSignal.timeout(15000) });
     if (!response.ok) throw new Error(await response.text());
     return response.json();
   }
@@ -418,6 +482,7 @@ function App() {
   async function refresh() {
     try {
       const sessionData = await request<{ sessions: Session[] }>("/sessions");
+      setApiOffline(false);
       const orderedSessions = stableNewestFirst(sessionData.sessions);
       setSessions(orderedSessions);
       writeBrowserCache("sessions", orderedSessions);
@@ -427,7 +492,7 @@ function App() {
         : orderedSessions.find((session) => session.status === "running")?.id || orderedSessions[0]?.id || null);
     } catch (error) {
       setSessionsLoaded(true);
-      setMessage(error instanceof Error ? error.message : String(error));
+      setApiOffline(true);
     }
   }
 
@@ -440,7 +505,8 @@ function App() {
       const orderedTasks = stableNewestFirst(taskResult.value.tasks);
       setTasks(orderedTasks);
       writeBrowserCache("tasks", orderedTasks);
-    }
+      setTaskLoadError("");
+    } else setTaskLoadError(taskResult.reason instanceof Error ? taskResult.reason.message : String(taskResult.reason));
     if (configResult.status === "fulfilled") {
       setConfig(configResult.value);
       writeBrowserCache("config", configResult.value);
@@ -893,6 +959,12 @@ function App() {
           {activeSession && view === "workspace" && <button className="mobile-topbar-toggle" type="button" aria-label={mobileTopbarExpanded ? "Hide workspace actions" : "Show workspace actions"} aria-expanded={mobileTopbarExpanded} onClick={() => setMobileTopbarExpanded((expanded) => !expanded)}>{mobileTopbarExpanded ? "Done" : "•••"}</button>}
         </header>
 
+        {(apiOffline || (view === "tasks" && taskLoadError)) && <div className="api-health-banner" role="status">
+          <span className="api-health-dot" />
+          <div><strong>{apiOffline ? "Anvil API is not responding" : "Automated tasks are temporarily unavailable"}</strong><small>{apiOffline ? "Cached sessions are shown; task and workspace actions need the server. Check the Anvil service and Sandbox daemon." : taskLoadError}</small></div>
+          <button type="button" onClick={() => { void refresh(); void refreshAuxiliary(); }}>Retry</button>
+        </div>}
+
         {message && <div className="toast" role="status"><span>{message}</span><button type="button" aria-label="Dismiss message" onClick={() => setMessage("")}>×</button></div>}
 
         {view === "tasks" ? (
@@ -903,6 +975,10 @@ function App() {
               <p>Run a focused change in an isolated sandbox, validate it, and open a pull request.</p>
             </div>
             <div className="task-composer">
+              <label htmlFor="task-repo">Repository</label>
+              <input id="task-repo" list="task-repository-options" value={repo} onChange={(event) => setRepo(event.target.value)} placeholder="https://git.example.com/owner/repo.git" />
+              <datalist id="task-repository-options">{repositories.map((repository) => <option key={repository.cloneUrl} value={repository.cloneUrl}>{repository.fullName}</option>)}</datalist>
+              <small className="task-base-branch-help">Choose a connected repository or paste its HTTPS/SSH clone URL.</small>
               <label htmlFor="task-prompt">What should the agent work on?</label>
               <textarea id="task-prompt" value={taskPrompt} onChange={(event) => setTaskPrompt(event.target.value)} />
               <label htmlFor="task-base-branch">Base branch (optional)</label>
@@ -914,7 +990,7 @@ function App() {
             <div className="task-list">
               {tasks.map((task) => <article className="task-card" key={task.id}>
                 <span className={`status-dot ${task.status}`} />
-                <div><strong>{task.id}</strong><small>{formatRelativeDate(task.createdAt)}{task.mode ? ` · ${task.mode}` : ""}</small>{task.error && <p className="inline-error">{task.error}</p>}</div>
+                <div className="task-card-copy"><strong>{task.id}</strong><small>{formatRelativeDate(task.createdAt)}{task.mode ? ` · ${task.mode}` : ""}</small>{(task.message || task.phase) && <p className="task-progress-copy">{task.message || task.phase}</p>}{task.error && <p className="inline-error">{task.error}</p>}</div>
                 <span className={`task-status ${task.status}`}>{task.status}</span>
               </article>)}
               {tasks.length === 0 && <div className="empty-card">No automated tasks yet.</div>}
@@ -956,6 +1032,7 @@ function App() {
             <div className="mobile-workspace-tabs" role="group" aria-label="Workspace views">
               <button className={mobileWorkspacePane === "chat" ? "active" : ""} type="button" aria-pressed={mobileWorkspacePane === "chat"} onClick={() => setMobileWorkspacePane("chat")}>Chat</button>
               <button className={mobileWorkspacePane === "tools" && workspaceTab === "terminal" ? "active" : ""} type="button" aria-pressed={mobileWorkspacePane === "tools" && workspaceTab === "terminal"} onClick={() => { setMobileWorkspacePane("tools"); setWorkspaceTab("terminal"); }}>Shell</button>
+              <button className={mobileWorkspacePane === "tools" && workspaceTab === "review" ? "active" : ""} type="button" aria-pressed={mobileWorkspacePane === "tools" && workspaceTab === "review"} onClick={() => { setMobileWorkspacePane("tools"); setWorkspaceTab("review"); }}>Review</button>
               {previewPort ? <a className="mobile-preview-link" href={previewUrl(activeSession, previewPort)} target="_blank" rel="noreferrer" aria-label={`Open app preview on port ${previewPort} in a new tab`}>Preview ↗</a> : <button type="button" aria-pressed={mobileWorkspacePane === "tools" && workspaceTab === "preview"} onClick={() => { setMobileWorkspacePane("tools"); setWorkspaceTab("preview"); }}>Preview</button>}
               <a className="mobile-preview-link" href={`/sessions/${encodeURIComponent(activeSession.id)}/editor/open`} target="_blank" rel="noreferrer">Editor ↗</a>
             </div>
@@ -991,6 +1068,7 @@ function App() {
                   <button className={workspaceTab === "terminal" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "terminal"} onClick={() => { setWorkspaceTab("terminal"); setMobileWorkspacePane("tools"); }}><span>›_</span> Terminal</button>
                   <button className={workspaceTab === "api" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "api"} onClick={() => { setWorkspaceTab("api"); setMobileWorkspacePane("tools"); }}><span>⇄</span> API</button>
                   <button className={workspaceTab === "editor" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "editor"} onClick={() => { setWorkspaceTab("editor"); setMobileWorkspacePane("tools"); }}>Editor</button>
+                  <button className={workspaceTab === "review" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "review"} onClick={() => { setWorkspaceTab("review"); setMobileWorkspacePane("tools"); }}>Review{reviewData && (reviewData.branch.modifiedTracked.length + reviewData.branch.addedUntracked.length + reviewData.branch.deleted.length + reviewData.branch.renamed.length > 0) && <i className="tab-live-dot" />}</button>
                 </div>
                 <div className={`inspector-content${workspaceTab === "preview" ? " is-active" : ""}`} aria-hidden={workspaceTab !== "preview"}>
                   <div className="preview-toolbar">
@@ -1012,6 +1090,14 @@ function App() {
                 </div>
                 <div className={`inspector-content editor-content${workspaceTab === "editor" ? " is-active" : ""}`} aria-hidden={workspaceTab !== "editor"}>
                   <div className="editor-empty"><span className="preview-empty-icon">⌘</span><strong>Open this workspace in VS Code</strong><p>The editor opens in a full-size browser tab and shares this session's files with chat and terminal.</p>{activeSession.status === "running" ? <a className="action-button compact" href={`/sessions/${encodeURIComponent(activeSession.id)}/editor/open`} target="_blank" rel="noreferrer">Open VS Code Web ↗</a> : <p>Start or restart the sandbox before opening the editor.</p>}</div>
+                </div>
+                <div className={`inspector-content review-content${workspaceTab === "review" ? " is-active" : ""}`} aria-hidden={workspaceTab !== "review"}>
+                  <div className="review-toolbar"><div><strong>Working tree review</strong><small>{reviewData?.branch.diffStat || (reviewLoading ? "Loading changes…" : "Compared with HEAD")}</small></div><button type="button" onClick={() => { setReviewError(""); if (activeSession.workspacePath) void request<ReviewData>(`/sessions/${encodeURIComponent(activeSession.id)}/diff`).then(setReviewData).catch((error) => setReviewError(error instanceof Error ? error.message : String(error))); }}>Refresh</button></div>
+                  {reviewError ? <div className="review-empty" role="alert">{reviewError}</div> : reviewLoading && !reviewData ? <div className="review-empty">Loading workspace changes…</div> : reviewData && !reviewData.diff && !reviewData.branch.addedUntracked.length && !reviewData.branch.deleted.length && !reviewData.branch.renamed.length ? <div className="review-empty"><strong>No uncommitted changes</strong><span>Changes made in this session will appear here.</span></div> : <>
+                    {!!reviewData?.branch.addedUntracked.length && <div className="review-untracked"><strong>Untracked files</strong>{reviewData.branch.addedUntracked.map((file) => <code key={file}>＋ {file}</code>)}<small>Untracked file contents are not included in the Git diff until staged.</small></div>}
+                    {!!reviewData?.branch.deleted.length && <div className="review-untracked"><strong>Deleted files</strong>{reviewData.branch.deleted.map((file) => <code key={file}>− {file}</code>)}</div>}
+                    {reviewData?.diff ? <pre className="review-diff">{reviewData.diff.split("\n").map((line, index) => <span className={line.startsWith("+") && !line.startsWith("+++") ? "added" : line.startsWith("-") && !line.startsWith("---") ? "removed" : line.startsWith("@@") ? "hunk" : line.startsWith("diff ") || line.startsWith("index ") ? "meta" : ""} key={`${index}-${line}`}>{line}{"\n"}</span>)}</pre> : null}
+                  </>}
                 </div>
               </section>
             </div>

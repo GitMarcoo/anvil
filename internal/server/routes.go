@@ -18,6 +18,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /sessions/{id}", s.getSession)
 	mux.HandleFunc("PUT /sessions/{id}/main", s.setMainSessionHandler)
 	mux.HandleFunc("GET /sessions/{id}/branches", s.getSessionBranches)
+	mux.HandleFunc("GET /sessions/{id}/diff", s.getSessionDiff)
 	mux.HandleFunc("POST /sessions/{id}/branches", s.createSessionBranch)
 	mux.HandleFunc("PUT /sessions/{id}/branches", s.switchSessionBranch)
 	mux.HandleFunc("POST /sessions/{id}/pull-main", s.pullSessionDefaultBranch)
