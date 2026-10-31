@@ -145,19 +145,47 @@ func TestOpenCodeConfigEnvUsesOpenAIAPIKey(t *testing.T) {
 }
 
 func TestOpenCodeServerArgsPassConfigToSandbox(t *testing.T) {
+	t.Setenv("ANVIL_OPENAI_API_KEY", "test-secret-not-in-args")
+	t.Setenv("OPENAI_API_KEY", "")
 	args := openCodeServerArgs("task-1", "/repo", "opencode/gpt-5.6-luna", "opencode/deepseek-v4-flash-free", "4096")
 	if args[0] != "exec" || args[1] != "--env" || !strings.HasPrefix(args[2], "OPENCODE_CONFIG_CONTENT=") {
 		t.Fatalf("args = %#v", args)
 	}
 	joined := strings.Join(args, " ")
+	if strings.Contains(joined, "test-secret-not-in-args") || !strings.Contains(joined, "--env OPENAI_API_KEY") {
+		t.Fatalf("API key should be passed by variable name, not in process arguments: %#v", args)
+	}
 	if !strings.Contains(joined, "ANVIL_OPENCODE_DATA_HOME=/repo/.git/anvil-opencode-data") || !strings.Contains(joined, "cp -a") {
 		t.Fatalf("OpenCode storage was not redirected into the persistent workspace: %#v", args)
 	}
-	if args[7] != "anvil-task-1" || args[8] != "--" {
+	nameIndex := 0
+	for i, arg := range args {
+		if arg == "anvil-task-1" {
+			nameIndex = i
+			break
+		}
+	}
+	if nameIndex == 0 || args[nameIndex+1] != "--" {
 		t.Fatalf("args = %#v", args)
 	}
-	if len(args) < 12 || !strings.Contains(args[11], "opencode serve --hostname 0.0.0.0 --port '4096'") {
+	if len(args) <= nameIndex+4 || !strings.Contains(args[nameIndex+4], "opencode serve --hostname 0.0.0.0 --port '4096'") {
 		t.Fatalf("OpenCode server command = %#v", args)
+	}
+}
+
+func TestBuildSBXExecArgsDoesNotExposeAPIKey(t *testing.T) {
+	const secret = "test-secret-not-in-args"
+	args := buildSBXExecArgs("task-1", Spec{Model: "openai/gpt-5.5", OpenAIAPIKey: secret, Command: []string{"opencode", "run"}})
+	joined := strings.Join(args, " ")
+	if strings.Contains(joined, secret) || !strings.Contains(joined, "--env OPENAI_API_KEY") {
+		t.Fatalf("API key should be passed by variable name, not in process arguments: %#v", args)
+	}
+}
+
+func TestWithEnvReplacesExistingValue(t *testing.T) {
+	got := WithEnv([]string{"PATH=/bin", "OPENAI_API_KEY=old", "OTHER=value"}, "OPENAI_API_KEY", "new")
+	if want := []string{"PATH=/bin", "OTHER=value", "OPENAI_API_KEY=new"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("environment = %#v, want %#v", got, want)
 	}
 }
 

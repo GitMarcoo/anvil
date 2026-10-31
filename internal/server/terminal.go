@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -42,6 +43,12 @@ func (s *Server) terminal(ws *websocket.Conn) {
 		startCommand = sandbox.OpenCodeStorageSetup() + " && " + startCommand
 	}
 	command := exec.Command("sbx", terminalExecArgs(session, id, agent, startCommand)...)
+	command.Env = os.Environ()
+	if agent == "opencode" {
+		if apiKey := sandbox.ConfiguredOpenAIAPIKey(); apiKey != "" {
+			command.Env = sandbox.WithEnv(command.Env, "OPENAI_API_KEY", apiKey)
+		}
+	}
 	terminal, err := pty.Start(command)
 	if err != nil {
 		_ = websocket.Message.Send(ws, "start terminal: "+err.Error())
@@ -99,7 +106,7 @@ func terminalExecArgs(session *Session, id string, agent string, startCommand st
 		args = append(args, "--env", "ANVIL_OPENCODE_DATA_HOME="+sandbox.OpenCodeDataHome(session.WorkspacePath))
 		args = append(args, "--env", sandbox.OpenCodeConfigEnv(model, "", instructionsPath))
 		if apiKey := sandbox.ConfiguredOpenAIAPIKey(); apiKey != "" {
-			args = append(args, "--env", "OPENAI_API_KEY="+apiKey)
+			args = append(args, "--env", "OPENAI_API_KEY")
 		}
 	}
 	if session.DebugEnabled {

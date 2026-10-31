@@ -6,9 +6,14 @@ import (
 )
 
 func TestTerminalExecArgsProvidesOpenCodeConfigToInteractiveShell(t *testing.T) {
+	t.Setenv("ANVIL_OPENAI_API_KEY", "test-secret-not-in-args")
+	t.Setenv("OPENAI_API_KEY", "")
 	session := &Session{ID: "session-1", Agent: "opencode", Model: "openai/gpt-5.5", WorkspacePath: "/workspace/repo"}
 	args := terminalExecArgs(session, session.ID, session.Agent, "if command -v bash; then exec bash -l; fi")
 	joined := strings.Join(args, " ")
+	if strings.Contains(joined, "test-secret-not-in-args") || !strings.Contains(joined, "--env OPENAI_API_KEY") {
+		t.Fatalf("API key should be passed by variable name, not in process arguments: %#v", args)
+	}
 	for _, want := range []string{
 		"OPENCODE_CONFIG_CONTENT=",
 		`"model":"openai/gpt-5.5"`,

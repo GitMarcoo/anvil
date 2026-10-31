@@ -68,6 +68,9 @@ func (s *SBX) Run(ctx context.Context, spec Spec) error {
 		execCmd.Stdout = s.stdout
 		execCmd.Stderr = s.stderr
 		execCmd.Env = os.Environ()
+		if spec.OpenAIAPIKey != "" {
+			execCmd.Env = WithEnv(execCmd.Env, "OPENAI_API_KEY", spec.OpenAIAPIKey)
+		}
 		err = execCmd.Run()
 	}
 	if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
@@ -91,8 +94,24 @@ func buildSBXCreateArgs(name string, spec Spec) []string {
 }
 
 func buildSBXExecArgs(name string, spec Spec) []string {
-	args := []string{"exec", "--env", openCodeConfigEnv(spec.Model, ""), "--env", "OPENAI_API_KEY=" + spec.OpenAIAPIKey, name, "--"}
+	args := []string{"exec", "--env", openCodeConfigEnv(spec.Model, "")}
+	if spec.OpenAIAPIKey != "" {
+		args = append(args, "--env", "OPENAI_API_KEY")
+	}
+	args = append(args, name, "--")
 	return append(args, spec.Command...)
+}
+
+// WithEnv returns an environment with name set to value, replacing any existing entry.
+func WithEnv(env []string, name string, value string) []string {
+	entry := name + "=" + value
+	updated := make([]string, 0, len(env)+1)
+	for _, existing := range env {
+		if !strings.HasPrefix(existing, name+"=") {
+			updated = append(updated, existing)
+		}
+	}
+	return append(updated, entry)
 }
 
 func (s *SBX) CreateSession(ctx context.Context, spec SessionSpec) error {
@@ -153,6 +172,10 @@ func (s *SBX) StartOpenCodeServerWithDebug(ctx context.Context, id string, works
 	cmd := exec.Command("sbx", openCodeServerArgsWithDebug(id, workspacePath, model, smallModel, port, debugEnabled)...)
 	cmd.Stdout = s.stdout
 	cmd.Stderr = s.stderr
+	cmd.Env = os.Environ()
+	if apiKey := configuredOpenAIAPIKey(); apiKey != "" {
+		cmd.Env = WithEnv(cmd.Env, "OPENAI_API_KEY", apiKey)
+	}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start opencode server: %w", err)
 	}
@@ -260,8 +283,11 @@ func openCodeServerArgsWithDebug(id string, workspacePath string, model string, 
 	if debugEnabled {
 		args = append(args, "--env", "ANVIL_JDWP=1")
 	}
+	if configuredOpenAIAPIKey() != "" {
+		args = append(args, "--env", "OPENAI_API_KEY")
+	}
 	args = append(args,
-		"--env", "OPENAI_API_KEY="+configuredOpenAIAPIKey(), "--env", "ANVIL_OPENCODE_DATA_HOME="+dataHome, Name(id), "--",
+		"--env", "ANVIL_OPENCODE_DATA_HOME="+dataHome, Name(id), "--",
 		"sh", "-lc", "cd "+shellQuote(workspacePath)+" && "+OpenCodeStorageSetup()+" && exec opencode serve --hostname 0.0.0.0 --port "+shellQuote(port),
 	)
 	return args
