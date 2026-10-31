@@ -305,7 +305,7 @@ function App() {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         setSessionBaseBranch("");
-        setCreateAsMain(!sessions.some((session) => session.isMain && session.repo === repo));
+        setCreateAsMain(true);
         setShowNewSession(true);
       } else if (event.key === "Escape") {
         setShowNewSession(false);
@@ -554,7 +554,7 @@ function App() {
     const nextRepo = options.repo ?? repo;
     if (options.repo) setRepo(options.repo);
     setSessionBaseBranch(options.baseBranch || "");
-    setCreateAsMain(options.isMain ?? !sessions.some((session) => session.isMain && session.repo === nextRepo));
+    setCreateAsMain(options.isMain ?? true);
     setShowNewSession(true);
     setMessage("");
   }
@@ -1149,7 +1149,7 @@ function App() {
           <button className="modal-close" type="button" aria-label="Close dialog" onClick={() => setShowNewSession(false)}>×</button>
           <span className="modal-mark">✳</span><p className="eyebrow">NEW WORKSPACE</p><h2 id="new-session-title">What are we building?</h2><p className="modal-description">Choose a repository. Anvil creates an isolated sandbox for your session.</p>
           <label htmlFor="repo-select">Repository</label>
-          {!manualRepo && repositories.length > 0 ? <select id="repo-select" value={repo} onChange={(event) => { const nextRepo = event.target.value; setRepo(nextRepo); setSessionBaseBranch(""); setCreateAsMain(!sessions.some((session) => session.isMain && session.repo === nextRepo)); }}>{repositories.map((repository) => <option key={repository.cloneUrl} value={repository.cloneUrl}>{repository.fullName}</option>)}</select> : <input id="repo-select" value={repo} onChange={(event) => { const nextRepo = event.target.value; setRepo(nextRepo); setSessionBaseBranch(""); setCreateAsMain(!sessions.some((session) => session.isMain && session.repo === nextRepo)); }} placeholder="ssh://git@host/owner/repo.git" />}
+          {!manualRepo && repositories.length > 0 ? <select id="repo-select" value={repo} onChange={(event) => { const nextRepo = event.target.value; setRepo(nextRepo); setSessionBaseBranch(""); setCreateAsMain(true); }}>{repositories.map((repository) => <option key={repository.cloneUrl} value={repository.cloneUrl}>{repository.fullName}</option>)}</select> : <input id="repo-select" value={repo} onChange={(event) => { const nextRepo = event.target.value; setRepo(nextRepo); setSessionBaseBranch(""); setCreateAsMain(true); }} placeholder="ssh://git@host/owner/repo.git" />}
           <button className="manual-repo-toggle" type="button" onClick={() => setManualRepo((value) => !value)}>{manualRepo ? "Choose from repository list" : "Enter repository URL instead"}</button>
           <label className="main-session-toggle"><input type="checkbox" checked={createAsMain} onChange={(event) => setCreateAsMain(event.target.checked)} /><span><strong>Keep as this repository’s Main sandbox</strong><small>One Main sandbox is pinned per repository. Replacing it keeps the previous session available under Disposable sessions.</small></span></label>
           <label htmlFor="session-base-branch">Start from branch (optional)</label>

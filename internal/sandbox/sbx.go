@@ -22,6 +22,9 @@ const sbxOpenCodeAgent = "opencode"
 
 const VSCodePort = "13337"
 
+const publishedPortWait = 20 * time.Second
+const publishedPortPollInterval = 500 * time.Millisecond
+
 type SBX struct {
 	stdout io.Writer
 	stderr io.Writer
@@ -394,6 +397,37 @@ func (s *SBX) PublishedHostPort(ctx context.Context, id string, sandboxPort stri
 		return "", fmt.Errorf("list docker sandbox ports: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return parsePublishedHostPort(string(out), sandboxPort), nil
+}
+
+func (s *SBX) WaitForPublishedHostPort(ctx context.Context, id string, sandboxPort string) (string, error) {
+	deadline := time.NewTimer(publishedPortWait)
+	defer deadline.Stop()
+	ticker := time.NewTicker(publishedPortPollInterval)
+	defer ticker.Stop()
+
+	var lastErr error
+	for {
+		queryCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		hostPort, err := s.PublishedHostPort(queryCtx, id, sandboxPort)
+		cancel()
+		if err == nil && hostPort != "" {
+			return hostPort, nil
+		}
+		if err != nil {
+			lastErr = err
+		}
+
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-deadline.C:
+			if lastErr != nil {
+				return "", fmt.Errorf("wait for published port %s: %w", sandboxPort, lastErr)
+			}
+			return "", fmt.Errorf("wait for published port %s: no published port after %s", sandboxPort, publishedPortWait)
+		case <-ticker.C:
+		}
+	}
 }
 
 func (s *SBX) CreateOpenCodeSession(ctx context.Context, hostPort string, title string) (string, error) {

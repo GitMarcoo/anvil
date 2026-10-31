@@ -108,16 +108,11 @@ func createSession(ctx context.Context, req server.CreateSessionRequest, id stri
 		if err := sbx.StartOpenCodeServerWithDebug(ctx, id, repositoryPath, model, defaultSessionSmallModel(), "4096", req.DebugEnabled); err != nil {
 			return failedSession(err)
 		}
-		hostPort, err := sbx.PublishedHostPort(ctx, id, "4096")
+		hostPort, err := sbx.WaitForPublishedHostPort(ctx, id, "4096")
 		if err != nil {
-			return failedSession(err)
+			return failedSession(fmt.Errorf("opencode web port: %w", err))
 		}
-		if hostPort != "" {
-			webURL = "http://localhost:" + hostPort
-		}
-		if webURL == "" {
-			return failedSession(fmt.Errorf("opencode web port was not published"))
-		}
+		webURL = "http://localhost:" + hostPort
 		if err := sbx.WaitForOpenCodeServer(ctx, webURL); err != nil {
 			return failedSession(fmt.Errorf("wait for opencode web: %w", err))
 		}
@@ -166,7 +161,7 @@ func startSessionEditor(ctx context.Context, session *server.Session) error {
 		if err := sbx.PublishPort(ctx, sandboxName, sandbox.VSCodePort); err != nil {
 			return fmt.Errorf("publish editor port: %w", err)
 		}
-		hostPort, err = sbx.PublishedHostPort(ctx, session.ID, sandbox.VSCodePort)
+		hostPort, err = sbx.WaitForPublishedHostPort(ctx, session.ID, sandbox.VSCodePort)
 		if err != nil {
 			return fmt.Errorf("resolve editor port: %w", err)
 		}
@@ -364,7 +359,7 @@ func restoreOpenCodeWebRuntime(ctx context.Context, sbx *sandbox.SBX, session *s
 		if err := sbx.PublishPort(ctx, sandbox.Name(session.ID), "4096"); err != nil {
 			return "", fmt.Errorf("publish port: %w", err)
 		}
-		hostPort, err = sbx.PublishedHostPort(ctx, session.ID, "4096")
+		hostPort, err = sbx.WaitForPublishedHostPort(ctx, session.ID, "4096")
 		if err != nil {
 			return "", fmt.Errorf("published port: %w", err)
 		}

@@ -416,6 +416,29 @@ func TestMainSandboxIsUniquePerRepository(t *testing.T) {
 	}
 }
 
+func TestCreatingMainSessionReplacesExistingRepositoryMain(t *testing.T) {
+	const repo = "ssh://git@example.com/team/daily-dashboard.git"
+	srv := NewWithSessions(
+		nil,
+		func(_ context.Context, req CreateSessionRequest, id string, _ *slog.Logger) (*Session, error) {
+			return &Session{ID: id, Status: "running", RepositoryURL: req.RepositoryURL, IsMain: req.IsMain, WorkspacePath: "/work/" + id}, nil
+		},
+		nil,
+		slog.Default(),
+	)
+	srv.setSession(&Session{ID: "old-main", Status: "running", RepositoryURL: repo, IsMain: true})
+	srv.setSession(&Session{ID: "new-main", Status: "creating", RepositoryURL: repo})
+
+	srv.runSessionCreate("new-main", CreateSessionRequest{RepositoryURL: repo, IsMain: true})
+
+	if old := srv.sessionSnapshot("old-main"); old.IsMain {
+		t.Fatal("previous Main session remained pinned after new Main session creation")
+	}
+	if current := srv.sessionSnapshot("new-main"); !current.IsMain || current.Status != "running" {
+		t.Fatalf("new Main session = %+v, want running and pinned", current)
+	}
+}
+
 func TestDeletingWhileSessionCreatesCleansLateWorkspace(t *testing.T) {
 	creating := make(chan struct{})
 	releaseCreate := make(chan struct{})

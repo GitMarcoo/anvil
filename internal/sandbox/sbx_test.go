@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -97,6 +99,29 @@ func TestParsePublishedHostPortTableFormat(t *testing.T) {
 	got := parsePublishedHostPort(output, "4096")
 	if got != "32768" {
 		t.Fatalf("port = %q, want 32768", got)
+	}
+}
+
+func TestWaitForPublishedHostPortRetriesUntilMappingAppears(t *testing.T) {
+	binDir := t.TempDir()
+	stateFile := filepath.Join(t.TempDir(), "calls")
+	script := "#!/bin/sh\n" +
+		"count=$(cat \"$SBX_TEST_CALLS\" 2>/dev/null || echo 0)\n" +
+		"count=$((count + 1))\n" +
+		"echo \"$count\" > \"$SBX_TEST_CALLS\"\n" +
+		"if [ \"$count\" -ge 3 ]; then echo '127.0.0.1:32768->4096/tcp'; fi\n"
+	if err := os.WriteFile(filepath.Join(binDir, "sbx"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SBX_TEST_CALLS", stateFile)
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	hostPort, err := NewSBX(io.Discard, io.Discard).WaitForPublishedHostPort(context.Background(), "session-1", "4096")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hostPort != "32768" {
+		t.Fatalf("host port = %q, want 32768", hostPort)
 	}
 }
 
