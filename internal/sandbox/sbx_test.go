@@ -91,6 +91,13 @@ func TestParsePublishedHostPortLegacyFormat(t *testing.T) {
 	}
 }
 
+func TestParsePublishedHostPortDockerSandboxFormat(t *testing.T) {
+	got := parsePublishedHostPort("Published 127.0.0.1:32780 -> 4096/tcp4", "4096")
+	if got != "32780" {
+		t.Fatalf("port = %q, want 32780", got)
+	}
+}
+
 func TestParsePublishedHostPortTableFormat(t *testing.T) {
 	output := `HOST IP     HOST PORT   SANDBOX PORT   PROTOCOL
 127.0.0.1   32768       4096           tcp

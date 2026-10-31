@@ -496,7 +496,7 @@ func waitForOpenCodeWeb(ctx context.Context, client *http.Client, baseURL string
 }
 
 func parsePublishedHostPort(output string, sandboxPort string) string {
-	pattern := regexp.MustCompile(`127\.0\.0\.1:([0-9]+)->` + regexp.QuoteMeta(sandboxPort) + `/tcp`)
+	pattern := regexp.MustCompile(`127\.0\.0\.1:([0-9]+)\s*->\s*` + regexp.QuoteMeta(sandboxPort) + `/tcp(?:[46])?(?:\s|$)`)
 	match := pattern.FindStringSubmatch(output)
 	if len(match) == 2 {
 		return match[1]
