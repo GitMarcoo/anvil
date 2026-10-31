@@ -56,6 +56,32 @@ func TestBuildSBXRunArgsWithPublishPorts(t *testing.T) {
 	}
 }
 
+func TestBuildSBXCreateArgsBatchesPublishedPorts(t *testing.T) {
+	spec := Spec{
+		Template:      "docker/sandbox-templates:opencode",
+		WorkspacePath: "/repo",
+		PublishPorts:  []string{"5173", "", "4096"},
+	}
+	want := []string{"create", "--name", "anvil-task-1", "--template", "docker/sandbox-templates:opencode", "--publish", "5173", "--publish", "4096", "opencode", "/repo"}
+	if got := buildSBXCreateArgs("anvil-task-1", spec); !reflect.DeepEqual(got, want) {
+		t.Fatalf("create args = %#v, want %#v", got, want)
+	}
+}
+
+func TestBuildSBXSessionCreateArgsBatchesPublishedPorts(t *testing.T) {
+	spec := SessionSpec{
+		ID:            "session-1",
+		Agent:         "opencode",
+		Template:      "docker/sandbox-templates:opencode",
+		WorkspacePath: "/repo",
+		PublishPorts:  []string{"5173", "4096"},
+	}
+	want := []string{"create", "--name", "anvil-session-1", "--template", "docker/sandbox-templates:opencode", "--publish", "5173", "--publish", "4096", "opencode", "/repo"}
+	if got := buildSBXSessionCreateArgs("anvil-session-1", spec, spec.Agent); !reflect.DeepEqual(got, want) {
+		t.Fatalf("session create args = %#v, want %#v", got, want)
+	}
+}
+
 func TestParsePublishedHostPortLegacyFormat(t *testing.T) {
 	got := parsePublishedHostPort("127.0.0.1:32768->4096/tcp", "4096")
 	if got != "32768" {

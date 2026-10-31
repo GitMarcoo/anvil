@@ -49,21 +49,6 @@ func (s *SBX) Run(ctx context.Context, spec Spec) error {
 	cmd.Env = os.Environ()
 	err := cmd.Run()
 	if err == nil {
-		for _, port := range spec.PublishPorts {
-			if port == "" {
-				continue
-			}
-			portCmd := exec.CommandContext(runCtx, "sbx", "ports", name, "--publish", port)
-			portCmd.Stdout = s.stdout
-			portCmd.Stderr = s.stderr
-			portCmd.Env = os.Environ()
-			if portErr := portCmd.Run(); portErr != nil {
-				err = fmt.Errorf("publish docker sandbox port %q: %w", port, portErr)
-				break
-			}
-		}
-	}
-	if err == nil {
 		execCmd := exec.CommandContext(runCtx, "sbx", buildSBXExecArgs(name, spec)...)
 		execCmd.Stdout = s.stdout
 		execCmd.Stderr = s.stderr
@@ -89,6 +74,11 @@ func buildSBXCreateArgs(name string, spec Spec) []string {
 	args := []string{"create", "--name", name}
 	if spec.Template != "" {
 		args = append(args, "--template", spec.Template)
+	}
+	for _, port := range spec.PublishPorts {
+		if port != "" {
+			args = append(args, "--publish", port)
+		}
 	}
 	return append(args, sbxOpenCodeAgent, spec.WorkspacePath)
 }
@@ -120,11 +110,7 @@ func (s *SBX) CreateSession(ctx context.Context, spec SessionSpec) error {
 	if agent == "" {
 		agent = sbxOpenCodeAgent
 	}
-	args := []string{"create", "--name", name}
-	if spec.Template != "" {
-		args = append(args, "--template", spec.Template)
-	}
-	args = append(args, agent, spec.WorkspacePath)
+	args := buildSBXSessionCreateArgs(name, spec, agent)
 	cmd := exec.CommandContext(ctx, "sbx", args...)
 	cmd.Env = os.Environ()
 	output, err := cmd.CombinedOutput()
@@ -134,12 +120,20 @@ func (s *SBX) CreateSession(ctx context.Context, spec SessionSpec) error {
 	if err != nil {
 		return fmt.Errorf("create docker sandbox: %w: %s", err, strings.TrimSpace(string(output)))
 	}
+	return nil
+}
+
+func buildSBXSessionCreateArgs(name string, spec SessionSpec, agent string) []string {
+	args := []string{"create", "--name", name}
+	if spec.Template != "" {
+		args = append(args, "--template", spec.Template)
+	}
 	for _, port := range spec.PublishPorts {
-		if err := s.PublishPort(ctx, name, port); err != nil {
-			return err
+		if port != "" {
+			args = append(args, "--publish", port)
 		}
 	}
-	return nil
+	return append(args, agent, spec.WorkspacePath)
 }
 
 func (s *SBX) PublishPort(ctx context.Context, name string, port string) error {

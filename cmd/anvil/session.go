@@ -54,9 +54,11 @@ func createSession(ctx context.Context, req server.CreateSessionRequest, id stri
 	}()
 	repositoryPath := workspace.RepositoryPath(workspacePath)
 	logger.Info("cloning session repository", "repo", gitpkg.RedactURL(req.RepositoryURL), "workspace", workspacePath)
+	cloneStarted := time.Now()
 	if err := gitClient.Clone(ctx, req.RepositoryURL, repositoryPath); err != nil {
 		return nil, fmt.Errorf("clone repository: %w", err)
 	}
+	logger.Info("session repository cloned", "duration", time.Since(cloneStarted))
 	if err := workspace.EnsureAgentInstructions(repositoryPath); err != nil {
 		return nil, fmt.Errorf("prepare agent instructions: %w", err)
 	}
@@ -96,10 +98,13 @@ func createSession(ctx context.Context, req server.CreateSessionRequest, id stri
 		return newSession("failed"), err
 	}
 	sbx := sandbox.NewSBX(os.Stdout, os.Stderr)
+	sandboxStarted := time.Now()
 	if err := sbx.CreateSession(ctx, sandbox.SessionSpec{ID: id, Agent: agent, Template: sessionTemplate(req.Template, agent), WorkspacePath: repositoryPath, PublishPorts: ports}); err != nil {
 		return failedSession(err)
 	}
+	logger.Info("docker sandbox created", "duration", time.Since(sandboxStarted))
 	if mode == "opencode-web" {
+		openCodeStarted := time.Now()
 		if err := sbx.StartOpenCodeServerWithDebug(ctx, id, repositoryPath, model, defaultSessionSmallModel(), "4096", req.DebugEnabled); err != nil {
 			return failedSession(err)
 		}
@@ -116,6 +121,7 @@ func createSession(ctx context.Context, req server.CreateSessionRequest, id stri
 		if err := sbx.WaitForOpenCodeServer(ctx, webURL); err != nil {
 			return failedSession(fmt.Errorf("wait for opencode web: %w", err))
 		}
+		logger.Info("opencode web ready", "duration", time.Since(openCodeStarted))
 	}
 	cleanupWorkspace = false
 	return newSession("running"), nil
