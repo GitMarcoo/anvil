@@ -439,6 +439,37 @@ func TestCreatingMainSessionReplacesExistingRepositoryMain(t *testing.T) {
 	}
 }
 
+func TestCreateSessionPreservesMainChoiceWhenStartupFails(t *testing.T) {
+	srv := NewWithSessions(nil,
+		func(_ context.Context, _ CreateSessionRequest, id string, _ *slog.Logger) (*Session, error) {
+			return &Session{ID: id, WorkspacePath: "/work/" + id}, errors.New("port lookup timed out")
+		}, nil, slog.Default())
+	response := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/sessions", strings.NewReader(`{"repo":"ssh://git@example.com/team/repo.git","mode":"opencode-web","isMain":true}`)))
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("create status = %d, body = %s", response.Code, response.Body.String())
+	}
+	var accepted Session
+	if err := json.Unmarshal(response.Body.Bytes(), &accepted); err != nil {
+		t.Fatal(err)
+	}
+	if !accepted.IsMain {
+		t.Fatal("accepted session lost requested Main flag")
+	}
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		current := srv.sessionSnapshot(accepted.ID)
+		if current.Status == "failed" {
+			if !current.IsMain {
+				t.Fatal("failed session lost Main flag needed for restart")
+			}
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("session did not finish failing")
+}
+
 func TestDeletingWhileSessionCreatesCleansLateWorkspace(t *testing.T) {
 	creating := make(chan struct{})
 	releaseCreate := make(chan struct{})
