@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -106,6 +107,42 @@ func TestParsePublishedHostPortTableFormat(t *testing.T) {
 	got := parsePublishedHostPort(output, "4096")
 	if got != "32768" {
 		t.Fatalf("port = %q, want 32768", got)
+	}
+}
+
+func TestParsePublishedHostPortIPv4TableFormat(t *testing.T) {
+	output := "HOST IP     HOST PORT   SANDBOX PORT   PROTOCOL\n127.0.0.1   32780       4096           tcp4\n"
+	if got := parsePublishedHostPort(output, "4096"); got != "32780" {
+		t.Fatalf("port = %q, want 32780", got)
+	}
+}
+
+func TestWaitForPublishedHostPortAllowsSlowCLI(t *testing.T) {
+	binDir := t.TempDir()
+	script := "#!/bin/sh\nsleep 4\necho '127.0.0.1 32780 4096 tcp4'\n"
+	if err := os.WriteFile(filepath.Join(binDir, "sbx"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	port, err := NewSBX(io.Discard, io.Discard).WaitForPublishedHostPort(ctx, "session-1", "4096")
+	if err != nil || port != "32780" {
+		t.Fatalf("port = %q, error = %v; want 32780", port, err)
+	}
+}
+
+func TestWaitForPublishedHostPortHonorsCallerDeadline(t *testing.T) {
+	binDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(binDir, "sbx"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	_, err := NewSBX(io.Discard, io.Discard).WaitForPublishedHostPort(ctx, "session-1", "4096")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("error = %v, want deadline exceeded", err)
 	}
 }
 

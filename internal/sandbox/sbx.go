@@ -22,7 +22,7 @@ const sbxOpenCodeAgent = "opencode"
 
 const VSCodePort = "13337"
 
-const publishedPortWait = 20 * time.Second
+const publishedPortWait = 60 * time.Second
 const publishedPortPollInterval = 500 * time.Millisecond
 
 type SBX struct {
@@ -391,6 +391,7 @@ func (s *SBX) PublishedHostPort(ctx context.Context, id string, sandboxPort stri
 		sandboxPort = "4096"
 	}
 	cmd := exec.CommandContext(ctx, "sbx", "ports", Name(id))
+	cmd.WaitDelay = time.Second
 	cmd.Env = os.Environ()
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -400,16 +401,17 @@ func (s *SBX) PublishedHostPort(ctx context.Context, id string, sandboxPort stri
 }
 
 func (s *SBX) WaitForPublishedHostPort(ctx context.Context, id string, sandboxPort string) (string, error) {
-	deadline := time.NewTimer(publishedPortWait)
-	defer deadline.Stop()
+	// The CLI can spend several seconds waiting for its Docker authentication
+	// lock even for a read-only query. Bound the whole operation, not each query:
+	// repeatedly killing the CLI after three seconds prevents it making progress.
+	ctx, cancel := context.WithTimeout(ctx, publishedPortWait)
+	defer cancel()
 	ticker := time.NewTicker(publishedPortPollInterval)
 	defer ticker.Stop()
 
 	var lastErr error
 	for {
-		queryCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		hostPort, err := s.PublishedHostPort(queryCtx, id, sandboxPort)
-		cancel()
+		hostPort, err := s.PublishedHostPort(ctx, id, sandboxPort)
 		if err == nil && hostPort != "" {
 			return hostPort, nil
 		}
@@ -419,12 +421,10 @@ func (s *SBX) WaitForPublishedHostPort(ctx context.Context, id string, sandboxPo
 
 		select {
 		case <-ctx.Done():
-			return "", ctx.Err()
-		case <-deadline.C:
 			if lastErr != nil {
-				return "", fmt.Errorf("wait for published port %s: %w", sandboxPort, lastErr)
+				return "", fmt.Errorf("wait for published port %s: %w (last query: %v)", sandboxPort, ctx.Err(), lastErr)
 			}
-			return "", fmt.Errorf("wait for published port %s: no published port after %s", sandboxPort, publishedPortWait)
+			return "", fmt.Errorf("wait for published port %s: %w", sandboxPort, ctx.Err())
 		case <-ticker.C:
 		}
 	}
@@ -503,7 +503,7 @@ func parsePublishedHostPort(output string, sandboxPort string) string {
 	}
 	for _, line := range strings.Split(output, "\n") {
 		fields := strings.Fields(line)
-		if len(fields) == 4 && fields[0] == "127.0.0.1" && fields[2] == sandboxPort && fields[3] == "tcp" {
+		if len(fields) == 4 && fields[0] == "127.0.0.1" && fields[2] == sandboxPort && (fields[3] == "tcp" || fields[3] == "tcp4") {
 			return fields[1]
 		}
 	}
