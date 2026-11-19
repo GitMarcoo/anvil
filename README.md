@@ -163,6 +163,19 @@ The dashboard lets you choose `Agent chat` or an `Agent terminal`. Terminal sess
 
 The workspace also includes a VS Code web editor. Select **Editor** and open it in a full-size browser tab; editor, agent, and terminal changes share the same session files. The editor starts on demand and displays a startup screen while it connects. The first launch downloads a pinned code-server release into the workspace's `.git/anvil-vscode` directory; the sandbox needs `curl` or `wget`, `tar`, and outbound access to GitHub Releases. Editor preferences and extensions are kept with that workspace.
 
+## System Monitoring
+
+The dashboard's **System** screen shows live CPU, available memory, swap, workspace filesystem capacity, and all sandboxes visible to the Anvil service account. Sandboxes are matched to Anvil sessions/tasks; unrelated sandboxes are labeled **Not managed by Anvil**. The inventory is read-only, with no stop/delete/cleanup actions.
+
+- `GET /system` returns a shared snapshot cached for 15 seconds. The screen refreshes while open and visible. If the sandbox CLI fails, host metrics remain available and the last successful inventory is explicitly marked stale.
+- `POST /system/diagnose` runs `sbx diagnose --output json` on demand, with a 30-second timeout and 15-second cooldown. Only a sanitized completion summary and recognized status counts are returned; raw logs/environment are omitted. Diagnostics are never automatically uploaded to Docker.
+- Optional `ANVIL_GRAFANA_URL=https://grafana.example.com/d/host` adds an **Open Grafana** link. Only HTTP(S) URLs without embedded credentials are accepted.
+- Disk capacity is sampled at `ANVIL_WORKSPACE_ROOT`, or the OS temporary directory when unset. Set this to the workspace filesystem you want to monitor. Metrics describe the machine running Anvil, not individual sandbox VMs or a remote daemon host.
+
+For historical resource graphs and alerts, keep using Grafana with Prometheus/node_exporter (or your existing host collector). Monitor the sandbox host and, when relevant, its hypervisor separately. Ordinary Docker container metrics must not be assumed to include Docker Sandbox microVMs. Per-sandbox CPU/RAM metrics are not currently exposed by this screen.
+
+These endpoints inherit Anvil's existing **unauthenticated API** access model and reveal host capacity and workspace paths. Keep Anvil on a trusted network or behind an authenticated reverse proxy. Anvil must run with access to the appropriate `sbx` service account; use `sbx tui` directly on the host for Docker's terminal dashboard.
+
 ## CLI Flags
 
 - `--repo`: required HTTPS Git clone URL.
@@ -195,6 +208,8 @@ Configuration precedence is CLI flags, then environment variables, then defaults
 - `ANVIL_TEMPLATE`: default Docker Sandboxes template image.
 - `ANVIL_TIMEOUT`: default timeout, such as `45m`.
 - `ANVIL_WORKSPACE_ROOT`: default workspace parent directory.
+- `ANVIL_SANDBOX_MEMORY`: optional memory cap per sandbox, such as `2560m`. Docker Sandboxes defaults to half of the host's memory per sandbox, so on a small host two sessions can exhaust RAM.
+- `ANVIL_SANDBOX_CPUS`: optional CPU count per sandbox. Docker Sandboxes defaults to all host CPUs.
 - `ANVIL_DB_PATH`: SQLite database path for persistent Anvil state.
 - `ANVIL_AUTHOR_NAME`: default commit author name.
 - `ANVIL_AUTHOR_EMAIL`: default commit author email.

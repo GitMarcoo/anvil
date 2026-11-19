@@ -12,6 +12,7 @@ import (
 
 	"anvil/internal/config"
 	gitpkg "anvil/internal/git"
+	"anvil/internal/sandbox"
 )
 
 type Executor func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error
@@ -52,6 +53,12 @@ type Server struct {
 	taskWebhookSecret string
 	logger            *slog.Logger
 	uiDir             string
+	systemMu          sync.Mutex
+	diagnoseMu        sync.Mutex
+	systemCache       *systemSnapshot
+	systemCommand     sandbox.CommandRunner
+	systemHost        func(context.Context) hostStats
+	lastDiagnose      time.Time
 
 	mu                  sync.RWMutex
 	editorMu            sync.Mutex

@@ -99,7 +99,8 @@ func createSession(ctx context.Context, req server.CreateSessionRequest, id stri
 	}
 	sbx := sandbox.NewSBX(os.Stdout, os.Stderr)
 	sandboxStarted := time.Now()
-	if err := sbx.CreateSession(ctx, sandbox.SessionSpec{ID: id, Agent: agent, Template: sessionTemplate(req.Template, agent), WorkspacePath: repositoryPath, PublishPorts: ports}); err != nil {
+	hostPorts, err := sbx.CreateSession(ctx, sandbox.SessionSpec{ID: id, Agent: agent, Template: sessionTemplate(req.Template, agent), WorkspacePath: repositoryPath, PublishPorts: ports})
+	if err != nil {
 		return failedSession(err)
 	}
 	logger.Info("docker sandbox created", "duration", time.Since(sandboxStarted))
@@ -108,9 +109,12 @@ func createSession(ctx context.Context, req server.CreateSessionRequest, id stri
 		if err := sbx.StartOpenCodeServerWithDebug(ctx, id, repositoryPath, model, defaultSessionSmallModel(), "4096", req.DebugEnabled); err != nil {
 			return failedSession(err)
 		}
-		hostPort, err := sbx.WaitForPublishedHostPort(ctx, id, "4096")
-		if err != nil {
-			return failedSession(fmt.Errorf("opencode web port: %w", err))
+		hostPort := hostPorts["4096"]
+		if hostPort == "" {
+			hostPort, err = sbx.WaitForPublishedHostPort(ctx, id, "4096")
+			if err != nil {
+				return failedSession(fmt.Errorf("opencode web port: %w", err))
+			}
 		}
 		webURL = "http://localhost:" + hostPort
 		if err := sbx.WaitForOpenCodeServer(ctx, webURL); err != nil {
@@ -120,6 +124,43 @@ func createSession(ctx context.Context, req server.CreateSessionRequest, id stri
 	}
 	cleanupWorkspace = false
 	return newSession("running"), nil
+}
+
+// warmUpAndCleanUp starts the sbx daemon early, so the first session after an
+// Anvil restart does not pay its cold start, and then finishes session deletions
+// that were interrupted (for example by a crash). Cleanups run one at a time so
+// they never compete with new sessions for memory.
+func warmUpAndCleanUp(ctx context.Context, deleted []*server.Session, logger *slog.Logger) {
+	names, err := sandbox.ListSandboxNames(ctx)
+	if err != nil {
+		logger.Warn("warm up sandbox daemon", "error", err)
+	}
+	existing := map[string]bool{}
+	for _, name := range names {
+		existing[name] = true
+	}
+	for _, session := range deleted {
+		if session.WorkspacePath == "" {
+			continue
+		}
+		workspaceDir := filepath.Dir(session.WorkspacePath)
+		if filepath.Base(workspaceDir) != "anvil-"+session.ID {
+			continue
+		}
+		if _, statErr := os.Stat(workspaceDir); statErr != nil {
+			continue
+		}
+		sessionLogger := logger.With("session_id", session.ID)
+		if err == nil && !existing[sandbox.Name(session.ID)] {
+			if removeErr := os.RemoveAll(workspaceDir); removeErr != nil {
+				sessionLogger.Warn("finish deleted session cleanup", "error", removeErr)
+			}
+			continue
+		}
+		if removeErr := removeSession(ctx, session, sessionLogger); removeErr != nil {
+			sessionLogger.Warn("finish deleted session cleanup", "error", removeErr)
+		}
+	}
 }
 
 func removeSession(ctx context.Context, session *server.Session, logger *slog.Logger) error {
@@ -158,12 +199,15 @@ func startSessionEditor(ctx context.Context, session *server.Session) error {
 	}
 	hostPort, err := sbx.PublishedHostPort(ctx, session.ID, sandbox.VSCodePort)
 	if err != nil || hostPort == "" {
-		if err := sbx.PublishPort(ctx, sandboxName, sandbox.VSCodePort); err != nil {
+		hostPort, err = sbx.PublishPort(ctx, sandboxName, sandbox.VSCodePort)
+		if err != nil {
 			return fmt.Errorf("publish editor port: %w", err)
 		}
-		hostPort, err = sbx.WaitForPublishedHostPort(ctx, session.ID, sandbox.VSCodePort)
-		if err != nil {
-			return fmt.Errorf("resolve editor port: %w", err)
+		if hostPort == "" {
+			hostPort, err = sbx.WaitForPublishedHostPort(ctx, session.ID, sandbox.VSCodePort)
+			if err != nil {
+				return fmt.Errorf("resolve editor port: %w", err)
+			}
 		}
 	}
 	if hostPort == "" {
@@ -229,21 +273,26 @@ func restoreOpenCodeWebSession(ctx context.Context, srv *server.Server, session 
 	sbx := sandbox.NewSBX(os.Stdout, os.Stderr)
 	var hostPort string
 	var err error
-	recreateAttempted := false
-	if session.Status == "failed" {
-		err = recreateOpenCodeWebSandbox(ctx, sbx, session)
-		recreateAttempted = true
+	recreate := func(removeFirst bool) {
+		var hostPorts map[string]string
+		hostPorts, err = recreateOpenCodeWebSandbox(ctx, sbx, session, removeFirst)
+		if err == nil {
+			hostPort, err = restoreOpenCodeWebRuntime(ctx, sbx, session, hostPorts["4096"])
+		}
 	}
-	if err == nil {
-		hostPort, err = restoreOpenCodeWebRuntime(ctx, sbx, session)
-	}
-	if err != nil && !recreateAttempted && isMissingSandboxRuntime(err) {
-		logger.Warn("restore opencode web runtime missing; recreating sandbox", "error", err)
-		recreateAttempted = true
-		if recreateErr := recreateOpenCodeWebSandbox(ctx, sbx, session); recreateErr != nil {
-			err = recreateErr
-		} else {
-			hostPort, err = restoreOpenCodeWebRuntime(ctx, sbx, session)
+	// A user stop (status "stopped" without an error) removes the sandbox, and a
+	// failed session gets a clean one, so create it directly: this skips sbx
+	// queries that would only report it missing, and each sbx call costs seconds
+	// on a small host. Sessions stopped by an Anvil restart may still have a
+	// sandbox, so they look it up first.
+	removedByStop := session.Status == "stopped" && session.Error == ""
+	if removedByStop || session.Status == "failed" {
+		recreate(session.Status == "failed")
+	} else {
+		hostPort, err = restoreOpenCodeWebRuntime(ctx, sbx, session, "")
+		if err != nil && isMissingSandboxRuntime(err) {
+			logger.Warn("restore opencode web runtime missing; recreating sandbox", "error", err)
+			recreate(true)
 		}
 	}
 	if err != nil {
@@ -306,7 +355,7 @@ func restoreTerminalSession(ctx context.Context, srv *server.Server, session *se
 	if session.Sandbox != nil {
 		ports = session.Sandbox.PublishedPorts
 	}
-	if err := sbx.CreateSession(ctx, sandbox.SessionSpec{ID: session.ID, Agent: session.Agent, Template: sessionTemplate(os.Getenv("ANVIL_TEMPLATE"), session.Agent), WorkspacePath: session.WorkspacePath, PublishPorts: ports}); err != nil {
+	if _, err := sbx.CreateSession(ctx, sandbox.SessionSpec{ID: session.ID, Agent: session.Agent, Template: sessionTemplate(os.Getenv("ANVIL_TEMPLATE"), session.Agent), WorkspacePath: session.WorkspacePath, PublishPorts: ports}); err != nil {
 		logger.Warn("restore terminal", "error", err)
 		deleted := false
 		srv.UpdateSession(session.ID, func(current *server.Session) {
@@ -340,28 +389,57 @@ func restoreTerminalSession(ctx context.Context, srv *server.Server, session *se
 	}
 }
 
-func recreateOpenCodeWebSandbox(ctx context.Context, sbx *sandbox.SBX, session *server.Session) error {
-	if err := sbx.Remove(ctx, session.ID); err != nil && !isMissingSandboxRuntime(err) {
-		return fmt.Errorf("remove sandbox before recreate: %w", err)
+// recreateOpenCodeWebSandbox creates a fresh sandbox for the session and returns
+// the host ports sbx reported. Without removeFirst it only removes an existing
+// sandbox when creation fails, which saves an sbx call in the common case.
+func recreateOpenCodeWebSandbox(ctx context.Context, sbx *sandbox.SBX, session *server.Session, removeFirst bool) (map[string]string, error) {
+	remove := func() error {
+		if err := sbx.Remove(ctx, session.ID); err != nil && !isMissingSandboxRuntime(err) {
+			return fmt.Errorf("remove sandbox before recreate: %w", err)
+		}
+		return nil
 	}
-	if err := sbx.CreateSession(ctx, sandbox.SessionSpec{ID: session.ID, Agent: "opencode", Template: sessionTemplate(os.Getenv("ANVIL_TEMPLATE"), "opencode"), WorkspacePath: session.WorkspacePath, PublishPorts: sessionPublishedPorts(session)}); err != nil {
-		return fmt.Errorf("recreate sandbox: %w", err)
+	if removeFirst {
+		if err := remove(); err != nil {
+			return nil, err
+		}
 	}
-	return nil
+	spec := sandbox.SessionSpec{ID: session.ID, Agent: "opencode", Template: sessionTemplate(os.Getenv("ANVIL_TEMPLATE"), "opencode"), WorkspacePath: session.WorkspacePath, PublishPorts: sessionPublishedPorts(session)}
+	hostPorts, err := sbx.CreateSession(ctx, spec)
+	if err != nil && !removeFirst {
+		// A sandbox with this name may survive from an older Anvil or a crash; replace it once.
+		if removeErr := remove(); removeErr != nil {
+			return nil, fmt.Errorf("recreate sandbox: %w", err)
+		}
+		hostPorts, err = sbx.CreateSession(ctx, spec)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("recreate sandbox: %w", err)
+	}
+	return hostPorts, nil
 }
 
-func restoreOpenCodeWebRuntime(ctx context.Context, sbx *sandbox.SBX, session *server.Session) (string, error) {
-	hostPort, err := sbx.PublishedHostPort(ctx, session.ID, "4096")
-	if err != nil {
-		return "", fmt.Errorf("published port: %w", err)
-	}
+// restoreOpenCodeWebRuntime starts OpenCode in an existing sandbox. knownHostPort
+// skips the port lookup when the caller already learned it from sbx create.
+func restoreOpenCodeWebRuntime(ctx context.Context, sbx *sandbox.SBX, session *server.Session, knownHostPort string) (string, error) {
+	hostPort := knownHostPort
 	if hostPort == "" {
-		if err := sbx.PublishPort(ctx, sandbox.Name(session.ID), "4096"); err != nil {
-			return "", fmt.Errorf("publish port: %w", err)
-		}
-		hostPort, err = sbx.WaitForPublishedHostPort(ctx, session.ID, "4096")
+		var err error
+		hostPort, err = sbx.PublishedHostPort(ctx, session.ID, "4096")
 		if err != nil {
 			return "", fmt.Errorf("published port: %w", err)
+		}
+		if hostPort == "" {
+			hostPort, err = sbx.PublishPort(ctx, sandbox.Name(session.ID), "4096")
+			if err != nil {
+				return "", fmt.Errorf("publish port: %w", err)
+			}
+		}
+		if hostPort == "" {
+			hostPort, err = sbx.WaitForPublishedHostPort(ctx, session.ID, "4096")
+			if err != nil {
+				return "", fmt.Errorf("published port: %w", err)
+			}
 		}
 	}
 	if hostPort == "" {

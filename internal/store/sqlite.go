@@ -241,6 +241,25 @@ func (s *SQLite) LoadSessions(ctx context.Context) ([]*server.Session, error) {
 	return sessions, nil
 }
 
+// DeletedSessionWorkspaces returns deleted sessions that still record a
+// workspace, so cleanups interrupted by a crash or restart can be finished.
+func (s *SQLite) DeletedSessionWorkspaces(ctx context.Context) ([]*server.Session, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, workspace_path, sandbox_name FROM sessions WHERE status = 'deleted' AND workspace_path != ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var sessions []*server.Session
+	for rows.Next() {
+		session := &server.Session{Status: "deleted", Sandbox: &server.Sandbox{}}
+		if err := rows.Scan(&session.ID, &session.WorkspacePath, &session.Sandbox.Name); err != nil {
+			return nil, err
+		}
+		sessions = append(sessions, session)
+	}
+	return sessions, rows.Err()
+}
+
 func (s *SQLite) SaveSession(ctx context.Context, session *server.Session) error {
 	ports := []string(nil)
 	sandbox := server.Sandbox{}

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -59,10 +60,49 @@ func populateSessionUsage(ctx context.Context, sessions []*Session) {
 	}
 }
 
+// Usage is computed from the full OpenCode message history, which is costly to
+// fetch from inside the sandbox. Every open tab polls it, so share recent results.
+const usageCacheTTL = 20 * time.Second
+
+type usageCacheEntry struct {
+	key       string
+	report    UsageReport
+	expiresAt time.Time
+}
+
+var (
+	usageCacheMu sync.Mutex
+	usageCache   = map[string]usageCacheEntry{}
+)
+
 func sessionUsageReport(ctx context.Context, session *Session) (UsageReport, error) {
 	if session == nil || session.Sandbox == nil || strings.TrimSpace(session.Sandbox.WebURL) == "" {
 		return UsageReport{}, fmt.Errorf("opencode web session not running")
 	}
+	key := session.Sandbox.WebURL + "|" + session.Sandbox.OpenCodeSessionID
+	now := time.Now()
+	usageCacheMu.Lock()
+	for id, entry := range usageCache {
+		if !entry.expiresAt.After(now) {
+			delete(usageCache, id)
+		}
+	}
+	entry, ok := usageCache[session.ID]
+	usageCacheMu.Unlock()
+	if ok && entry.key == key {
+		return entry.report, nil
+	}
+	report, err := fetchSessionUsageReport(ctx, session)
+	if err != nil {
+		return UsageReport{}, err
+	}
+	usageCacheMu.Lock()
+	usageCache[session.ID] = usageCacheEntry{key: key, report: report, expiresAt: now.Add(usageCacheTTL)}
+	usageCacheMu.Unlock()
+	return report, nil
+}
+
+func fetchSessionUsageReport(ctx context.Context, session *Session) (UsageReport, error) {
 	openCodeSessionID := strings.TrimSpace(session.Sandbox.OpenCodeSessionID)
 	if openCodeSessionID == "" {
 		summary, err := latestOpenCodeSessionSummary(ctx, session.Sandbox.WebURL, session.WorkspacePath)

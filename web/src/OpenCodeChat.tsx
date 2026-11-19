@@ -153,9 +153,12 @@ function upsertMessage(messages: MessageEnvelope[], info: OpenCodeMessage): Mess
   return next;
 }
 
-function upsertPart(messages: MessageEnvelope[], part: OpenCodePart): MessageEnvelope[] {
+function upsertPart(messages: MessageEnvelope[], part: OpenCodePart, onMissing?: () => void): MessageEnvelope[] {
   const index = messages.findIndex((message) => message.info.id === part.messageID);
-  if (index < 0) return messages;
+  if (index < 0) {
+    onMissing?.();
+    return messages;
+  }
   const next = [...messages];
   const message = next[index];
   const partIndex = message.parts.findIndex((current) => current.id === part.id);
@@ -163,6 +166,25 @@ function upsertPart(messages: MessageEnvelope[], part: OpenCodePart): MessageEnv
   if (partIndex < 0) parts.push(part);
   else parts[partIndex] = part;
   next[index] = { ...message, parts };
+  return next;
+}
+
+type PartDelta = { sessionID?: string; messageID?: string; partID?: string; field?: string; delta?: string };
+
+// Streaming servers send text as message.part.delta events; append them locally
+// instead of re-downloading the whole conversation for every token.
+function applyPartDelta(messages: MessageEnvelope[], delta: Required<Omit<PartDelta, "sessionID">>, onMissing: () => void): MessageEnvelope[] {
+  const index = messages.findIndex((message) => message.info.id === delta.messageID);
+  const partIndex = index < 0 ? -1 : messages[index].parts.findIndex((part) => part.id === delta.partID);
+  const part = partIndex < 0 ? undefined : messages[index].parts[partIndex] as unknown as Record<string, unknown>;
+  if (!part || (part[delta.field] !== undefined && typeof part[delta.field] !== "string")) {
+    onMissing();
+    return messages;
+  }
+  const next = [...messages];
+  const parts = [...next[index].parts];
+  parts[partIndex] = { ...part, [delta.field]: String(part[delta.field] ?? "") + delta.delta } as unknown as OpenCodePart;
+  next[index] = { ...next[index], parts };
   return next;
 }
 
@@ -465,17 +487,37 @@ export function OpenCodeChat({ session, model, models, onModelChange, onModelsCh
       }
     });
 
+    // Events already carry message and part updates, so a full reload is only
+    // needed when a turn ends, after a reconnect, or when an event refers to
+    // something not loaded yet. Reloading on every streamed part re-downloaded
+    // the whole conversation many times per answer.
     let refreshTimer: number | null = null;
-    const scheduleMessagesRefresh = () => {
+    let refreshMessages = false;
+    let refreshDiffs = false;
+    const scheduleRefresh = (messages: boolean, diffs: boolean) => {
+      refreshMessages ||= messages;
+      refreshDiffs ||= diffs;
       if (refreshTimer !== null) window.clearTimeout(refreshTimer);
       refreshTimer = window.setTimeout(() => {
-        void loadMessages(conversationId);
-        void loadDiffs(conversationId);
+        refreshTimer = null;
+        if (refreshMessages) void loadMessages(conversationId);
+        if (refreshDiffs) void loadDiffs(conversationId);
+        refreshMessages = false;
+        refreshDiffs = false;
       }, 250);
     };
+    const scheduleMessagesRefresh = () => scheduleRefresh(true, false);
+    let reconnecting = false;
     const eventSource = new EventSource(apiURL(base, "/event", directory));
-    eventSource.onopen = () => setConnection("connected");
-    eventSource.onerror = () => setConnection("reconnecting");
+    eventSource.onopen = () => {
+      setConnection("connected");
+      if (reconnecting) scheduleRefresh(true, true);
+      reconnecting = false;
+    };
+    eventSource.onerror = () => {
+      reconnecting = true;
+      setConnection("reconnecting");
+    };
     eventSource.onmessage = (messageEvent) => {
       let event: OpenCodeEvent;
       try {
@@ -486,13 +528,11 @@ export function OpenCodeChat({ session, model, models, onModelChange, onModelsCh
       switch (event.type) {
         case "message.updated":
           if (event.properties.info.sessionID !== conversationId) return;
-           updateMessages(conversationId, (current) => upsertMessage(current, event.properties.info));
-          scheduleMessagesRefresh();
+          updateMessages(conversationId, (current) => upsertMessage(current, event.properties.info));
           break;
         case "message.part.updated":
           if (event.properties.part.sessionID !== conversationId) return;
-           updateMessages(conversationId, (current) => upsertPart(current, event.properties.part));
-          scheduleMessagesRefresh();
+          updateMessages(conversationId, (current) => upsertPart(current, event.properties.part, scheduleMessagesRefresh));
           break;
         case "message.part.removed":
           if (event.properties.sessionID !== conversationId) return;
@@ -512,7 +552,10 @@ export function OpenCodeChat({ session, model, models, onModelChange, onModelsCh
             const isBusy = event.properties.status.type !== "idle";
             setBusy(isBusy);
             setStatusConversationId(conversationId);
-            if (!isBusy) setSending(false);
+            if (!isBusy) {
+              setSending(false);
+              scheduleRefresh(true, true);
+            }
           }
           break;
         case "session.idle":
@@ -520,7 +563,7 @@ export function OpenCodeChat({ session, model, models, onModelChange, onModelsCh
           setBusy(false);
           setSending(false);
           setStatusConversationId(conversationId);
-          scheduleMessagesRefresh();
+          scheduleRefresh(true, true);
           break;
         case "session.error":
           if (event.properties.sessionID && event.properties.sessionID !== conversationId) return;
@@ -537,8 +580,18 @@ export function OpenCodeChat({ session, model, models, onModelChange, onModelsCh
           setServerConversationIds((current) => current.includes(event.properties.info.id) ? current : [event.properties.info.id, ...current]);
           break;
         case "file.edited":
-          scheduleMessagesRefresh();
+          scheduleRefresh(false, true);
           break;
+        default: {
+          const raw = event as unknown as { type: string; properties?: PartDelta };
+          const delta = raw.properties;
+          if (raw.type !== "message.part.delta" || delta?.sessionID !== conversationId) return;
+          const { messageID, partID, field } = delta;
+          if (messageID && partID && field && typeof delta.delta === "string") {
+            const text = delta.delta;
+            updateMessages(conversationId, (current) => applyPartDelta(current, { messageID, partID, field, delta: text }, scheduleMessagesRefresh));
+          }
+        }
       }
     };
     return () => {

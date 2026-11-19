@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"time"
 
 	"anvil/internal/config"
 	gitpkg "anvil/internal/git"
@@ -70,6 +71,15 @@ func newServeCommand() *cobra.Command {
 			srv.SetTaskWebhook(os.Getenv("ANVIL_HERMES_WEBHOOK_URL"), os.Getenv("ANVIL_HERMES_WEBHOOK_SECRET"))
 			srv.SetUIDir(cfg.UIDir)
 			markOpenCodeWebSessionsStoppedOnStartup(srv)
+			deletedSessions, err := sessionStore.DeletedSessionWorkspaces(cmd.Context())
+			if err != nil {
+				logger.Warn("list deleted session workspaces", "error", err)
+			}
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+				defer cancel()
+				warmUpAndCleanUp(ctx, deletedSessions, logger)
+			}()
 			logger.Info("starting api server", "address", cfg.Address)
 			return server.ListenAndServe(cmd.Context(), cfg.Address, srv.Handler())
 		},

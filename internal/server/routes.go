@@ -44,6 +44,8 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc(path, s.proxyOpenCodeFromReferer)
 	}
 	mux.HandleFunc("GET /healthz", s.healthz)
+	mux.HandleFunc("GET /system", s.getSystem)
+	mux.HandleFunc("POST /system/diagnose", s.diagnoseSystem)
 	mux.HandleFunc("GET /config", s.getConfig)
 	mux.HandleFunc("GET /repositories", s.listRepositories)
 	mux.HandleFunc("GET /openapi.json", s.openapi)

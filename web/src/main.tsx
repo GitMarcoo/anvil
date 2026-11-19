@@ -1,11 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Terminal } from "@xterm/xterm";
-import { FitAddon } from "@xterm/addon-fit";
+import type { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { ApiClient } from "./ApiClient";
 import { groupModelOptions, type ModelOption } from "./modelOptions";
 import { OpenCodeChat } from "./OpenCodeChat";
+import { SystemView } from "./SystemView";
 import "./styles.css";
 
 type Sandbox = {
@@ -93,13 +93,25 @@ type RepositoryOption = {
   htmlUrl?: string;
 };
 
-type View = "workspace" | "tasks";
+type View = "workspace" | "tasks" | "system";
 type WorkspaceTab = "preview" | "terminal" | "api" | "editor" | "review";
 
 const previewCandidates = [5173, 3000, 4173, 8080, 8000];
 const modelOptionsStorageKey = "anvil.connectedModelOptions.v1";
 
 type BrowserCache<T> = { cachedAt: number; value: T };
+
+// Polling a hidden tab (often a phone left open) keeps git and sbx busy on the
+// host for nothing, so polls pause while the page is hidden and resume on return.
+function usePageVisible() {
+  const [visible, setVisible] = useState(() => !document.hidden);
+  useEffect(() => {
+    const onChange = () => setVisible(!document.hidden);
+    document.addEventListener("visibilitychange", onChange);
+    return () => document.removeEventListener("visibilitychange", onChange);
+  }, []);
+  return visible;
+}
 
 function readBrowserCache<T>(key: string, maxAgeMs = 24 * 60 * 60 * 1000): T | undefined {
   try {
@@ -128,7 +140,11 @@ function TerminalSurface({ session, shell }: { session: Session; shell: boolean 
   useEffect(() => {
     const element = elementRef.current;
     if (!element) return;
-
+    // xterm is large and only needed once a terminal is shown, so load it on demand.
+    let disposed = false;
+    let cleanup: (() => void) | undefined;
+    void Promise.all([import("@xterm/xterm"), import("@xterm/addon-fit")]).then(([{ Terminal }, { FitAddon }]) => {
+    if (disposed) return;
     const terminal = new Terminal({
       convertEol: true,
       cursorBlink: true,
@@ -175,13 +191,18 @@ function TerminalSurface({ session, shell }: { session: Session; shell: boolean 
     };
     window.addEventListener("resize", onWindowResize);
 
-    return () => {
+    cleanup = () => {
       window.removeEventListener("resize", onWindowResize);
       resizeObserver.disconnect();
       input.dispose();
       socket.close();
       terminalRef.current = null;
       terminal.dispose();
+    };
+    });
+    return () => {
+      disposed = true;
+      cleanup?.();
     };
   }, [session.id, shell]);
 
@@ -214,6 +235,10 @@ function App() {
   });
   const [view, setView] = useState<View>("workspace");
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("preview");
+  const pageVisible = usePageVisible();
+  // Terminal and API tools mount the first time their tab is opened for a session,
+  // then stay mounted to keep their state. A mounted shell runs an sbx process on the host.
+  const [openedTools, setOpenedTools] = useState<Record<string, true>>({});
   const [mobileWorkspacePane, setMobileWorkspacePane] = useState<"chat" | "tools">("chat");
   const [mobileBranchControlsOpen, setMobileBranchControlsOpen] = useState(false);
   const [mobileTopbarExpanded, setMobileTopbarExpanded] = useState(false);
@@ -317,6 +342,7 @@ function App() {
   }, [repo, sessions]);
 
   useEffect(() => {
+    if (!pageVisible) return;
     let cancelled = false;
     let timer: number | undefined;
     const poll = async () => {
@@ -328,9 +354,10 @@ function App() {
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, []);
+  }, [pageVisible]);
 
   useEffect(() => {
+    if (!pageVisible) return;
     let cancelled = false;
     let timer: number | undefined;
     const pollAuxiliary = async () => {
@@ -342,7 +369,7 @@ function App() {
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, []);
+  }, [pageVisible]);
 
   const activeTaskIDs = tasks.filter((task) => task.status === "queued" || task.status === "running").map((task) => task.id).join(",");
   useEffect(() => {
@@ -378,6 +405,9 @@ function App() {
       setPreviewPort(null);
       return;
     }
+    if (!pageVisible) return;
+    // The open Preview tab needs to notice a dev server quickly; elsewhere only its live dot depends on this.
+    const previewPollMs = workspaceTab === "preview" ? 4000 : 15000;
     let cancelled = false;
     let timer: number | undefined;
     const loadPreviewPorts = async () => {
@@ -394,7 +424,7 @@ function App() {
           setPreviewPort(null);
         }
       } finally {
-        if (!cancelled) timer = window.setTimeout(() => void loadPreviewPorts(), 4000);
+        if (!cancelled) timer = window.setTimeout(() => void loadPreviewPorts(), previewPollMs);
       }
     };
     void loadPreviewPorts();
@@ -402,7 +432,18 @@ function App() {
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [activeSession?.id, activeSession?.status, previewScanNonce]);
+  }, [activeSession?.id, activeSession?.status, previewScanNonce, pageVisible, workspaceTab === "preview"]);
+
+  useEffect(() => {
+    setBranchState(null);
+    setBranchError("");
+  }, [activeSession?.id]);
+
+  useEffect(() => {
+    if (!activeSession?.id) return;
+    const key = `${activeSession.id}:${workspaceTab}`;
+    setOpenedTools((current) => current[key] ? current : { ...current, [key]: true });
+  }, [activeSession?.id, workspaceTab]);
 
   useEffect(() => {
     const sessionId = activeSession?.id;
@@ -411,9 +452,8 @@ function App() {
       setBranchError("");
       return;
     }
+    if (!pageVisible) return;
     let cancelled = false;
-    setBranchState(null);
-    setBranchError("");
     const loadBranches = () => {
       void request<GitBranchState>(`/sessions/${sessionId}/branches`).then((state) => {
         if (!cancelled) setBranchState(state);
@@ -422,9 +462,9 @@ function App() {
       });
     };
     loadBranches();
-    const timer = window.setInterval(loadBranches, 15000);
+    const timer = window.setInterval(loadBranches, 30000);
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [activeSession?.id, activeSession?.workspacePath]);
+  }, [activeSession?.id, activeSession?.workspacePath, pageVisible]);
 
   useEffect(() => {
     const sessionId = activeSession?.id;
@@ -433,6 +473,9 @@ function App() {
       setReviewError("");
       return;
     }
+    if (!pageVisible) return;
+    // Each diff runs several git commands; poll fast only while the Review tab is open.
+    const diffPollMs = workspaceTab === "review" ? 10000 : 30000;
     let cancelled = false;
     const loadDiff = async () => {
       setReviewLoading(true);
@@ -446,12 +489,12 @@ function App() {
       }
     };
     void loadDiff();
-    const timer = window.setInterval(() => void loadDiff(), 10000);
+    const timer = window.setInterval(() => void loadDiff(), diffPollMs);
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [activeSession?.id, activeSession?.workspacePath, activeSession?.status]);
+  }, [activeSession?.id, activeSession?.workspacePath, activeSession?.status, pageVisible, workspaceTab === "review"]);
 
   useEffect(() => {
-    if (!activeSession || activeSession.mode !== "opencode-web" || activeSession.status !== "running" || !activeSession.sandbox?.webURL) return;
+    if (!activeSession || activeSession.mode !== "opencode-web" || activeSession.status !== "running" || !activeSession.sandbox?.webURL || !pageVisible) return;
     let cancelled = false;
     let timer: number | undefined;
     const loadUsage = async () => {
@@ -469,7 +512,7 @@ function App() {
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [activeSession?.id, activeSession?.mode, activeSession?.status, activeSession?.sandbox?.webURL]);
+  }, [activeSession?.id, activeSession?.mode, activeSession?.status, activeSession?.sandbox?.webURL, pageVisible]);
 
   async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const headers = new Headers(init.headers);
@@ -923,6 +966,9 @@ function App() {
         </nav>
 
         <div className="sidebar-bottom">
+          <button className={`sidebar-nav-button${view === "system" ? " selected" : ""}`} type="button" onClick={() => { setView("system"); setMobileSessionsOpen(false); }}>
+            <span aria-hidden="true">▥</span> System
+          </button>
           <button className={`sidebar-nav-button${view === "tasks" ? " selected" : ""}`} type="button" onClick={() => setView("tasks")}>
             <span aria-hidden="true">◷</span> Automated tasks <small>{tasks.length}</small>
           </button>
@@ -936,8 +982,8 @@ function App() {
       <section className="main-shell">
         <header className="topbar">
           <div className="topbar-context">
-            <span className="topbar-kicker">{view === "tasks" ? "AUTOMATION" : "WORKSPACE"}</span>
-            <strong>{view === "tasks" ? "Automated tasks" : activeSession?.title || (activeSession ? repositoryName(activeSession.repo) : "Your coding workspace")}</strong>
+            <span className="topbar-kicker">{view === "system" ? "MONITORING" : view === "tasks" ? "AUTOMATION" : "WORKSPACE"}</span>
+            <strong>{view === "system" ? "System health" : view === "tasks" ? "Automated tasks" : activeSession?.title || (activeSession ? repositoryName(activeSession.repo) : "Your coding workspace")}</strong>
             {activeSession && view === "workspace" && <span className={`topbar-status ${activeSession.status}`}><i />{activeSession.status}</span>}
             {activeSession?.model && view === "workspace" && <span className="model-badge" title="Model used by this session">{activeSession.model}</span>}
             {activeSession?.debugEnabled && view === "workspace" && <span className="debug-badge" title="Session commands have ANVIL_JDWP=1">JDWP enabled</span>}
@@ -967,7 +1013,7 @@ function App() {
 
         {message && <div className="toast" role="status"><span>{message}</span><button type="button" aria-label="Dismiss message" onClick={() => setMessage("")}>×</button></div>}
 
-        {view === "tasks" ? (
+        {view === "system" ? <SystemView onSession={(id) => { const session = sessions.find(item => item.id === id); if (session) selectSession(session); }} onTasks={() => setView("tasks")} /> : view === "tasks" ? (
           <section className="tasks-view">
             <div className="page-intro">
               <p className="eyebrow">BACKGROUND RUNS</p>
@@ -1068,7 +1114,7 @@ function App() {
                   <button className={workspaceTab === "terminal" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "terminal"} onClick={() => { setWorkspaceTab("terminal"); setMobileWorkspacePane("tools"); }}><span>›_</span> Terminal</button>
                   <button className={workspaceTab === "api" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "api"} onClick={() => { setWorkspaceTab("api"); setMobileWorkspacePane("tools"); }}><span>⇄</span> API</button>
                   <button className={workspaceTab === "editor" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "editor"} onClick={() => { setWorkspaceTab("editor"); setMobileWorkspacePane("tools"); }}>Editor</button>
-                  <button className={workspaceTab === "review" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "review"} onClick={() => { setWorkspaceTab("review"); setMobileWorkspacePane("tools"); }}>Review{reviewData && (reviewData.branch.modifiedTracked.length + reviewData.branch.addedUntracked.length + reviewData.branch.deleted.length + reviewData.branch.renamed.length > 0) && <i className="tab-live-dot" />}</button>
+                  <button className={workspaceTab === "review" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "review"} onClick={() => { setWorkspaceTab("review"); setMobileWorkspacePane("tools"); }}>Review{reviewData && ((reviewData.branch.modifiedTracked?.length ?? 0) + (reviewData.branch.addedUntracked?.length ?? 0) + (reviewData.branch.deleted?.length ?? 0) + (reviewData.branch.renamed?.length ?? 0) > 0) && <i className="tab-live-dot" />}</button>
                 </div>
                 <div className={`inspector-content${workspaceTab === "preview" ? " is-active" : ""}`} aria-hidden={workspaceTab !== "preview"}>
                   <div className="preview-toolbar">
@@ -1083,19 +1129,19 @@ function App() {
                 </div>
                 <div className={`inspector-content terminal-content${workspaceTab === "terminal" ? " is-active" : ""}`} aria-hidden={workspaceTab !== "terminal"}>
                   <div className="terminal-toolbar"><div><span className="terminal-live-dot" /><strong>Sandbox shell</strong><small>{repositoryName(activeSession.repo) || activeSession.workspacePath || "Workspace"}</small></div><span className="terminal-tools-label">bash</span></div>
-                  {activeSession.status === "running" ? <TerminalSurface key={`${activeSession.id}-shell`} session={activeSession} shell /> : <div className="terminal-unavailable">Start or restart the sandbox to open a shell.</div>}
+                  {activeSession.status === "running" ? (openedTools[`${activeSession.id}:terminal`] ? <TerminalSurface key={`${activeSession.id}-shell`} session={activeSession} shell /> : null) : <div className="terminal-unavailable">Start or restart the sandbox to open a shell.</div>}
                 </div>
                 <div className={`inspector-content api-content${workspaceTab === "api" ? " is-active" : ""}`} aria-hidden={workspaceTab !== "api"}>
-                  <ApiClient key={activeSession.id} sessionId={activeSession.id} ports={previewPorts} port={previewPort} onPortChange={setPreviewPort} />
+                  {openedTools[`${activeSession.id}:api`] && <ApiClient key={activeSession.id} sessionId={activeSession.id} ports={previewPorts} port={previewPort} onPortChange={setPreviewPort} />}
                 </div>
                 <div className={`inspector-content editor-content${workspaceTab === "editor" ? " is-active" : ""}`} aria-hidden={workspaceTab !== "editor"}>
                   <div className="editor-empty"><span className="preview-empty-icon">⌘</span><strong>Open this workspace in VS Code</strong><p>The editor opens in a full-size browser tab and shares this session's files with chat and terminal.</p>{activeSession.status === "running" ? <a className="action-button compact" href={`/sessions/${encodeURIComponent(activeSession.id)}/editor/open`} target="_blank" rel="noreferrer">Open VS Code Web ↗</a> : <p>Start or restart the sandbox before opening the editor.</p>}</div>
                 </div>
                 <div className={`inspector-content review-content${workspaceTab === "review" ? " is-active" : ""}`} aria-hidden={workspaceTab !== "review"}>
                   <div className="review-toolbar"><div><strong>Working tree review</strong><small>{reviewData?.branch.diffStat || (reviewLoading ? "Loading changes…" : "Compared with HEAD")}</small></div><button type="button" onClick={() => { setReviewError(""); if (activeSession.workspacePath) void request<ReviewData>(`/sessions/${encodeURIComponent(activeSession.id)}/diff`).then(setReviewData).catch((error) => setReviewError(error instanceof Error ? error.message : String(error))); }}>Refresh</button></div>
-                  {reviewError ? <div className="review-empty" role="alert">{reviewError}</div> : reviewLoading && !reviewData ? <div className="review-empty">Loading workspace changes…</div> : reviewData && !reviewData.diff && !reviewData.branch.addedUntracked.length && !reviewData.branch.deleted.length && !reviewData.branch.renamed.length ? <div className="review-empty"><strong>No uncommitted changes</strong><span>Changes made in this session will appear here.</span></div> : <>
-                    {!!reviewData?.branch.addedUntracked.length && <div className="review-untracked"><strong>Untracked files</strong>{reviewData.branch.addedUntracked.map((file) => <code key={file}>＋ {file}</code>)}<small>Untracked file contents are not included in the Git diff until staged.</small></div>}
-                    {!!reviewData?.branch.deleted.length && <div className="review-untracked"><strong>Deleted files</strong>{reviewData.branch.deleted.map((file) => <code key={file}>− {file}</code>)}</div>}
+                  {reviewError ? <div className="review-empty" role="alert">{reviewError}</div> : reviewLoading && !reviewData ? <div className="review-empty">Loading workspace changes…</div> : reviewData && !reviewData.diff && !reviewData.branch.addedUntracked?.length && !reviewData.branch.deleted?.length && !reviewData.branch.renamed?.length ? <div className="review-empty"><strong>No uncommitted changes</strong><span>Changes made in this session will appear here.</span></div> : <>
+                    {!!reviewData?.branch.addedUntracked?.length && <div className="review-untracked"><strong>Untracked files</strong>{reviewData.branch.addedUntracked.map((file) => <code key={file}>＋ {file}</code>)}<small>Untracked file contents are not included in the Git diff until staged.</small></div>}
+                    {!!reviewData?.branch.deleted?.length && <div className="review-untracked"><strong>Deleted files</strong>{reviewData.branch.deleted.map((file) => <code key={file}>− {file}</code>)}</div>}
                     {reviewData?.diff ? <pre className="review-diff">{reviewData.diff.split("\n").map((line, index) => <span className={line.startsWith("+") && !line.startsWith("+++") ? "added" : line.startsWith("-") && !line.startsWith("---") ? "removed" : line.startsWith("@@") ? "hunk" : line.startsWith("diff ") || line.startsWith("index ") ? "meta" : ""} key={`${index}-${line}`}>{line}{"\n"}</span>)}</pre> : null}
                   </>}
                 </div>

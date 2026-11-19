@@ -8,8 +8,6 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"os/exec"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,7 +22,9 @@ type previewPortCacheEntry struct {
 	expiresAt time.Time
 }
 
-var sandboxPortMappingPattern = regexp.MustCompile(`127\.0\.0\.1:([0-9]+)->([0-9]+)/tcp`)
+// Published ports only change through Anvil (create, publish, stop), and those
+// paths invalidate the cache, so it can live much longer than the UI poll interval.
+const previewPortCacheTTL = 2 * time.Minute
 
 func (s *Server) listPreviewPorts(w http.ResponseWriter, r *http.Request) {
 	session, ok := s.previewSession(r.PathValue("id"))
@@ -37,7 +37,7 @@ func (s *Server) listPreviewPorts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	hostPorts, err := s.publishedHostPorts(r.Context(), session)
+	hostPorts, err := s.publishedHostPorts(r.Context(), session, "")
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "resolve sandbox ports: "+err.Error())
 		return
@@ -114,7 +114,7 @@ func (s *Server) proxyPreviewWithID(w http.ResponseWriter, r *http.Request, id s
 		writeError(w, http.StatusConflict, "preview session is not running")
 		return
 	}
-	hostPorts, err := s.publishedHostPorts(r.Context(), session)
+	hostPorts, err := s.publishedHostPorts(r.Context(), session, strconv.Itoa(sandboxPort))
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "resolve sandbox ports: "+err.Error())
 		return
@@ -206,29 +206,24 @@ func rewritePreviewRootPaths(body []byte, prefix string) []byte {
 }
 
 func (s *Server) previewSession(id string) (*Session, bool) {
-	s.mu.RLock()
-	session := s.sessions[id]
+	session := s.sessionSnapshot(id)
 	if session == nil || session.Status == "deleted" {
-		s.mu.RUnlock()
 		return nil, false
 	}
-	copy := *session
-	if session.Sandbox != nil {
-		sandboxCopy := *session.Sandbox
-		copy.Sandbox = &sandboxCopy
-	}
-	s.mu.RUnlock()
-	return &copy, true
+	return session, true
 }
 
-func (s *Server) publishedHostPorts(ctx context.Context, session *Session) (map[string]string, error) {
+// publishedHostPorts returns sandbox port -> host port mappings, cached per
+// session. A non-empty wantPort missing from the cache forces a refresh, which
+// covers ports published after the cache was filled (such as the editor).
+func (s *Server) publishedHostPorts(ctx context.Context, session *Session, wantPort string) (map[string]string, error) {
 	if session == nil || session.Sandbox == nil {
 		return nil, fmt.Errorf("sandbox not found")
 	}
 	now := time.Now()
 	s.mu.RLock()
 	cached, ok := s.previewPortCache[session.ID]
-	if ok && cached.expiresAt.After(now) {
+	if ok && cached.expiresAt.After(now) && (wantPort == "" || cached.hostPorts[wantPort] != "") {
 		s.mu.RUnlock()
 		return cached.hostPorts, nil
 	}
@@ -240,33 +235,15 @@ func (s *Server) publishedHostPorts(ctx context.Context, session *Session) (map[
 	}
 	portsCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(portsCtx, "sbx", "ports", name)
-	output, err := cmd.CombinedOutput()
+	output, err := sandbox.RunCLI(portsCtx, "ports", name)
 	if err != nil {
 		return nil, fmt.Errorf("list docker sandbox ports: %w: %s", err, strings.TrimSpace(string(output)))
 	}
-	hostPorts := parseSandboxHostPorts(string(output))
+	hostPorts := sandbox.ParseHostPorts(string(output))
 	s.mu.Lock()
-	s.previewPortCache[session.ID] = previewPortCacheEntry{hostPorts: hostPorts, expiresAt: now.Add(30 * time.Second)}
+	s.previewPortCache[session.ID] = previewPortCacheEntry{hostPorts: hostPorts, expiresAt: now.Add(previewPortCacheTTL)}
 	s.mu.Unlock()
 	return hostPorts, nil
-}
-
-func parseSandboxHostPorts(output string) map[string]string {
-	ports := map[string]string{}
-	for _, match := range sandboxPortMappingPattern.FindAllStringSubmatch(output, -1) {
-		ports[match[2]] = match[1]
-	}
-	for _, line := range strings.Split(output, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) >= 4 && (fields[0] == "127.0.0.1" || fields[0] == "localhost") && fields[len(fields)-1] == "tcp" {
-			hostPort, sandboxPort := fields[1], fields[2]
-			if validPort(hostPort) && validPort(sandboxPort) {
-				ports[sandboxPort] = hostPort
-			}
-		}
-	}
-	return ports
 }
 
 func sandboxPorts(specs []string) []int {

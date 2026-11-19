@@ -380,7 +380,8 @@ func RedactToken(value, token string) string {
 }
 
 func parsePorcelainStatus(status string) ChangeSummary {
-	summary := ChangeSummary{}
+	// Empty slices, not nil, so a clean workspace encodes as [] rather than null for API clients.
+	summary := ChangeSummary{ModifiedTracked: []string{}, AddedUntracked: []string{}, Deleted: []string{}, Renamed: []Rename{}}
 	seenModified := map[string]bool{}
 	seenUntracked := map[string]bool{}
 	seenDeleted := map[string]bool{}

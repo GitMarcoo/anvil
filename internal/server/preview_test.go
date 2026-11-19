@@ -14,17 +14,6 @@ import (
 	"anvil/internal/sandbox"
 )
 
-func TestParseSandboxHostPorts(t *testing.T) {
-	output := `127.0.0.1:32768->4096/tcp
-HOST IP     HOST PORT   SANDBOX PORT   PROTOCOL
-127.0.0.1   32769       5173           tcp
-`
-	want := map[string]string{"4096": "32768", "5173": "32769"}
-	if got := parseSandboxHostPorts(output); !reflect.DeepEqual(got, want) {
-		t.Fatalf("ports = %#v, want %#v", got, want)
-	}
-}
-
 func TestSandboxPortsReadSandboxSideOfMapping(t *testing.T) {
 	specs := []string{"3000", "127.0.0.1:8080:5173", "3000", "bad", "70000"}
 	want := []int{3000, 5173}

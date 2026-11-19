@@ -25,18 +25,7 @@ func (s *Server) publishSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	s.mu.RLock()
-	storedSession := s.sessions[id]
-	var session *Session
-	if storedSession != nil {
-		copy := *storedSession
-		if storedSession.Sandbox != nil {
-			sandboxCopy := *storedSession.Sandbox
-			copy.Sandbox = &sandboxCopy
-		}
-		session = &copy
-	}
-	s.mu.RUnlock()
+	session := s.sessionSnapshot(id)
 	if session == nil {
 		writeError(w, http.StatusNotFound, "session not found")
 		return
@@ -86,18 +75,7 @@ func (s *Server) stopSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	s.mu.RLock()
-	storedSession := s.sessions[id]
-	var session *Session
-	if storedSession != nil {
-		copy := *storedSession
-		if storedSession.Sandbox != nil {
-			sandboxCopy := *storedSession.Sandbox
-			copy.Sandbox = &sandboxCopy
-		}
-		session = &copy
-	}
-	s.mu.RUnlock()
+	session := s.sessionSnapshot(id)
 	if session == nil {
 		writeError(w, http.StatusNotFound, "session not found")
 		return
@@ -139,18 +117,7 @@ func (s *Server) restartSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	s.mu.RLock()
-	storedSession := s.sessions[id]
-	var session *Session
-	if storedSession != nil {
-		copy := *storedSession
-		if storedSession.Sandbox != nil {
-			sandboxCopy := *storedSession.Sandbox
-			copy.Sandbox = &sandboxCopy
-		}
-		session = &copy
-	}
-	s.mu.RUnlock()
+	session := s.sessionSnapshot(id)
 	if session == nil {
 		writeError(w, http.StatusNotFound, "session not found")
 		return
@@ -198,15 +165,9 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	sessions := make([]*Session, 0, len(s.sessions))
 	for _, session := range s.sessions {
-		if session.Status == "deleted" {
-			continue
+		if session.Status != "deleted" {
+			sessions = append(sessions, cloneSession(session))
 		}
-		copy := *session
-		if session.Sandbox != nil {
-			sandbox := *session.Sandbox
-			copy.Sandbox = &sandbox
-		}
-		sessions = append(sessions, &copy)
 	}
 	s.mu.RUnlock()
 	for _, session := range sessions {
@@ -421,9 +382,13 @@ func (s *Server) updateSession(id string, fn func(*Session)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if session := s.sessions[id]; session != nil {
+		before := sandboxRuntimeKey(session)
 		fn(session)
 		s.unmarkOtherMainSessionsLocked(session)
-		delete(s.previewPortCache, id)
+		// Port lookups cost an sbx call, so only drop them when the sandbox changed.
+		if sandboxRuntimeKey(session) != before {
+			delete(s.previewPortCache, id)
+		}
 		if session.Status == "deleted" {
 			delete(s.titleRefreshAfter, id)
 		}
@@ -431,16 +396,18 @@ func (s *Server) updateSession(id string, fn func(*Session)) {
 	}
 }
 
+func sandboxRuntimeKey(session *Session) string {
+	if session.Sandbox == nil {
+		return session.Status
+	}
+	return session.Status + "|" + session.Sandbox.Name + "|" + session.Sandbox.WebURL + "|" + strings.Join(session.Sandbox.PublishedPorts, ",")
+}
+
 func (s *Server) saveSessionLocked(session *Session) {
 	if s.store == nil || session == nil {
 		return
 	}
-	copy := *session
-	if session.Sandbox != nil {
-		sandbox := *session.Sandbox
-		copy.Sandbox = &sandbox
-	}
-	if err := s.store.SaveSession(context.Background(), &copy); err != nil {
-		s.logger.Warn("save session", "session_id", copy.ID, "error", err)
+	if err := s.store.SaveSession(context.Background(), cloneSession(session)); err != nil {
+		s.logger.Warn("save session", "session_id", session.ID, "error", err)
 	}
 }

@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -24,6 +23,7 @@ const VSCodePort = "13337"
 
 const publishedPortWait = 60 * time.Second
 const publishedPortPollInterval = 500 * time.Millisecond
+const publishedPortMaxPollInterval = 4 * time.Second
 
 type SBX struct {
 	stdout io.Writer
@@ -46,11 +46,7 @@ func (s *SBX) Run(ctx context.Context, spec Spec) error {
 		defer s.remove(name)
 	}
 
-	cmd := exec.CommandContext(runCtx, "sbx", buildSBXCreateArgs(name, spec)...)
-	cmd.Stdout = s.stdout
-	cmd.Stderr = s.stderr
-	cmd.Env = os.Environ()
-	err := cmd.Run()
+	err := s.runCreate(runCtx, name, spec)
 	if err == nil {
 		execCmd := exec.CommandContext(runCtx, "sbx", buildSBXExecArgs(name, spec)...)
 		execCmd.Stdout = s.stdout
@@ -73,8 +69,36 @@ func (s *SBX) Run(ctx context.Context, spec Spec) error {
 	return nil
 }
 
+func (s *SBX) runCreate(ctx context.Context, name string, spec Spec) error {
+	release, err := acquireCLI(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	cmd := exec.CommandContext(ctx, "sbx", buildSBXCreateArgs(name, spec)...)
+	cmd.Stdout = s.stdout
+	cmd.Stderr = s.stderr
+	cmd.Env = os.Environ()
+	return cmd.Run()
+}
+
+// sandboxResourceArgs applies optional host-wide sandbox sizing. sbx defaults to
+// all host CPUs and half the host memory per sandbox, so on a small host two
+// sessions can exhaust RAM; ANVIL_SANDBOX_MEMORY (e.g. 2560m) and
+// ANVIL_SANDBOX_CPUS cap each one.
+func sandboxResourceArgs() []string {
+	var args []string
+	if memory := strings.TrimSpace(os.Getenv("ANVIL_SANDBOX_MEMORY")); memory != "" {
+		args = append(args, "--memory", memory)
+	}
+	if cpus := strings.TrimSpace(os.Getenv("ANVIL_SANDBOX_CPUS")); cpus != "" {
+		args = append(args, "--cpus", cpus)
+	}
+	return args
+}
+
 func buildSBXCreateArgs(name string, spec Spec) []string {
-	args := []string{"create", "--name", name}
+	args := append([]string{"create", "--name", name}, sandboxResourceArgs()...)
 	if spec.Template != "" {
 		args = append(args, "--template", spec.Template)
 	}
@@ -107,27 +131,27 @@ func WithEnv(env []string, name string, value string) []string {
 	return append(updated, entry)
 }
 
-func (s *SBX) CreateSession(ctx context.Context, spec SessionSpec) error {
+// CreateSession creates the sandbox and returns the published host ports
+// (sandbox port -> host port) that sbx reported, so callers can usually skip
+// a separate, slow `sbx ports` query. The map may be incomplete.
+func (s *SBX) CreateSession(ctx context.Context, spec SessionSpec) (map[string]string, error) {
 	name := Name(spec.ID)
 	agent := spec.Agent
 	if agent == "" {
 		agent = sbxOpenCodeAgent
 	}
-	args := buildSBXSessionCreateArgs(name, spec, agent)
-	cmd := exec.CommandContext(ctx, "sbx", args...)
-	cmd.Env = os.Environ()
-	output, err := cmd.CombinedOutput()
+	output, err := RunCLI(ctx, buildSBXSessionCreateArgs(name, spec, agent)...)
 	if len(output) > 0 && s.stdout != nil {
 		_, _ = s.stdout.Write(output)
 	}
 	if err != nil {
-		return fmt.Errorf("create docker sandbox: %w: %s", err, strings.TrimSpace(string(output)))
+		return nil, fmt.Errorf("create docker sandbox: %w: %s", err, strings.TrimSpace(string(output)))
 	}
-	return nil
+	return ParseHostPorts(string(output)), nil
 }
 
 func buildSBXSessionCreateArgs(name string, spec SessionSpec, agent string) []string {
-	args := []string{"create", "--name", name}
+	args := append([]string{"create", "--name", name}, sandboxResourceArgs()...)
 	if spec.Template != "" {
 		args = append(args, "--template", spec.Template)
 	}
@@ -139,20 +163,19 @@ func buildSBXSessionCreateArgs(name string, spec SessionSpec, agent string) []st
 	return append(args, agent, spec.WorkspacePath)
 }
 
-func (s *SBX) PublishPort(ctx context.Context, name string, port string) error {
+// PublishPort publishes a sandbox port and returns the host port sbx reported, or "" if it printed none.
+func (s *SBX) PublishPort(ctx context.Context, name string, port string) (string, error) {
 	if port == "" {
-		return nil
+		return "", nil
 	}
-	cmd := exec.CommandContext(ctx, "sbx", "ports", name, "--publish", port)
-	cmd.Env = os.Environ()
-	output, err := cmd.CombinedOutput()
+	output, err := RunCLI(ctx, "ports", name, "--publish", port)
 	if len(output) > 0 && s.stdout != nil {
 		_, _ = s.stdout.Write(output)
 	}
 	if err != nil {
-		return fmt.Errorf("publish docker sandbox port %q: %w: %s", port, err, strings.TrimSpace(string(output)))
+		return "", fmt.Errorf("publish docker sandbox port %q: %w: %s", port, err, strings.TrimSpace(string(output)))
 	}
-	return nil
+	return ParseHostPorts(string(output))[port], nil
 }
 
 func (s *SBX) StartOpenCodeServer(ctx context.Context, id string, workspacePath string, model string, smallModel string, port string) error {
@@ -390,10 +413,7 @@ func (s *SBX) PublishedHostPort(ctx context.Context, id string, sandboxPort stri
 	if sandboxPort == "" {
 		sandboxPort = "4096"
 	}
-	cmd := exec.CommandContext(ctx, "sbx", "ports", Name(id))
-	cmd.WaitDelay = time.Second
-	cmd.Env = os.Environ()
-	out, err := cmd.CombinedOutput()
+	out, err := RunCLI(ctx, "ports", Name(id))
 	if err != nil {
 		return "", fmt.Errorf("list docker sandbox ports: %w: %s", err, strings.TrimSpace(string(out)))
 	}
@@ -406,9 +426,9 @@ func (s *SBX) WaitForPublishedHostPort(ctx context.Context, id string, sandboxPo
 	// repeatedly killing the CLI after three seconds prevents it making progress.
 	ctx, cancel := context.WithTimeout(ctx, publishedPortWait)
 	defer cancel()
-	ticker := time.NewTicker(publishedPortPollInterval)
-	defer ticker.Stop()
-
+	// Back off between queries: every sbx call is expensive and they contend
+	// for the same lock, so tight polling slows the sandbox it is waiting for.
+	delay := publishedPortPollInterval
 	var lastErr error
 	for {
 		hostPort, err := s.PublishedHostPort(ctx, id, sandboxPort)
@@ -425,8 +445,9 @@ func (s *SBX) WaitForPublishedHostPort(ctx context.Context, id string, sandboxPo
 				return "", fmt.Errorf("wait for published port %s: %w (last query: %v)", sandboxPort, ctx.Err(), lastErr)
 			}
 			return "", fmt.Errorf("wait for published port %s: %w", sandboxPort, ctx.Err())
-		case <-ticker.C:
+		case <-time.After(delay):
 		}
+		delay = min(delay*2, publishedPortMaxPollInterval)
 	}
 }
 
@@ -496,24 +517,11 @@ func waitForOpenCodeWeb(ctx context.Context, client *http.Client, baseURL string
 }
 
 func parsePublishedHostPort(output string, sandboxPort string) string {
-	pattern := regexp.MustCompile(`127\.0\.0\.1:([0-9]+)\s*->\s*` + regexp.QuoteMeta(sandboxPort) + `/tcp(?:[46])?(?:\s|$)`)
-	match := pattern.FindStringSubmatch(output)
-	if len(match) == 2 {
-		return match[1]
-	}
-	for _, line := range strings.Split(output, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 4 && fields[0] == "127.0.0.1" && fields[2] == sandboxPort && (fields[3] == "tcp" || fields[3] == "tcp4") {
-			return fields[1]
-		}
-	}
-	return ""
+	return ParseHostPorts(output)[sandboxPort]
 }
 
 func (s *SBX) Remove(ctx context.Context, id string) error {
-	cmd := exec.CommandContext(ctx, "sbx", "rm", "--force", Name(id))
-	cmd.Env = os.Environ()
-	output, err := cmd.CombinedOutput()
+	output, err := RunCLI(ctx, "rm", "--force", Name(id))
 	if len(output) > 0 && s.stdout != nil {
 		_, _ = s.stdout.Write(output)
 	}
@@ -542,9 +550,8 @@ func buildSBXRunArgs(name string, spec Spec) []string {
 }
 
 func (s *SBX) remove(name string) {
-	cmd := exec.Command("sbx", "rm", "--force", name)
-	cmd.Stdout = s.stdout
-	cmd.Stderr = s.stderr
-	cmd.Env = os.Environ()
-	_ = cmd.Run()
+	output, _ := RunCLI(context.Background(), "rm", "--force", name)
+	if len(output) > 0 && s.stdout != nil {
+		_, _ = s.stdout.Write(output)
+	}
 }

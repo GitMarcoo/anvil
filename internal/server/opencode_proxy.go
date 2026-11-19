@@ -443,15 +443,42 @@ func isOpenCodeRootPath(path string, prefix string) bool {
 	return trimmed == "" || trimmed == "/"
 }
 
-func openCodeProxyTransport() http.RoundTripper {
-	transport, ok := http.DefaultTransport.(*http.Transport)
+// sandboxProxyTransport is shared by every sandbox proxy. Retryable requests
+// (GET, HEAD, OPTIONS) reuse connections, avoiding a new TCP connection through
+// the sandbox port forwarder for each asset and API read; a reused connection
+// that went stale fails with an error retryTransport retries once. Other
+// methods cannot be replayed safely, so they keep using fresh connections.
+var sandboxProxyTransport = newSandboxProxyTransport()
+
+type methodSplitTransport struct {
+	pooled  http.RoundTripper
+	oneShot http.RoundTripper
+}
+
+func (t methodSplitTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if canRetryOpenCodeRequest(req) {
+		return t.pooled.RoundTrip(req)
+	}
+	return t.oneShot.RoundTrip(req)
+}
+
+func newSandboxProxyTransport() http.RoundTripper {
+	base, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
 		return retryTransport{base: http.DefaultTransport}
 	}
-	copy := transport.Clone()
-	copy.DisableKeepAlives = true
-	copy.ForceAttemptHTTP2 = false
-	return retryTransport{base: copy}
+	pooled := base.Clone()
+	pooled.ForceAttemptHTTP2 = false
+	pooled.MaxIdleConnsPerHost = 8
+	pooled.IdleConnTimeout = 10 * time.Second
+	oneShot := base.Clone()
+	oneShot.ForceAttemptHTTP2 = false
+	oneShot.DisableKeepAlives = true
+	return retryTransport{base: methodSplitTransport{pooled: pooled, oneShot: oneShot}}
+}
+
+func openCodeProxyTransport() http.RoundTripper {
+	return sandboxProxyTransport
 }
 
 func canRetryOpenCodeRequest(req *http.Request) bool {
