@@ -122,3 +122,19 @@ func TestTerminalLaunchReattachesToTmuxSession(t *testing.T) {
 		t.Fatalf("tmux config = %q, %v", conf, err)
 	}
 }
+
+func TestTerminalHidesColoredAndSplitRefreshLockWarning(t *testing.T) {
+	if got := stripSBXTerminalNoise("$ \x1b[33mWARN\x1b[0m: docker hub refresh lock held by another process: context deadline exceeded\r\nnext"); got != "$ next" {
+		t.Fatalf("colored warning not stripped: %q", got)
+	}
+	var f sbxNoiseFilter
+	got := f.filter("agent@box:~/repo$ WARN: docker hub ref")
+	got += f.filter("resh lock held by another process: context deadline exceeded\r\nls\r\n")
+	if got != "agent@box:~/repo$ ls\r\n" {
+		t.Fatalf("split warning not stripped: %q", got)
+	}
+	var g sbxNoiseFilter
+	if got := g.filter("Working on it W"); got != "Working on it W" {
+		t.Fatalf("short tail held back: %q", got)
+	}
+}

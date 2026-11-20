@@ -20,6 +20,10 @@ import (
 type previewPortCacheEntry struct {
 	hostPorts map[string]string
 	expiresAt time.Time
+	// complete is true when hostPorts came from a full `sbx ports` query.
+	// Entries started by rememberHostPort only hold the ports learned so far,
+	// so listing every preview port must not trust them.
+	complete bool
 }
 
 // Published ports only change through Anvil (create, publish, restart, stop),
@@ -223,7 +227,7 @@ func (s *Server) publishedHostPorts(ctx context.Context, session *Session, wantP
 	now := time.Now()
 	s.mu.RLock()
 	cached, ok := s.previewPortCache[session.ID]
-	if ok && cached.expiresAt.After(now) && (wantPort == "" || cached.hostPorts[wantPort] != "") {
+	if ok && cached.expiresAt.After(now) && ((wantPort == "" && cached.complete) || (wantPort != "" && cached.hostPorts[wantPort] != "")) {
 		s.mu.RUnlock()
 		return cached.hostPorts, nil
 	}
@@ -240,8 +244,13 @@ func (s *Server) publishedHostPorts(ctx context.Context, session *Session, wantP
 		return nil, fmt.Errorf("list docker sandbox ports: %w: %s", err, strings.TrimSpace(string(output)))
 	}
 	hostPorts := sandbox.ParseHostPorts(string(output))
+	if len(hostPorts) == 0 {
+		// Nothing parsed (sbx noise or a sandbox still starting): don't pin
+		// an empty map for the whole TTL.
+		return hostPorts, nil
+	}
 	s.mu.Lock()
-	s.previewPortCache[session.ID] = previewPortCacheEntry{hostPorts: hostPorts, expiresAt: now.Add(previewPortCacheTTL)}
+	s.previewPortCache[session.ID] = previewPortCacheEntry{hostPorts: hostPorts, expiresAt: now.Add(previewPortCacheTTL), complete: true}
 	s.mu.Unlock()
 	return hostPorts, nil
 }

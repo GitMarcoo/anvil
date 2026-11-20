@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -252,10 +253,11 @@ func claudeStartCommand(instructionsPath string) string {
 
 func (s *Server) pumpTerminal(process *terminalProcess) {
 	buffer := make([]byte, 32*1024)
+	var noise sbxNoiseFilter
 	for {
 		n, err := process.pty.Read(buffer)
 		if n > 0 {
-			if data := stripSBXTerminalNoise(string(buffer[:n])); data != "" {
+			if data := noise.filter(string(buffer[:n])); data != "" {
 				process.broadcast(data)
 			}
 		}
@@ -341,12 +343,42 @@ func (p *terminalProcess) kill() {
 // output from the user's shell.
 const sbxRefreshLockWarning = "WARN: docker hub refresh lock held by another process: context deadline exceeded"
 
+var (
+	sbxRefreshLockPattern = regexp.MustCompile(`(?:\x1b\[[0-9;]*m)*WARN(?:\x1b\[[0-9;]*m)*:? *docker hub refresh lock held by another process: context deadline exceeded(?:\x1b\[[0-9;]*m)*\r?\n?`)
+	sgrPattern            = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+	partialEscapePattern  = regexp.MustCompile(`\x1b(?:\[[0-9;]*)?$`)
+)
+
 func stripSBXTerminalNoise(data string) string {
-	if !strings.Contains(data, sbxRefreshLockWarning) {
+	if !strings.Contains(data, "docker hub refresh lock") {
 		return data
 	}
-	for _, line := range []string{sbxRefreshLockWarning + "\r\n", sbxRefreshLockWarning + "\n", sbxRefreshLockWarning} {
-		data = strings.ReplaceAll(data, line, "")
+	return sbxRefreshLockPattern.ReplaceAllString(data, "")
+}
+
+// sbxNoiseFilter strips the refresh-lock warning even when a pty read splits
+// it in two: a tail that could be the start of the warning is held back and
+// joined with the next read.
+type sbxNoiseFilter struct{ pending string }
+
+func (f *sbxNoiseFilter) filter(chunk string) string {
+	data := stripSBXTerminalNoise(f.pending + chunk)
+	f.pending = ""
+	searchFrom := len(data) - len(sbxRefreshLockWarning) - 32
+	if searchFrom < 0 {
+		searchFrom = 0
+	}
+	for i := searchFrom; i < len(data); i++ {
+		if data[i] != 'W' && data[i] != 0x1b {
+			continue
+		}
+		tail := data[i:]
+		plain := partialEscapePattern.ReplaceAllString(sgrPattern.ReplaceAllString(tail, ""), "")
+		colored := len(plain) != len(tail)
+		if plain != "" && strings.HasPrefix(sbxRefreshLockWarning, plain) && (len(plain) >= 4 || colored) {
+			f.pending = tail
+			return data[:i]
+		}
 	}
 	return data
 }
