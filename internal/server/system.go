@@ -35,8 +35,10 @@ type hostStats struct {
 
 type systemSandbox struct {
 	sandbox.InventoryEntry
-	SessionID string `json:"sessionId,omitempty"`
-	TaskID    string `json:"taskId,omitempty"`
+	SessionID    string `json:"sessionId,omitempty"`
+	SessionTitle string `json:"sessionTitle,omitempty"`
+	SessionRepo  string `json:"sessionRepo,omitempty"`
+	TaskID       string `json:"taskId,omitempty"`
 }
 
 type systemSnapshot struct {
@@ -143,10 +145,10 @@ func (s *Server) getSystem(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	for i := range result.Sandboxes {
 		row := &result.Sandboxes[i]
-		row.SessionID, row.TaskID = "", ""
+		row.SessionID, row.SessionTitle, row.SessionRepo, row.TaskID = "", "", "", ""
 		for _, session := range s.sessions {
 			if session.Sandbox != nil && session.Sandbox.Name == row.Name {
-				row.SessionID = session.ID
+				row.SessionID, row.SessionTitle, row.SessionRepo = session.ID, session.Title, session.RepositoryURL
 				break
 			}
 		}

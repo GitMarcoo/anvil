@@ -22,12 +22,21 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	timeout, err := parseDuration(req.Timeout)
+	task, status, err := s.submitTask(req, "")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, status, err.Error())
 		return
 	}
-	cfg, err := config.LoadRunConfig(config.RunFlags{
+	writeJSON(w, http.StatusAccepted, task)
+}
+
+// taskRunConfig validates a task request and resolves it into a run configuration.
+func taskRunConfig(req CreateTaskRequest) (config.RunConfig, error) {
+	timeout, err := parseDuration(req.Timeout)
+	if err != nil {
+		return config.RunConfig{}, err
+	}
+	return config.LoadRunConfig(config.RunFlags{
 		RepositoryURL:      req.RepositoryURL,
 		Task:               req.Task,
 		TaskID:             "",
@@ -50,17 +59,27 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		AuthorName:         req.AuthorName,
 		AuthorEmail:        req.AuthorEmail,
 	})
+}
+
+// submitTask queues a task and starts it in the background. It returns the
+// accepted task, or an HTTP status and error when the request is invalid.
+func (s *Server) submitTask(req CreateTaskRequest, scheduleID string) (*Task, int, error) {
+	cfg, err := taskRunConfig(req)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
+		return nil, http.StatusBadRequest, err
 	}
 	id, err := taskpkg.NewID()
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "create task id")
-		return
+		return nil, http.StatusInternalServerError, fmt.Errorf("create task id")
 	}
 	cfg.TaskID = id
-	task := &Task{ID: id, ExternalID: strings.TrimSpace(req.ExternalID), Status: "queued", Phase: "queued", Mode: cfg.ExecutionMode, CreatedAt: time.Now().UTC()}
+	task := &Task{ID: id, ExternalID: strings.TrimSpace(req.ExternalID), Status: "queued", Phase: "queued", Mode: cfg.ExecutionMode, CreatedAt: time.Now().UTC(), TaskDetails: TaskDetails{
+		Repo:       cfg.RepositoryURL,
+		Prompt:     cfg.Task,
+		BaseBranch: cfg.BaseBranch,
+		Model:      cfg.Model,
+		ScheduleID: scheduleID,
+	}}
 	if cfg.KeepSandbox {
 		task.Sandbox = sandboxInfo(id, cfg.PublishPorts)
 	}
@@ -72,7 +91,26 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	s.taskCancels[id] = cancel
 	s.mu.Unlock()
 	go s.runTask(taskCtx, id, cfg)
-	writeJSON(w, http.StatusAccepted, accepted)
+	return accepted, http.StatusAccepted, nil
+}
+
+// TaskResult is what a task run produced, reported by the executor.
+type TaskResult struct {
+	Status         string
+	Branch         string
+	Commit         string
+	PullRequestURL string
+	ChangedFiles   int
+}
+
+type taskResultKey struct{}
+
+// ReportTaskResult records the outcome of the task running under ctx. The
+// executor calls it; outside a server task it does nothing.
+func ReportTaskResult(ctx context.Context, result TaskResult) {
+	if report, ok := ctx.Value(taskResultKey{}).(func(TaskResult)); ok {
+		report(result)
+	}
 }
 
 func (s *Server) getTask(w http.ResponseWriter, r *http.Request) {
@@ -123,6 +161,15 @@ func (s *Server) runTask(ctx context.Context, id string, cfg config.RunConfig) {
 		t.StartedAt = time.Now().UTC()
 	})
 	s.emitTaskEvent(id, "task.started", "running", "agent", "Agent is working", nil)
+	ctx = context.WithValue(ctx, taskResultKey{}, func(result TaskResult) {
+		s.updateTask(id, func(t *Task) {
+			t.Result = result.Status
+			t.Branch = result.Branch
+			t.Commit = result.Commit
+			t.PullRequestURL = result.PullRequestURL
+			t.ChangedFiles = result.ChangedFiles
+		})
+	})
 	err := s.executor(ctx, cfg, s.logger.With("task_id", id))
 	s.updateTask(id, func(t *Task) {
 		t.EndedAt = time.Now().UTC()

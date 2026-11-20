@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Runs the Docker Sandboxes daemon (sandboxd) as its own systemd service for the
-# anvil user. Without it, the first sbx command Anvil runs starts the daemon
-# inside anvil.service, so every Anvil restart or deploy (and any OOM kill) also
-# kills the daemon and the next session pays its ~30 s cold start again.
+# anvil user, and lets running sessions survive Anvil restarts. Safe to re-run.
+# Without it, the first sbx command Anvil runs starts the daemon inside
+# anvil.service, so every Anvil restart or deploy (and any OOM kill) also kills
+# the daemon and every sandbox. With it, Anvil re-adopts running sessions.
 #
 #   sudo ./scripts/install-sbx-daemon-service.sh
 set -euo pipefail
@@ -46,9 +47,11 @@ Wants=anvil-sbx-daemon.service
 After=anvil-sbx-daemon.service
 EOF
 
-# Stop a daemon that Anvil started inside its own cgroup, so the service owns it.
-sudo -u anvil "$sbx_bin" daemon stop >/dev/null 2>&1 || true
 systemctl daemon-reload
-systemctl enable --now anvil-sbx-daemon.service
-systemctl restart anvil.service
+if ! systemctl is-active --quiet anvil-sbx-daemon.service; then
+  # Stop a daemon that Anvil started inside its own cgroup, so the service owns it.
+  sudo -u anvil "$sbx_bin" daemon stop >/dev/null 2>&1 || true
+  systemctl enable --now anvil-sbx-daemon.service
+  systemctl restart anvil.service
+fi
 systemctl --no-pager --lines=5 status anvil-sbx-daemon.service

@@ -210,6 +210,8 @@ Configuration precedence is CLI flags, then environment variables, then defaults
 - `ANVIL_WORKSPACE_ROOT`: default workspace parent directory.
 - `ANVIL_SANDBOX_MEMORY`: optional memory cap per sandbox, such as `2560m`. Docker Sandboxes defaults to half of the host's memory per sandbox, so on a small host two sessions can exhaust RAM.
 - `ANVIL_SANDBOX_CPUS`: optional CPU count per sandbox. Docker Sandboxes defaults to all host CPUs.
+- `ANVIL_MCP_TOKEN`: optional bearer token required by the `/anvil/mcp` endpoint.
+- `ANVIL_CACHE_DIR`: where Anvil keeps its host-wide code-server copy for the VS Code editor. Defaults to the service user's cache directory.
 - `ANVIL_DB_PATH`: SQLite database path for persistent Anvil state.
 - `ANVIL_AUTHOR_NAME`: default commit author name.
 - `ANVIL_AUTHOR_EMAIL`: default commit author email.
@@ -319,13 +321,37 @@ For systemd deployments, set:
 ANVIL_UI_DIR=/opt/anvil/src/web/dist
 ```
 
-The dashboard is served at `/ui/`. It opens into a coding workspace with recent sessions in the left sidebar, a custom OpenCode chat, an interactive sandbox shell, and an application preview. The chat streams messages and tool activity, supports conversation history, model/agent selection, file attachments, stop requests, and OpenCode permission prompts. The preview automatically checks the common development ports `5173`, `3000`, `4173`, `8080`, and `8000`; session sandboxes publish these ports so an app started from the shell can be shown in the workspace. Agents receive sandbox-specific preview instructions outside the cloned repository, including binding to `0.0.0.0` and keeping the development server running. For example, run `npm run dev -- --host 0.0.0.0` from the terminal.
+A release bundle's own `ui/` directory next to the `anvil` binary takes precedence over `ANVIL_UI_DIR`, so a deployed backend always serves the UI built with it. Only `--ui-dir` overrides it.
+
+The dashboard is served at `/ui/`. It opens into a coding workspace with recent sessions in the left sidebar, a custom OpenCode chat, an interactive sandbox shell, and an application preview. The chat streams messages and tool activity, supports conversation history, model/agent selection, file attachments, stop requests, and OpenCode permission prompts. The preview automatically checks the common development ports `5173`, `3000`, `4173`, `8080`, and `8000`; session sandboxes publish these ports so an app started from the shell can be shown in the workspace. Agents receive sandbox-specific preview instructions outside the cloned repository, including binding to `0.0.0.0` and keeping the development server running. For example, run `npm run dev -- --host 0.0.0.0` from the terminal. Terminal processes (the agent terminal, including Claude Code, and the shell) keep running when the browser tab closes or refreshes; reconnecting replays the last 512 KB of output and continues the same process. They end when the session stops, restarts or is deleted, or when Anvil itself restarts. Claude Code gets the same Anvil instructions as OpenCode through `--append-system-prompt`, and continues its previous conversation in the workspace when it is started again.
 
 The dashboard also supports automated tasks and publishing session changes as pull requests. A session can be pinned as the Main sandbox for its repository; a repository has one Main pin at a time, while older and parallel sessions remain available under Disposable sessions. New disposable sessions and tasks can start from Main's latest pushed branch. Uncommitted Main workspace files are intentionally not copied into disposable clones; commit and push them first when they should be included. Sessions and tasks run in isolated workspaces.
 
 The new-session dialog lets you choose an OpenCode `provider/model` identifier. Anvil remembers the selection in that browser and uses it for new OpenCode chat sessions, OpenCode terminal sessions, and automated tasks.
 
 OpenCode session/message storage is redirected into `.git/anvil-opencode-data` in the workspace clone, so chat history survives sandbox removal and restart while the workspace is retained. Existing sandbox storage is copied there the first time the updated runtime starts, when it is still available.
+
+## Scheduled Tasks
+
+Automated tasks can run on a schedule. In the dashboard, choose a frequency under **When** in the task composer (hourly, daily, weekdays, weekly or a custom cron expression); the schedule uses your browser's time zone. The Schedules list shows the next and last run and lets you run, pause or delete a schedule. Over the API, `POST /schedules` takes `cron`, `timezone`, optional `name` and a task request under `task`.
+
+Runs missed while Anvil is down are skipped rather than replayed, and a run is skipped while the previous run of the same schedule is still active. Tokens are not stored with a schedule; runs use the server's configuration. Task runs record their repository, prompt, branch, commit and pull request link.
+
+## API Keys and Claude Code
+
+**Settings** in the dashboard manages provider API keys (Anthropic, OpenAI, GitHub, Google, OpenRouter and the other providers Docker Sandboxes supports). Keys are stored with `sbx secret set` in the Docker Sandboxes secret store: the sandbox proxy adds them to agents' API requests, so a key never enters a sandbox, and Anvil never returns a stored value. Keys still set in `/etc/anvil/anvil.env` are shown as coming from the environment. The Forgejo token stays in `anvil.env` because Anvil itself uses it.
+
+To work with Claude Code, set the Anthropic key or sign in with `/login` inside the session, then choose **Start with → Claude Code** for a new session. To continue that session from the Claude app on your Mac or phone, turn on **Remote Control** in Settings (the `claude.remoteControl` sandbox setting) and run `/remote-control` in the Claude Code terminal. Remote Control needs a Claude subscription sign-in rather than an API key.
+
+## Using Anvil from Claude Code (MCP)
+
+Anvil serves an MCP endpoint at `/anvil/mcp`. Add it to Claude Code on your Mac:
+
+```bash
+claude mcp add --transport http anvil http://anvil.example.com:8080/anvil/mcp
+```
+
+Claude Code can then list repositories; create, stop, restart and delete sessions; send messages to a session's OpenCode agent and read the replies; inspect a session's changes; and create, cancel and schedule tasks. From a phone, open a Mac Claude Code session through Remote Control: it uses the same tools. Set `ANVIL_MCP_TOKEN` to require `Authorization: Bearer <token>` (add `--header "Authorization: Bearer $ANVIL_MCP_TOKEN"` to the command). Without it, anyone who can reach Anvil can use these tools, like the rest of the API.
 
 ## GoLand, IntelliJ, and Remote Debugging
 

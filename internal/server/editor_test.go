@@ -11,9 +11,9 @@ import (
 func TestSessionEditorReturnsProxyURLAndStartupPage(t *testing.T) {
 	starts := 0
 	srv := New(nil, nil)
-	srv.SetSessionEditorStarter(func(context.Context, *Session) error {
+	srv.SetSessionEditorStarter(func(context.Context, *Session, string) (string, error) {
 		starts++
-		return nil
+		return "", nil
 	})
 	srv.setSession(&Session{ID: "session-1", Status: "running", WorkspacePath: "/workspace/repo", Sandbox: &Sandbox{Name: "anvil-session-1"}})
 
@@ -41,22 +41,22 @@ func TestSessionEditorReturnsProxyURLAndStartupPage(t *testing.T) {
 
 func TestSessionEditorLaunchPageDoesNotWaitForStartup(t *testing.T) {
 	srv := New(nil, nil)
-	srv.SetSessionEditorStarter(func(context.Context, *Session) error {
+	srv.SetSessionEditorStarter(func(context.Context, *Session, string) (string, error) {
 		t.Fatal("launch page should not start the editor itself")
-		return nil
+		return "", nil
 	})
 	response := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/sessions/session-1/editor/open", nil))
-	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "The first launch downloads code-server") {
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "The first launch in a workspace prepares code-server") {
 		t.Fatalf("editor launch page = %d %q", response.Code, response.Body.String())
 	}
 }
 
 func TestSessionEditorRequiresRunningWorkspace(t *testing.T) {
 	srv := New(nil, nil)
-	srv.SetSessionEditorStarter(func(context.Context, *Session) error {
+	srv.SetSessionEditorStarter(func(context.Context, *Session, string) (string, error) {
 		t.Fatal("editor starter called for stopped session")
-		return nil
+		return "", nil
 	})
 	srv.setSession(&Session{ID: "session-1", Status: "stopped", WorkspacePath: "/workspace/repo", Sandbox: &Sandbox{Name: "anvil-session-1"}})
 

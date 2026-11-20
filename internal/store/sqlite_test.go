@@ -97,3 +97,35 @@ func TestSQLiteTaskRoundTrip(t *testing.T) {
 		t.Fatalf("loaded tasks = %+v", loaded)
 	}
 }
+
+func TestSchedulesAndTaskDetailsRoundTrip(t *testing.T) {
+	store, err := OpenSQLite(filepath.Join(t.TempDir(), "anvil.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	schedule := &server.Schedule{ID: "sched-1", Name: "Nightly", Cron: "@daily", Enabled: true, CreatedAt: time.Now().UTC(), Task: server.CreateTaskRequest{RepositoryURL: "https://git.example.com/o/r.git", Task: "x"}}
+	if err := store.SaveSchedule(ctx, schedule); err != nil {
+		t.Fatal(err)
+	}
+	schedule.Enabled = false
+	if err := store.SaveSchedule(ctx, schedule); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := store.LoadSchedules(ctx)
+	if err != nil || len(loaded) != 1 || loaded[0].Enabled || loaded[0].Task.Task != "x" {
+		t.Fatalf("schedules = %+v, err = %v", loaded, err)
+	}
+	if err := store.DeleteSchedule(ctx, "sched-1"); err != nil {
+		t.Fatal(err)
+	}
+	task := &server.Task{ID: "t1", Status: "completed", CreatedAt: time.Now().UTC(), TaskDetails: server.TaskDetails{Repo: "r", PullRequestURL: "https://pr", ScheduleID: "sched-1"}}
+	if err := store.SaveTask(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := store.LoadTasks(ctx)
+	if err != nil || len(tasks) != 1 || tasks[0].PullRequestURL != "https://pr" || tasks[0].ScheduleID != "sched-1" {
+		t.Fatalf("tasks = %+v, err = %v", tasks, err)
+	}
+}

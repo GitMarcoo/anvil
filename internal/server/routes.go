@@ -13,9 +13,20 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /tasks/{id}", s.getTask)
 	mux.HandleFunc("GET /tasks/{id}/events", s.taskEventsHandler)
 	mux.HandleFunc("POST /tasks/{id}/cancel", s.cancelTask)
+	mux.HandleFunc("GET /schedules", s.listSchedules)
+	mux.HandleFunc("POST /schedules", s.createSchedule)
+	mux.HandleFunc("GET /schedules/{id}", s.getSchedule)
+	mux.HandleFunc("PUT /schedules/{id}", s.updateScheduleHandler)
+	mux.HandleFunc("DELETE /schedules/{id}", s.deleteSchedule)
+	mux.HandleFunc("POST /schedules/{id}/run", s.runScheduleNow)
+	mux.HandleFunc("GET /settings", s.getSettings)
+	mux.HandleFunc("PUT /settings/secrets/{service}", s.setSecret)
+	mux.HandleFunc("DELETE /settings/secrets/{service}", s.removeSecret)
+	mux.HandleFunc("PUT /settings/sandbox", s.updateSandboxSettings)
 	mux.HandleFunc("POST /sessions", s.createSession)
 	mux.HandleFunc("GET /sessions", s.listSessions)
 	mux.HandleFunc("GET /sessions/{id}", s.getSession)
+	mux.HandleFunc("PATCH /sessions/{id}", s.renameSession)
 	mux.HandleFunc("PUT /sessions/{id}/main", s.setMainSessionHandler)
 	mux.HandleFunc("GET /sessions/{id}/branches", s.getSessionBranches)
 	mux.HandleFunc("GET /sessions/{id}/diff", s.getSessionDiff)
@@ -43,6 +54,7 @@ func (s *Server) Handler() http.Handler {
 	for _, path := range openCodeRootProxyPaths() {
 		mux.HandleFunc(path, s.proxyOpenCodeFromReferer)
 	}
+	mux.HandleFunc(mcpPath, s.mcpEndpoint)
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("GET /system", s.getSystem)
 	mux.HandleFunc("POST /system/diagnose", s.diagnoseSystem)
@@ -56,7 +68,9 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("GET /ui/", http.StripPrefix("/ui/", spaFileServer(s.uiDir)))
 		mux.Handle("GET /ui", http.RedirectHandler("/ui/", http.StatusFound))
 	}
-	return s.routeProxyRequests(mux)
+	handler := s.routeProxyRequests(mux)
+	s.mcpHandler = s.newMCPHandler(mux)
+	return handler
 }
 
 func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {

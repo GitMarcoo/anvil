@@ -10,6 +10,7 @@ import (
 	gitpkg "anvil/internal/git"
 	"anvil/internal/runner"
 	"anvil/internal/sandbox"
+	"anvil/internal/server"
 	taskpkg "anvil/internal/task"
 	"anvil/internal/workspace"
 )
@@ -103,7 +104,9 @@ func executeRun(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) 
 		logger.Warn("coding agent exited with an error after changing the repository; continuing with validation and publish", "error", agentErr)
 		fmt.Fprintf(os.Stderr, "Coding agent exited with an error after changing the repository; continuing with validation and publish: %v\n", agentErr)
 	}
-	if _, err := handleRepositoryChanges(ctx, cfg, gitClient, repositoryPath, t, changeSummary, &cleanupWorkspace, ""); err != nil {
+	result, err := handleRepositoryChanges(ctx, cfg, gitClient, repositoryPath, t, changeSummary, &cleanupWorkspace, "")
+	server.ReportTaskResult(ctx, server.TaskResult{Status: result.Status, Branch: result.Branch, Commit: result.Commit, PullRequestURL: result.PullRequestURL, ChangedFiles: result.ChangedFiles})
+	if err != nil {
 		return err
 	}
 

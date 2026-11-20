@@ -84,6 +84,7 @@ func (s *Server) stopSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "session is not running")
 		return
 	}
+	s.closeSessionTerminals(id)
 	if err := s.stopper(r.Context(), session, s.logger.With("session_id", id)); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -153,6 +154,7 @@ func (s *Server) restartSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "session was deleted before restart")
 		return
 	}
+	s.closeSessionTerminals(id)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), sessionRestoreTimeout)
 		defer cancel()
@@ -212,6 +214,41 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, session)
 }
 
+// renameSession sets a user-chosen title. An empty title returns the session to
+// automatic naming from its conversation.
+func (s *Server) renameSession(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Title *string `json:"title"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Title == nil {
+		writeError(w, http.StatusBadRequest, "title is required")
+		return
+	}
+	title := strings.Join(strings.Fields(*req.Title), " ")
+	if len([]rune(title)) > 80 {
+		title = string([]rune(title)[:80])
+	}
+	id := r.PathValue("id")
+	found := false
+	s.updateSession(id, func(session *Session) {
+		if session.Status == "deleted" {
+			return
+		}
+		found = true
+		session.Title = title
+	})
+	if !found {
+		writeError(w, http.StatusNotFound, "session not found")
+		return
+	}
+	if title == "" {
+		s.mu.Lock()
+		delete(s.titleRefreshAfter, id)
+		s.mu.Unlock()
+	}
+	writeJSON(w, http.StatusOK, s.sessionSnapshot(id))
+}
+
 func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	session := s.sessionSnapshot(id)
@@ -230,6 +267,7 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 	})
 	session.Status = "deleted"
 	session.EndedAt = endedAt
+	s.closeSessionTerminals(id)
 	if s.remover != nil {
 		sessionCopy := *session
 		go func() {

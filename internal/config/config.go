@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -179,9 +180,27 @@ func LoadServeConfig(flags ServeFlags) ServeConfig {
 	return ServeConfig{
 		Address: firstNonEmpty(flags.Address, os.Getenv("ANVIL_SERVE_ADDRESS"), DefaultServeAddress),
 		DBPath:  firstNonEmpty(flags.DBPath, os.Getenv("ANVIL_DB_PATH"), DefaultDBPath),
-		UIDir:   firstNonEmpty(flags.UIDir, os.Getenv("ANVIL_UI_DIR")),
+		UIDir:   firstNonEmpty(flags.UIDir, bundledUIDir(), os.Getenv("ANVIL_UI_DIR")),
 		Verbose: flags.Verbose,
 	}
+}
+
+// bundledUIDir returns the ui directory shipped next to the running binary in a
+// release bundle. It wins over ANVIL_UI_DIR so the UI always matches the API
+// version; an environment file pointing at an older copy kept serving a stale UI.
+func bundledUIDir() string {
+	executable, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(executable); err == nil {
+		executable = resolved
+	}
+	dir := filepath.Join(filepath.Dir(executable), "ui")
+	if info, err := os.Stat(filepath.Join(dir, "index.html")); err != nil || info.IsDir() {
+		return ""
+	}
+	return dir
 }
 
 func firstNonEmptySlice(values ...[]string) []string {

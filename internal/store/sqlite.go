@@ -100,11 +100,21 @@ func (s *SQLite) migrate(ctx context.Context) error {
 			return err
 		}
 	}
+	if err := s.addColumnIfMissing(ctx, "tasks", "details_json", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schedules (
+		id TEXT PRIMARY KEY,
+		schedule_json TEXT NOT NULL,
+		created_at TEXT NOT NULL
+	)`); err != nil {
+		return fmt.Errorf("migrate schedules: %w", err)
+	}
 	return nil
 }
 
 func (s *SQLite) LoadTasks(ctx context.Context) ([]*server.Task, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, external_id, status, phase, message, error, mode, sandbox_json, created_at, started_at, ended_at FROM tasks ORDER BY created_at`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, external_id, status, phase, message, error, mode, sandbox_json, created_at, started_at, ended_at, details_json FROM tasks ORDER BY created_at`)
 	if err != nil {
 		return nil, err
 	}
@@ -112,9 +122,14 @@ func (s *SQLite) LoadTasks(ctx context.Context) ([]*server.Task, error) {
 	var tasks []*server.Task
 	for rows.Next() {
 		var task server.Task
-		var sandboxJSON, createdAt, startedAt, endedAt string
-		if err := rows.Scan(&task.ID, &task.ExternalID, &task.Status, &task.Phase, &task.Message, &task.Error, &task.Mode, &sandboxJSON, &createdAt, &startedAt, &endedAt); err != nil {
+		var sandboxJSON, createdAt, startedAt, endedAt, detailsJSON string
+		if err := rows.Scan(&task.ID, &task.ExternalID, &task.Status, &task.Phase, &task.Message, &task.Error, &task.Mode, &sandboxJSON, &createdAt, &startedAt, &endedAt, &detailsJSON); err != nil {
 			return nil, err
+		}
+		if detailsJSON != "" {
+			if err := json.Unmarshal([]byte(detailsJSON), &task.TaskDetails); err != nil {
+				return nil, fmt.Errorf("decode details for task %s: %w", task.ID, err)
+			}
 		}
 		if sandboxJSON != "" {
 			if err := json.Unmarshal([]byte(sandboxJSON), &task.Sandbox); err != nil {
@@ -155,10 +170,14 @@ func (s *SQLite) SaveTask(ctx context.Context, task *server.Task) error {
 		}
 		sandboxJSON = string(encoded)
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO tasks (id, external_id, status, phase, message, error, mode, sandbox_json, created_at, started_at, ended_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET external_id=excluded.external_id, status=excluded.status, phase=excluded.phase, message=excluded.message, error=excluded.error, mode=excluded.mode, sandbox_json=excluded.sandbox_json, created_at=excluded.created_at, started_at=excluded.started_at, ended_at=excluded.ended_at`,
-		task.ID, task.ExternalID, task.Status, task.Phase, task.Message, task.Error, task.Mode, sandboxJSON, formatTime(task.CreatedAt), formatTime(task.StartedAt), formatTime(task.EndedAt))
+	details, err := json.Marshal(task.TaskDetails)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO tasks (id, external_id, status, phase, message, error, mode, sandbox_json, created_at, started_at, ended_at, details_json)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET external_id=excluded.external_id, status=excluded.status, phase=excluded.phase, message=excluded.message, error=excluded.error, mode=excluded.mode, sandbox_json=excluded.sandbox_json, created_at=excluded.created_at, started_at=excluded.started_at, ended_at=excluded.ended_at, details_json=excluded.details_json`,
+		task.ID, task.ExternalID, task.Status, task.Phase, task.Message, task.Error, task.Mode, sandboxJSON, formatTime(task.CreatedAt), formatTime(task.StartedAt), formatTime(task.EndedAt), string(details))
 	if err != nil {
 		return fmt.Errorf("save task %s: %w", task.ID, err)
 	}
@@ -239,6 +258,47 @@ func (s *SQLite) LoadSessions(ctx context.Context) ([]*server.Session, error) {
 		return nil, err
 	}
 	return sessions, nil
+}
+
+func (s *SQLite) LoadSchedules(ctx context.Context) ([]*server.Schedule, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT schedule_json FROM schedules ORDER BY created_at`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var schedules []*server.Schedule
+	for rows.Next() {
+		var encoded string
+		if err := rows.Scan(&encoded); err != nil {
+			return nil, err
+		}
+		var schedule server.Schedule
+		if err := json.Unmarshal([]byte(encoded), &schedule); err != nil {
+			return nil, fmt.Errorf("decode schedule: %w", err)
+		}
+		schedules = append(schedules, &schedule)
+	}
+	return schedules, rows.Err()
+}
+
+func (s *SQLite) SaveSchedule(ctx context.Context, schedule *server.Schedule) error {
+	encoded, err := json.Marshal(schedule)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO schedules (id, schedule_json, created_at) VALUES (?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET schedule_json=excluded.schedule_json`, schedule.ID, string(encoded), formatTime(schedule.CreatedAt))
+	if err != nil {
+		return fmt.Errorf("save schedule %s: %w", schedule.ID, err)
+	}
+	return nil
+}
+
+func (s *SQLite) DeleteSchedule(ctx context.Context, id string) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM schedules WHERE id = ?`, id); err != nil {
+		return fmt.Errorf("delete schedule %s: %w", id, err)
+	}
+	return nil
 }
 
 // DeletedSessionWorkspaces returns deleted sessions that still record a

@@ -17,6 +17,7 @@ type ChatWorkspace = {
   id: string;
   title?: string;
   workspacePath?: string;
+  status?: string;
 };
 
 type MessageEnvelope = {
@@ -258,7 +259,9 @@ export function OpenCodeChat({ session, model, models, onModelChange, onModelsCh
   const [showDiffs, setShowDiffs] = useState(false);
   const feedRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const draftRef = useRef<HTMLTextAreaElement | null>(null);
   const pinnedToBottomRef = useRef(true);
+  const autoCreatedConversationRef = useRef(false);
   const queueRef = useRef<QueuedPrompt[]>(queuedMessages);
   const processingQueueRef = useRef(new Set<string>());
   const pausedQueuesRef = useRef(new Set(pausedQueueIds));
@@ -309,6 +312,14 @@ export function OpenCodeChat({ session, model, models, onModelChange, onModelsCh
   useEffect(() => () => {
     updateOpenCodeChatCache(session.id, () => cacheSnapshotRef.current);
   }, [session.id]);
+
+  useEffect(() => {
+    // Grow the message box with its text, up to the CSS max-height.
+    const element = draftRef.current;
+    if (!element) return;
+    element.style.height = "auto";
+    element.style.height = `${element.scrollHeight + 2}px`;
+  }, [draft]);
 
   const loadMessages = useCallback(async (id: string) => {
     if (!id) return;
@@ -429,6 +440,16 @@ export function OpenCodeChat({ session, model, models, onModelChange, onModelsCh
               : cached[0].id);
           setConnection("offline");
           setError("");
+        } else if (!readOnly && !autoCreatedConversationRef.current) {
+          // A new workspace opens straight into a chat instead of an empty state.
+          // No title, so OpenCode generates one from the first message.
+          autoCreatedConversationRef.current = true;
+          const created = await request<OpenCodeSession>("/session", { method: "POST", body: "{}" });
+          if (cancelled) return;
+          setConversations([created]);
+          setServerConversationIds([created.id]);
+          setConversationId(created.id);
+          setConnection("connected");
         } else {
           setConversations([]);
           setServerConversationIds([]);
@@ -616,7 +637,8 @@ export function OpenCodeChat({ session, model, models, onModelChange, onModelsCh
     try {
       const created = await request<OpenCodeSession>("/session", {
         method: "POST",
-        body: JSON.stringify({ title: session.title || "Anvil session" })
+        // No title: OpenCode names the chat after its first message.
+        body: "{}"
       });
       setConversations((current) => [created, ...current.filter((item) => item.id !== created.id)]);
       setServerConversationIds((current) => current.includes(created.id) ? current : [created.id, ...current]);
@@ -715,7 +737,11 @@ export function OpenCodeChat({ session, model, models, onModelChange, onModelsCh
         </div>
       </div>
 
-      {readOnly && <div className="oc-offline-banner" role="status">
+      {readOnly && (session.status === "restoring" || session.status === "running") && <div className="oc-offline-banner" role="status">
+        <span className="loader small" aria-hidden="true" />
+        <div className="oc-offline-copy"><strong>{session.status === "restoring" ? "Restarting the sandbox…" : "Connecting to the sandbox…"}</strong><small>Saved messages are shown below. You can chat again in a few seconds.</small></div>
+      </div>}
+      {readOnly && session.status !== "restoring" && session.status !== "running" && <div className="oc-offline-banner" role="status">
         <span aria-hidden="true">◷</span>
         <div className="oc-offline-copy"><strong>Saved chat preview</strong><small>{messages.length > 0 ? "Messages saved in this browser are shown below. Restart to sync the full history and continue chatting." : conversations.length > 0 ? "This browser has the conversation list, but not its messages. Restart to load the saved history." : "Restart the sandbox to load its saved conversations and continue chatting."}</small></div>
         {onRestart && <button type="button" onClick={onRestart}>Restart session</button>}
@@ -736,9 +762,10 @@ export function OpenCodeChat({ session, model, models, onModelChange, onModelsCh
         const target = event.currentTarget;
         pinnedToBottomRef.current = target.scrollHeight - target.scrollTop - target.clientHeight < 96;
       }}>
-        {loadingMessages && messages.length === 0 && <div className="oc-chat-empty"><span className="loader" /><p>Loading conversation…</p></div>}
+        {!readOnly && connection === "connecting" && messages.length === 0 && <div className="oc-chat-empty"><span className="loader" /><p>{conversationId ? "Loading conversation…" : "Connecting to OpenCode…"}</p></div>}
+        {(readOnly || connection !== "connecting") && loadingMessages && messages.length === 0 && <div className="oc-chat-empty"><span className="loader" /><p>Loading conversation…</p></div>}
         {!loadingMessages && messages.length === 0 && readOnly && <div className="oc-chat-empty"><span className="oc-empty-spark">◷</span><strong>{conversations.length > 0 ? "No saved messages on this device" : "Chat history is on the sandbox"}</strong><p>{conversations.length > 0 ? "Restart the sandbox to retrieve the full conversation from OpenCode." : "Restart the sandbox to load your previous conversations and continue where you left off."}</p>{onRestart && <button className="action-button compact" type="button" onClick={onRestart}>Restart session</button>}</div>}
-        {!loadingMessages && messages.length === 0 && !readOnly && <div className="oc-chat-empty"><span className="oc-empty-spark">✳</span><strong>{conversationId ? "What should we work on?" : "Start a conversation"}</strong><p>{conversationId ? "Describe a change, ask a question, or have the agent explore the project." : "Choose + New chat to start an OpenCode conversation in this workspace."}</p></div>}
+        {!loadingMessages && messages.length === 0 && !readOnly && connection !== "connecting" && <div className="oc-chat-empty"><span className="oc-empty-spark">✳</span><strong>{conversationId ? "What should we work on?" : "Start a conversation"}</strong><p>{conversationId ? "Describe a change, ask a question, or have the agent explore the project." : "Choose + New chat to start an OpenCode conversation in this workspace."}</p></div>}
         {messages.map((message) => <OpenCodeMessageView key={message.info.id} message={message} />)}
         {activeQueue.length > 0 && <section className="oc-queue-list" aria-label="Queued messages">
           <div className="oc-queue-heading"><strong>{activeQueue.length} queued {activeQueue.length === 1 ? "message" : "messages"}</strong>{queuePaused && !queueNeedsAttachments && !readOnly && conversationAvailable && <button type="button" disabled={busy || sending} onClick={() => { setQueuePaused(conversationId, false); void drainQueue(conversationId); }}>Resume queue</button>}</div>
@@ -763,12 +790,13 @@ export function OpenCodeChat({ session, model, models, onModelChange, onModelsCh
 
       <form className="oc-composer" onSubmit={(event) => void sendMessage(event)}>
         {attachments.length > 0 && <div className="oc-attachments">{attachments.map(({ id, file }) => <span className="oc-attachment" key={id}><span>▧</span><span className="oc-attachment-name">{file.name}<small>{formatFileSize(file.size)}</small></span><button type="button" aria-label={`Remove ${file.name}`} onClick={() => setAttachments((current) => current.filter((item) => item.id !== id))}>×</button></span>)}</div>}
-        <textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => {
-          if (event.key === "Enter" && !event.shiftKey) {
+        <textarea ref={draftRef} rows={1} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => {
+          // On phones Return adds a line; the Send button sends.
+          if (event.key === "Enter" && !event.shiftKey && !touchKeyboard()) {
             event.preventDefault();
             event.currentTarget.form?.requestSubmit();
           }
-        }} placeholder={readOnly ? "Restart the sandbox to continue chatting…" : "Ask the agent to build, fix, or explain something…"} aria-label="Message the OpenCode agent" disabled={!conversationAvailable} />
+        }} placeholder={readOnly ? "Restart the sandbox to continue chatting…" : touchKeyboard() ? "Message the agent…" : "Ask the agent to build, fix, or explain something…"} aria-label="Message the OpenCode agent" disabled={!conversationAvailable} />
         <div className="oc-composer-footer">
           <div className="oc-composer-settings">
             <input ref={fileInputRef} className="oc-file-input" type="file" multiple disabled={readOnly || !conversationAvailable} onChange={(event) => {
@@ -793,7 +821,7 @@ export function OpenCodeChat({ session, model, models, onModelChange, onModelsCh
           </div>
           <div className="oc-composer-actions">
             {busy && <button type="button" className="oc-stop-button" onClick={() => void stopGeneration()}>Stop</button>}
-            <span className="oc-composer-hint">Enter to send · Shift+Enter for newline</span>
+            <span className="oc-composer-hint">{touchKeyboard() ? "Return adds a line" : "Enter to send · Shift+Enter for newline"}</span>
             <button type="submit" className="oc-send-button" disabled={(!draft.trim() && attachments.length === 0) || !conversationAvailable || statusConversationId !== conversationId}>{busy || sending ? "Queue" : "Send"}<span>↑</span></button>
           </div>
         </div>
@@ -809,4 +837,8 @@ function formatOpenCodeError(error: unknown) {
     if (data && typeof data === "object" && "message" in data) return String((data as { message: unknown }).message);
   }
   return "OpenCode reported an error.";
+}
+
+function touchKeyboard() {
+  return typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
 }

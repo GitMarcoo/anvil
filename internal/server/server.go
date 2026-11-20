@@ -48,6 +48,10 @@ type Server struct {
 	ideAccessManager  IDEAccessManager
 	store             SessionStore
 	taskStore         TaskStore
+	scheduleStore     ScheduleStore
+	secrets           SecretManager
+	settings          settingsCache
+	mcpHandler        http.Handler
 	gitClient         *gitpkg.Client
 	taskWebhookURL    string
 	taskWebhookSecret string
@@ -68,10 +72,14 @@ type Server struct {
 	taskEventLog        map[string][]TaskEvent
 	taskWatchers        map[string]map[chan TaskEvent]struct{}
 	sessions            map[string]*Session
+	schedules           map[string]*Schedule
 	previewPortCache    map[string]previewPortCacheEntry
 	titleRefreshPending map[string]bool
 	titleRefreshAfter   map[string]time.Time
 	runs                chan struct{}
+
+	terminalsMu sync.Mutex
+	terminals   map[string]*terminalProcess
 }
 
 type Task struct {
@@ -86,6 +94,21 @@ type Task struct {
 	CreatedAt  time.Time `json:"createdAt"`
 	StartedAt  time.Time `json:"startedAt,omitempty"`
 	EndedAt    time.Time `json:"endedAt,omitempty"`
+	TaskDetails
+}
+
+// TaskDetails describes what a task was asked to do and what it produced.
+type TaskDetails struct {
+	Repo           string `json:"repo,omitempty"`
+	Prompt         string `json:"prompt,omitempty"`
+	BaseBranch     string `json:"baseBranch,omitempty"`
+	Model          string `json:"model,omitempty"`
+	ScheduleID     string `json:"scheduleId,omitempty"`
+	Result         string `json:"result,omitempty"`
+	Branch         string `json:"branch,omitempty"`
+	Commit         string `json:"commit,omitempty"`
+	PullRequestURL string `json:"pullRequestUrl,omitempty"`
+	ChangedFiles   int    `json:"changedFiles,omitempty"`
 }
 
 type TaskEvent struct {
@@ -249,7 +272,10 @@ type PublicRepository struct {
 	HTMLURL  string `json:"htmlUrl,omitempty"`
 }
 
-type SessionEditorStarter func(ctx context.Context, session *Session) error
+// SessionEditorStarter starts the session's VS Code web editor and returns the
+// host port it is published on. knownHostPort is passed when Anvil already
+// knows it, so the starter can skip slow sbx port queries.
+type SessionEditorStarter func(ctx context.Context, session *Session, knownHostPort string) (string, error)
 
 func New(executor Executor, logger *slog.Logger) *Server {
 	return NewWithSessions(executor, nil, nil, logger)
@@ -263,7 +289,7 @@ func NewWithSessionPublisher(executor Executor, creator SessionCreator, remover 
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Server{executor: executor, creator: creator, remover: remover, publisher: publisher, ideAccessManager: systemIDEAccessManager{}, logger: logger, tasks: map[string]*Task{}, taskCancels: map[string]context.CancelFunc{}, taskEventLog: map[string][]TaskEvent{}, taskWatchers: map[string]map[chan TaskEvent]struct{}{}, sessions: map[string]*Session{}, previewPortCache: map[string]previewPortCacheEntry{}, titleRefreshPending: map[string]bool{}, titleRefreshAfter: map[string]time.Time{}, runs: make(chan struct{}, 1)}
+	return &Server{executor: executor, creator: creator, remover: remover, publisher: publisher, ideAccessManager: systemIDEAccessManager{}, logger: logger, tasks: map[string]*Task{}, taskCancels: map[string]context.CancelFunc{}, taskEventLog: map[string][]TaskEvent{}, taskWatchers: map[string]map[chan TaskEvent]struct{}{}, sessions: map[string]*Session{}, schedules: map[string]*Schedule{}, previewPortCache: map[string]previewPortCacheEntry{}, titleRefreshPending: map[string]bool{}, titleRefreshAfter: map[string]time.Time{}, runs: make(chan struct{}, 1)}
 }
 
 func (s *Server) SetSessionEditorStarter(starter SessionEditorStarter) {

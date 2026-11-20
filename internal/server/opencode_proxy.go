@@ -14,7 +14,9 @@ import (
 	"time"
 )
 
-var openCodeDefaultTitlePattern = regexp.MustCompile(`^(New session|Child session)(\s+-\s+.*)?$`)
+// Placeholder titles: OpenCode's defaults, and "Anvil session", which older
+// Anvil versions gave every chat and which therefore never got a real title.
+var openCodeDefaultTitlePattern = regexp.MustCompile(`^(New session|Child session|Anvil session)(\s+-\s+.*)?$`)
 
 type retryTransport struct {
 	base http.RoundTripper
@@ -253,10 +255,53 @@ func openCodeSessionTitle(ctx context.Context, webURL string, workspacePath stri
 	if err != nil {
 		return "", err
 	}
-	if openCodeDefaultTitlePattern.MatchString(summary.Title) {
+	if !openCodeDefaultTitlePattern.MatchString(summary.Title) {
+		return summary.Title, nil
+	}
+	if summary.ID == "" {
 		return "", nil
 	}
-	return summary.Title, nil
+	// No generated title yet: name the session after its first request.
+	return titleFromFirstMessage(ctx, webURL, summary.ID)
+}
+
+func titleFromFirstMessage(ctx context.Context, webURL string, conversationID string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(webURL, "/")+"/session/"+url.PathEscape(conversationID)+"/message", nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("list messages: status %s", resp.Status)
+	}
+	var messages []struct {
+		Info struct {
+			Role string `json:"role"`
+		} `json:"info"`
+		Parts []struct {
+			Type      string `json:"type"`
+			Text      string `json:"text"`
+			Synthetic bool   `json:"synthetic"`
+		} `json:"parts"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&messages); err != nil {
+		return "", err
+	}
+	for _, message := range messages {
+		if message.Info.Role != "user" {
+			continue
+		}
+		for _, part := range message.Parts {
+			if part.Type == "text" && !part.Synthetic && strings.TrimSpace(part.Text) != "" {
+				return firstLine(strings.Join(strings.Fields(part.Text), " "), 60), nil
+			}
+		}
+	}
+	return "", nil
 }
 
 func shouldRefreshOpenCodeTitle(title string) bool {

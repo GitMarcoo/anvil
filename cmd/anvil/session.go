@@ -4,9 +4,12 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"anvil/internal/config"
@@ -39,7 +42,7 @@ func createSession(ctx context.Context, req server.CreateSessionRequest, id stri
 	}
 
 	gitClient := gitpkg.NewClient()
-	workspaceManager := workspace.NewManager(req.WorkspaceRoot)
+	workspaceManager := workspace.NewManager(sessionWorkspaceRoot(req.WorkspaceRoot))
 	workspacePath, err := workspaceManager.Create(id)
 	if err != nil {
 		return nil, fmt.Errorf("create workspace: %w", err)
@@ -76,6 +79,10 @@ func createSession(ctx context.Context, req server.CreateSessionRequest, id stri
 	ports := req.PublishPorts
 	if mode == "opencode-web" && !hasSandboxPort(ports, "4096") {
 		ports = append(ports, "4096")
+	}
+	// Publish the editor port now: publishing later is another slow sbx call.
+	if !hasSandboxPort(ports, sandbox.VSCodePort) {
+		ports = append(ports, sandbox.VSCodePort)
 	}
 	webURL := ""
 	openCodeSessionID := ""
@@ -161,6 +168,20 @@ func warmUpAndCleanUp(ctx context.Context, deleted []*server.Session, logger *sl
 			sessionLogger.Warn("finish deleted session cleanup", "error", removeErr)
 		}
 	}
+	// Fetch code-server once in the background so the first editor opens quickly.
+	if _, err := sandbox.EnsureCodeServer(ctx); err != nil {
+		logger.Warn("prefetch code-server", "error", err)
+	}
+}
+
+// sessionWorkspaceRoot falls back to ANVIL_WORKSPACE_ROOT like tasks do. Without
+// it, API clients that omit workspaceRoot got workspaces in the OS temp
+// directory, which is often a RAM disk that a reboot wipes.
+func sessionWorkspaceRoot(requested string) string {
+	if root := strings.TrimSpace(requested); root != "" {
+		return root
+	}
+	return strings.TrimSpace(os.Getenv("ANVIL_WORKSPACE_ROOT"))
 }
 
 func removeSession(ctx context.Context, session *server.Session, logger *slog.Logger) error {
@@ -188,46 +209,55 @@ func stopSessionSandbox(ctx context.Context, session *server.Session, logger *sl
 	return nil
 }
 
-func startSessionEditor(ctx context.Context, session *server.Session) error {
+func startSessionEditor(ctx context.Context, session *server.Session, knownHostPort string) (string, error) {
 	if session == nil || session.Sandbox == nil || session.WorkspacePath == "" {
-		return fmt.Errorf("session workspace is not available")
+		return "", fmt.Errorf("session workspace is not available")
 	}
 	sbx := sandbox.NewSBX(os.Stdout, os.Stderr)
 	sandboxName := session.Sandbox.Name
 	if sandboxName == "" {
 		sandboxName = sandbox.Name(session.ID)
 	}
-	hostPort, err := sbx.PublishedHostPort(ctx, session.ID, sandbox.VSCodePort)
-	if err != nil || hostPort == "" {
+	hostPort := knownHostPort
+	if hostPort == "" {
+		// Sessions created by this version publish the editor port up front;
+		// older ones publish it on first use.
+		var err error
 		hostPort, err = sbx.PublishPort(ctx, sandboxName, sandbox.VSCodePort)
 		if err != nil {
-			return fmt.Errorf("publish editor port: %w", err)
+			return "", fmt.Errorf("publish editor port: %w", err)
 		}
 		if hostPort == "" {
 			hostPort, err = sbx.WaitForPublishedHostPort(ctx, session.ID, sandbox.VSCodePort)
 			if err != nil {
-				return fmt.Errorf("resolve editor port: %w", err)
+				return "", fmt.Errorf("resolve editor port: %w", err)
 			}
 		}
 	}
 	if hostPort == "" {
-		return fmt.Errorf("editor port was not published")
+		return "", fmt.Errorf("editor port was not published")
 	}
 	webURL := "http://127.0.0.1:" + hostPort
 	if sbx.VSCodeServerAvailable(ctx, webURL) {
-		return nil
+		return hostPort, nil
+	}
+	if err := sandbox.InstallCodeServer(ctx, session.WorkspacePath); err != nil {
+		// The sandbox falls back to downloading code-server itself.
+		slog.Warn("install cached code-server", "session_id", session.ID, "error", err)
 	}
 	if err := sbx.StartVSCodeServer(ctx, session.ID, session.WorkspacePath); err != nil {
-		return err
+		return "", err
 	}
 	if err := sbx.WaitForVSCodeServer(ctx, webURL); err != nil {
-		return err
+		return "", err
 	}
-	return nil
+	return hostPort, nil
 }
 
 func markOpenCodeWebSessionsStoppedOnStartup(srv *server.Server) {
-	for _, session := range srv.SessionsSnapshot() {
+	sessions := srv.SessionsSnapshot()
+	healthy := adoptableSessions(sessions)
+	for _, session := range sessions {
 		if session.Mode != "opencode-web" && session.Mode != "terminal" {
 			continue
 		}
@@ -241,6 +271,15 @@ func markOpenCodeWebSessionsStoppedOnStartup(srv *server.Server) {
 		}
 		if (session.Status != "running" && session.Status != "restoring") || session.WorkspacePath == "" {
 			continue
+		}
+		// The sandbox daemon runs as its own service, so the sandbox and its
+		// OpenCode server outlive an Anvil restart. Keep such a session running,
+		// and attach a keep-alive client: sbx stops a sandbox a few minutes after
+		// its last attached client (the old Anvil's) goes away.
+		if healthy[session.ID] {
+			if err := sandbox.NewSBX(os.Stdout, os.Stderr).KeepAlive(session.ID); err == nil {
+				continue
+			}
 		}
 		srv.UpdateSession(session.ID, func(current *server.Session) {
 			current.Status = "stopped"
@@ -256,6 +295,54 @@ func markOpenCodeWebSessionsStoppedOnStartup(srv *server.Server) {
 			}
 		})
 	}
+}
+
+// adoptableSessions health-checks running OpenCode sessions in parallel. A
+// memory-starved host can answer slowly right after a restart, so each session
+// gets a few attempts before it is treated as stopped.
+func adoptableSessions(sessions []*server.Session) map[string]bool {
+	healthy := map[string]bool{}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, session := range sessions {
+		if session.Status != "running" || session.Mode != "opencode-web" || session.Sandbox == nil || session.Sandbox.WebURL == "" {
+			continue
+		}
+		wg.Add(1)
+		go func(session *server.Session) {
+			defer wg.Done()
+			if openCodeServerHealthy(session.Sandbox.WebURL) {
+				mu.Lock()
+				healthy[session.ID] = true
+				mu.Unlock()
+			}
+		}(session)
+	}
+	wg.Wait()
+	return healthy
+}
+
+func openCodeServerHealthy(webURL string) bool {
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			time.Sleep(time.Second)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(webURL, "/")+"/global/health", nil)
+		if err != nil {
+			cancel()
+			return false
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		cancel()
+		if err == nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			return true
+		}
+	}
+	return false
 }
 
 func restoreOpenCodeWebSession(ctx context.Context, srv *server.Server, session *server.Session, logger *slog.Logger) {
@@ -355,7 +442,12 @@ func restoreTerminalSession(ctx context.Context, srv *server.Server, session *se
 	if session.Sandbox != nil {
 		ports = session.Sandbox.PublishedPorts
 	}
-	if _, err := sbx.CreateSession(ctx, sandbox.SessionSpec{ID: session.ID, Agent: session.Agent, Template: sessionTemplate(os.Getenv("ANVIL_TEMPLATE"), session.Agent), WorkspacePath: session.WorkspacePath, PublishPorts: ports}); err != nil {
+	_, err := sbx.CreateSession(ctx, sandbox.SessionSpec{ID: session.ID, Agent: session.Agent, Template: configuredTemplate(session.Agent), WorkspacePath: session.WorkspacePath, PublishPorts: ports})
+	if err != nil && sandboxExists(ctx, session.ID) {
+		// The sandbox outlived an Anvil restart; the terminal reattaches to it.
+		err = nil
+	}
+	if err != nil {
 		logger.Warn("restore terminal", "error", err)
 		deleted := false
 		srv.UpdateSession(session.ID, func(current *server.Session) {
@@ -404,7 +496,7 @@ func recreateOpenCodeWebSandbox(ctx context.Context, sbx *sandbox.SBX, session *
 			return nil, err
 		}
 	}
-	spec := sandbox.SessionSpec{ID: session.ID, Agent: "opencode", Template: sessionTemplate(os.Getenv("ANVIL_TEMPLATE"), "opencode"), WorkspacePath: session.WorkspacePath, PublishPorts: sessionPublishedPorts(session)}
+	spec := sandbox.SessionSpec{ID: session.ID, Agent: "opencode", Template: configuredTemplate("opencode"), WorkspacePath: session.WorkspacePath, PublishPorts: sessionPublishedPorts(session)}
 	hostPorts, err := sbx.CreateSession(ctx, spec)
 	if err != nil && !removeFirst {
 		// A sandbox with this name may survive from an older Anvil or a crash; replace it once.
@@ -478,6 +570,20 @@ func defaultSessionSmallModel() string {
 		return model
 	}
 	return config.DefaultSmallModel
+}
+
+func sandboxExists(ctx context.Context, id string) bool {
+	names, err := sandbox.ListSandboxNames(ctx)
+	return err == nil && slices.Contains(names, sandbox.Name(id))
+}
+
+// configuredTemplate is the template for restoring a session. ANVIL_TEMPLATE is
+// an OpenCode image, so other agents keep their own default template.
+func configuredTemplate(agent string) string {
+	if agent == "" || agent == "opencode" {
+		return sessionTemplate(os.Getenv("ANVIL_TEMPLATE"), agent)
+	}
+	return sessionTemplate("", agent)
 }
 
 func sessionTemplate(template string, agent string) string {
@@ -658,6 +764,9 @@ func sessionPublishedPorts(session *server.Session) []string {
 	}
 	if !hasSandboxPort(ports, "4096") {
 		ports = append(ports, "4096")
+	}
+	if !hasSandboxPort(ports, sandbox.VSCodePort) {
+		ports = append(ports, sandbox.VSCodePort)
 	}
 	return ports
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
@@ -201,6 +202,47 @@ func (s *SBX) StartOpenCodeServerWithDebug(ctx context.Context, id string, works
 	}
 	go func() { _ = cmd.Wait() }()
 	return nil
+}
+
+// KeepAlive keeps an idle client attached to a running sandbox so sbx keeps it
+// up, for sessions adopted after an Anvil restart (sbx stops a sandbox a few
+// minutes after its last client leaves). If the client exits, for example under
+// memory pressure, it reattaches with backoff; it stops once the sandbox is gone,
+// so a stopped or deleted session is never brought back. The clients belong to
+// this Anvil process and end with it.
+func (s *SBX) KeepAlive(id string) error {
+	if _, err := exec.LookPath("sbx"); err != nil {
+		return fmt.Errorf("attach keep-alive to sandbox: %w", err)
+	}
+	go keepAttached(Name(id))
+	return nil
+}
+
+func keepAttached(name string) {
+	quickFailures := 0
+	for quickFailures < 5 {
+		started := time.Now()
+		cmd := exec.Command("sbx", "exec", name, "--", "sh", "-c", "exec sleep infinity")
+		cmd.Env = os.Environ()
+		output, err := cmd.CombinedOutput()
+		message := cliMessage(output)
+		if sandboxGone(message) {
+			return
+		}
+		if time.Since(started) > time.Minute {
+			quickFailures = 0
+		} else {
+			quickFailures++
+		}
+		slog.Warn("sandbox keep-alive exited; reattaching", "sandbox", name, "error", err, "output", message)
+		time.Sleep(time.Duration(quickFailures) * 5 * time.Second)
+	}
+	slog.Warn("sandbox keep-alive gave up; sbx may stop the idle sandbox", "sandbox", name)
+}
+
+func sandboxGone(message string) bool {
+	message = strings.ToLower(message)
+	return strings.Contains(message, "not found") || strings.Contains(message, "no such sandbox")
 }
 
 func (s *SBX) WaitForOpenCodeServer(ctx context.Context, webURL string) error {

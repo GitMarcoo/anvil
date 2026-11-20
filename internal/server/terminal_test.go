@@ -43,3 +43,49 @@ func TestTerminalExecArgsEnablesRequestedJVMDebugEnvironment(t *testing.T) {
 		t.Fatalf("debug-enabled terminal args = %#v", args)
 	}
 }
+
+func TestClaudeTerminalGetsAnvilInstructions(t *testing.T) {
+	session := &Session{ID: "session-1", Agent: "claude", WorkspacePath: "/workspace/repo"}
+	command := terminalStartCommand(session, "claude", false)
+	for _, want := range []string{"exec claude", "--append-system-prompt", "/workspace/repo/.git/ANVIL_AGENT_INSTRUCTIONS.md", "--continue"} {
+		if !strings.Contains(command, want) {
+			t.Errorf("claude start command %q does not contain %q", command, want)
+		}
+	}
+	if shell := terminalStartCommand(session, "claude", true); strings.Contains(shell, "claude") {
+		t.Errorf("shell terminal should not start claude: %q", shell)
+	}
+}
+
+func TestTerminalProcessReplaysOutputToReconnectingClient(t *testing.T) {
+	process := &terminalProcess{clients: map[*terminalClient]struct{}{}, done: make(chan struct{})}
+	first, replay := process.attach()
+	if replay != "" {
+		t.Fatalf("new process replay = %q", replay)
+	}
+	process.broadcast("hello ")
+	if got := <-first.output; got != "hello " {
+		t.Fatalf("attached client got %q", got)
+	}
+	process.detach(first)
+	process.broadcast("world")
+	second, replay := process.attach()
+	if replay != "hello world" {
+		t.Fatalf("reconnect replay = %q, want output written while detached too", replay)
+	}
+	process.finish("bye" + terminalExitedMarker)
+	if got := <-second.output; !strings.Contains(got, terminalExitedMarker) {
+		t.Fatalf("exit notice = %q", got)
+	}
+	if _, open := <-second.output; open {
+		t.Fatal("client channel should close when the process exits")
+	}
+}
+
+func TestAppendScrollbackKeepsNewestOutputFromLineStart(t *testing.T) {
+	buffer := appendScrollback(nil, strings.Repeat("a", terminalScrollbackLimit-2)+"\n")
+	buffer = appendScrollback(buffer, "xx\nnewest")
+	if string(buffer) != "xx\nnewest" {
+		t.Fatalf("scrollback = %q, want the old partial line dropped", string(buffer))
+	}
+}

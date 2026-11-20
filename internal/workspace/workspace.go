@@ -19,7 +19,20 @@ const agentAPIRequestsInstructions = `When you add or change HTTP APIs, create o
 
 const agentMergeRequestInstructions = `When preparing code changes that may be published, keep .git/ANVIL_MERGE_REQUEST.md updated with concise ## Why, ## What Was Implemented, and ## Validation sections. Describe only changes present on the current branch and validation actually run.`
 
-const agentInstructions = `# Anvil sandbox preview
+const agentAnvilEnvironmentInstructions = `# Working inside Anvil
+
+You are running in an Anvil session: an isolated Docker sandbox with this Git repository checked out in the current directory. The user watches and steers you from the Anvil web dashboard, which shows the session next to these panels:
+- Preview: shows a web app served from the sandbox on port 5173, 3000, 4173, 8080 or 8000 (see "Anvil sandbox preview" below for how to start one).
+- Terminal: a separate shell in the same sandbox and workspace, so the user can run commands alongside you.
+- API: runs the HTTP requests listed in .anvil/api-requests.json against the previewed app.
+- Review: shows the branch diff. The Publish button commits, pushes and opens a pull request, using .git/ANVIL_MERGE_REQUEST.md as its description.
+- Editor: opens the same workspace in VS Code in the browser.
+
+Your terminal session keeps running when the user closes or refreshes the browser, so long-running work continues. Work on the current branch and leave publishing (commit, push, pull request) to the user unless they ask you to. Files under .git (such as these instructions and ANVIL_MERGE_REQUEST.md) are not part of the repository. When ANVIL_JDWP=1 is set, the user enabled JVM remote debugging: start Java apps with JDWP listening on 127.0.0.1:5005.`
+
+const agentInstructions = agentAnvilEnvironmentInstructions + `
+
+# Anvil sandbox preview
 
 When this repository contains a runnable web app, start or refresh its development server after making changes so the Anvil Preview panel can show it. Inspect the repository's scripts and use its existing package manager and start command.
 
@@ -42,6 +55,9 @@ func EnsureAgentInstructions(workspacePath string) error {
 	content, err := os.ReadFile(path)
 	if err == nil {
 		updated := string(content)
+		if !strings.Contains(updated, "# Working inside Anvil") {
+			updated = agentAnvilEnvironmentInstructions + "\n\n" + updated
+		}
 		for _, item := range []struct{ marker, instruction string }{
 			{marker: ".anvil/api-requests.json", instruction: agentAPIRequestsInstructions},
 			{marker: ".git/ANVIL_MERGE_REQUEST.md", instruction: agentMergeRequestInstructions},

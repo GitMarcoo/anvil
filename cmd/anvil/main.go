@@ -66,8 +66,12 @@ func newServeCommand() *cobra.Command {
 			if err := srv.LoadSessions(cmd.Context(), sessionStore); err != nil {
 				return fmt.Errorf("load sessions: %w", err)
 			}
+			if err := srv.LoadSchedules(cmd.Context(), sessionStore); err != nil {
+				return fmt.Errorf("load schedules: %w", err)
+			}
 			srv.SetSessionStore(sessionStore)
 			srv.SetTaskStore(sessionStore)
+			srv.SetScheduleStore(sessionStore)
 			srv.SetTaskWebhook(os.Getenv("ANVIL_HERMES_WEBHOOK_URL"), os.Getenv("ANVIL_HERMES_WEBHOOK_SECRET"))
 			srv.SetUIDir(cfg.UIDir)
 			markOpenCodeWebSessionsStoppedOnStartup(srv)
@@ -80,6 +84,7 @@ func newServeCommand() *cobra.Command {
 				defer cancel()
 				warmUpAndCleanUp(ctx, deletedSessions, logger)
 			}()
+			go srv.RunScheduler(cmd.Context())
 			logger.Info("starting api server", "address", cfg.Address)
 			return server.ListenAndServe(cmd.Context(), cfg.Address, srv.Handler())
 		},

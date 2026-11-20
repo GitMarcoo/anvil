@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"regexp"
@@ -31,6 +32,10 @@ func acquireCLI(ctx context.Context) (func(), error) {
 // RunCLI runs a short-lived sbx management command and returns its combined output.
 // Long-running commands such as `sbx exec` must not use it, because they would hold a slot.
 func RunCLI(ctx context.Context, args ...string) ([]byte, error) {
+	return runCLI(ctx, nil, args...)
+}
+
+func runCLI(ctx context.Context, stdin io.Reader, args ...string) ([]byte, error) {
 	release, err := acquireCLI(ctx)
 	if err != nil {
 		return nil, err
@@ -38,6 +43,7 @@ func RunCLI(ctx context.Context, args ...string) ([]byte, error) {
 	defer release()
 	cmd := exec.CommandContext(ctx, "sbx", args...)
 	cmd.Env = os.Environ()
+	cmd.Stdin = stdin
 	cmd.WaitDelay = time.Second
 	return cmd.CombinedOutput()
 }

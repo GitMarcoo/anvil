@@ -22,9 +22,9 @@ type previewPortCacheEntry struct {
 	expiresAt time.Time
 }
 
-// Published ports only change through Anvil (create, publish, stop), and those
-// paths invalidate the cache, so it can live much longer than the UI poll interval.
-const previewPortCacheTTL = 2 * time.Minute
+// Published ports only change through Anvil (create, publish, restart, stop),
+// and those paths invalidate the cache, so entries can live long.
+const previewPortCacheTTL = 30 * time.Minute
 
 func (s *Server) listPreviewPorts(w http.ResponseWriter, r *http.Request) {
 	session, ok := s.previewSession(r.PathValue("id"))
@@ -244,6 +244,27 @@ func (s *Server) publishedHostPorts(ctx context.Context, session *Session, wantP
 	s.previewPortCache[session.ID] = previewPortCacheEntry{hostPorts: hostPorts, expiresAt: now.Add(previewPortCacheTTL)}
 	s.mu.Unlock()
 	return hostPorts, nil
+}
+
+// rememberHostPort adds a mapping learned outside a port query (for example from
+// sbx output) to the session's cached ports.
+func (s *Server) rememberHostPort(id, sandboxPort, hostPort string) {
+	if hostPort == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry, ok := s.previewPortCache[id]
+	if !ok || entry.expiresAt.Before(time.Now()) {
+		entry = previewPortCacheEntry{hostPorts: map[string]string{}, expiresAt: time.Now().Add(previewPortCacheTTL)}
+	}
+	ports := make(map[string]string, len(entry.hostPorts)+1)
+	for key, value := range entry.hostPorts {
+		ports[key] = value
+	}
+	ports[sandboxPort] = hostPort
+	entry.hostPorts = ports
+	s.previewPortCache[id] = entry
 }
 
 func sandboxPorts(specs []string) []int {

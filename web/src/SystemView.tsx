@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
+import { sessionDisplayName } from "./sessionNames";
 
 type Inventory = {
   name: string; agent: string; status: string; workspaces?: string[]; ports?: string[];
-  sessionId?: string; taskId?: string;
+  sessionId?: string; sessionTitle?: string; sessionRepo?: string; taskId?: string;
 };
 type Snapshot = {
   collectedAt: string; inventoryCollectedAt?: string; version?: string; sandboxError?: string; grafanaUrl?: string;
@@ -40,7 +41,7 @@ export function SystemView({ onSession, onTasks }: { onSession: (id: string) => 
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [diagnostic, setDiagnostic] = useState<Diagnostic | null>(null);
   const [diagnosticError, setDiagnosticError] = useState("");
   const [diagnosing, setDiagnosing] = useState(false);
@@ -108,7 +109,7 @@ export function SystemView({ onSession, onTasks }: { onSession: (id: string) => 
       <div className="system-table-scroll"><table className="system-table">
         <thead><tr><th>Name / owner</th><th>Agent</th><th>Status</th><th>Workspaces</th><th>Published ports</th></tr></thead>
         <tbody>{snapshot?.sandboxes.map(row => <tr key={row.name}>
-          <td><strong>{row.name}</strong><div>{row.sessionId ? <button className="system-text-button" onClick={() => onSession(row.sessionId!)}>Open Anvil session ↗</button> : row.taskId ? <button className="system-text-button" onClick={onTasks}>Anvil task: {row.taskId} ↗</button> : <small>Not managed by Anvil</small>}</div></td>
+          <td><strong>{row.name}</strong><div>{row.sessionId ? <button className="system-text-button" onClick={() => onSession(row.sessionId!)}>{sessionDisplayName({ id: row.sessionId, title: row.sessionTitle, repo: row.sessionRepo })} ↗</button> : row.taskId ? <button className="system-text-button" onClick={onTasks}>Anvil task: {row.taskId} ↗</button> : <small>Not managed by Anvil</small>}</div></td>
           <td>{row.agent || "—"}</td><td>{row.status || "Unknown"}</td>
           <td>{row.workspaces?.length ? row.workspaces.map(path => <code key={path}>{path}</code>) : "—"}</td>
           <td>{row.ports?.length ? row.ports.join(", ") : "—"}</td>

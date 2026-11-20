@@ -14,6 +14,9 @@ import (
 	gitpkg "anvil/internal/git"
 	"anvil/internal/server"
 	taskpkg "anvil/internal/task"
+	"net/http"
+	"net/http/httptest"
+	"sync"
 )
 
 func TestNoPushWhenValidationFails(t *testing.T) {
@@ -77,7 +80,8 @@ func TestSessionPublishDescriptionIncludesAgentReport(t *testing.T) {
 func TestSessionPublishedPortsRetainsPreviewPorts(t *testing.T) {
 	session := &server.Session{Sandbox: &server.Sandbox{PublishedPorts: []string{"3000", "5173"}}}
 	got := sessionPublishedPorts(session)
-	want := []string{"3000", "5173", "4096"}
+	// The editor port is published up front so opening VS Code needs no extra sbx call.
+	want := []string{"3000", "5173", "4096", "13337"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("published ports = %#v, want %#v", got, want)
 	}
@@ -205,5 +209,41 @@ func writeTestFile(t *testing.T, root, name, content string) {
 	}
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSessionWorkspaceRootFallsBackToConfiguredRoot(t *testing.T) {
+	t.Setenv("ANVIL_WORKSPACE_ROOT", "/var/lib/anvil/workspaces")
+	if got := sessionWorkspaceRoot(""); got != "/var/lib/anvil/workspaces" {
+		t.Fatalf("root = %q, want configured root", got)
+	}
+	if got := sessionWorkspaceRoot("/custom"); got != "/custom" {
+		t.Fatalf("root = %q, want requested root", got)
+	}
+}
+
+func TestAdoptableSessionsToleratesSlowStart(t *testing.T) {
+	calls := 0
+	var mu sync.Mutex
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls++
+		first := calls == 1
+		mu.Unlock()
+		if first {
+			w.WriteHeader(http.StatusServiceUnavailable) // still starting
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer slow.Close()
+	sessions := []*server.Session{
+		{ID: "slow", Status: "running", Mode: "opencode-web", Sandbox: &server.Sandbox{WebURL: slow.URL}},
+		{ID: "dead", Status: "running", Mode: "opencode-web", Sandbox: &server.Sandbox{WebURL: "http://127.0.0.1:1"}},
+		{ID: "terminal", Status: "running", Mode: "terminal", Sandbox: &server.Sandbox{WebURL: slow.URL}},
+	}
+	healthy := adoptableSessions(sessions)
+	if !healthy["slow"] || healthy["dead"] || healthy["terminal"] {
+		t.Fatalf("healthy = %v", healthy)
 	}
 }

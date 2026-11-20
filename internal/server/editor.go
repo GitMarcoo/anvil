@@ -40,7 +40,18 @@ func (s *Server) serveSessionEditor(w http.ResponseWriter, r *http.Request) {
 	defer s.editorMu.Unlock()
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 	defer cancel()
-	if err := s.editorStarter(ctx, session); err != nil {
+	editorURL := "/preview/" + id + "/" + sandbox.VSCodePort + "/"
+	knownHostPort := ""
+	if hostPorts, err := s.publishedHostPorts(ctx, session, sandbox.VSCodePort); err == nil {
+		knownHostPort = hostPorts[sandbox.VSCodePort]
+	}
+	// Reopening a running editor needs no sbx calls at all.
+	if knownHostPort != "" && sandbox.NewSBX(nil, nil).VSCodeServerAvailable(ctx, "http://127.0.0.1:"+knownHostPort) {
+		writeJSON(w, http.StatusOK, map[string]string{"url": editorURL})
+		return
+	}
+	hostPort, err := s.editorStarter(ctx, session, knownHostPort)
+	if err != nil {
 		writeError(w, http.StatusBadGateway, "start VS Code web editor: "+err.Error())
 		return
 	}
@@ -61,8 +72,7 @@ func (s *Server) serveSessionEditor(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "session stopped while starting editor")
 		return
 	}
-
-	editorURL := "/preview/" + id + "/" + sandbox.VSCodePort + "/"
+	s.rememberHostPort(id, sandbox.VSCodePort, hostPort)
 	writeJSON(w, http.StatusOK, map[string]string{"url": editorURL})
 }
 
@@ -82,7 +92,7 @@ const editorLaunchPage = `<!doctype html>
     #error { color: #f0a99c; white-space: pre-wrap; overflow-wrap: anywhere; }
   </style>
 </head>
-<body><main><div class="spinner" id="spinner"></div><h1 id="title">Starting your VS Code editor</h1><p id="status">Connecting to the sandbox. The first launch downloads code-server and can take a few minutes.</p><p id="error" hidden></p></main>
+<body><main><div class="spinner" id="spinner"></div><h1 id="title">Starting your VS Code editor</h1><p id="status">Connecting to the sandbox. The first launch in a workspace prepares code-server and takes a little longer.</p><p id="error" hidden></p></main>
 <script>
   const endpoint = window.location.pathname.replace(/\/open\/?$/, "");
   fetch(endpoint, { cache: "no-store" })
