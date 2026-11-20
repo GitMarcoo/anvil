@@ -277,7 +277,7 @@ func markOpenCodeWebSessionsStoppedOnStartup(srv *server.Server) {
 		// and attach a keep-alive client: sbx stops a sandbox a few minutes after
 		// its last attached client (the old Anvil's) goes away.
 		if healthy[session.ID] {
-			if err := sandbox.NewSBX(os.Stdout, os.Stderr).KeepAlive(session.ID); err == nil {
+			if err := keepSandboxAlive(session.ID); err == nil {
 				continue
 			}
 		}
@@ -300,10 +300,34 @@ func markOpenCodeWebSessionsStoppedOnStartup(srv *server.Server) {
 // adoptableSessions health-checks running OpenCode sessions in parallel. A
 // memory-starved host can answer slowly right after a restart, so each session
 // gets a few attempts before it is treated as stopped.
+//
+// Terminal sessions (Claude Code and other terminal agents) run their agent in
+// tmux inside the sandbox, so they survive too as long as the sandbox still
+// runs; the next terminal connection reattaches to it.
 func adoptableSessions(sessions []*server.Session) map[string]bool {
 	healthy := map[string]bool{}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
+	var terminalSessions []*server.Session
+	for _, session := range sessions {
+		if session.Status == "running" && session.Mode == "terminal" && session.Sandbox != nil {
+			terminalSessions = append(terminalSessions, session)
+		}
+	}
+	if len(terminalSessions) > 0 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			running := runningSandboxNames()
+			mu.Lock()
+			defer mu.Unlock()
+			for _, session := range terminalSessions {
+				if running[sandbox.Name(session.ID)] {
+					healthy[session.ID] = true
+				}
+			}
+		}()
+	}
 	for _, session := range sessions {
 		if session.Status != "running" || session.Mode != "opencode-web" || session.Sandbox == nil || session.Sandbox.WebURL == "" {
 			continue
@@ -320,6 +344,29 @@ func adoptableSessions(sessions []*server.Session) map[string]bool {
 	}
 	wg.Wait()
 	return healthy
+}
+
+// keepSandboxAlive and runningSandboxNames are variables so startup recovery
+// can be tested without sbx.
+var keepSandboxAlive = func(id string) error {
+	return sandbox.NewSBX(os.Stdout, os.Stderr).KeepAlive(id)
+}
+
+var runningSandboxNames = func() map[string]bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	entries, err := sandbox.ReadInventory(ctx, sandbox.RunMonitorCommand)
+	if err != nil {
+		slog.Warn("list sandboxes for startup recovery", "error", err)
+		return nil
+	}
+	running := map[string]bool{}
+	for _, entry := range entries {
+		if status := strings.ToLower(entry.Status); status == "" || strings.Contains(status, "running") {
+			running[entry.Name] = true
+		}
+	}
+	return running
 }
 
 func openCodeServerHealthy(webURL string) bool {

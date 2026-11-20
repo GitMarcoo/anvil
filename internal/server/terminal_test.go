@@ -1,6 +1,7 @@
 package server
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -87,5 +88,37 @@ func TestAppendScrollbackKeepsNewestOutputFromLineStart(t *testing.T) {
 	buffer = appendScrollback(buffer, "xx\nnewest")
 	if string(buffer) != "xx\nnewest" {
 		t.Fatalf("scrollback = %q, want the old partial line dropped", string(buffer))
+	}
+}
+
+func TestTerminalHidesSBXRefreshLockWarning(t *testing.T) {
+	input := "WARN: docker hub refresh lock held by another process: context deadline exceeded\r\nagent@box:~/repo$ "
+	if got := stripSBXTerminalNoise(input); got != "agent@box:~/repo$ " {
+		t.Fatalf("stripSBXTerminalNoise = %q", got)
+	}
+	if got := stripSBXTerminalNoise("plain output\r\n"); got != "plain output\r\n" {
+		t.Fatalf("unrelated output changed: %q", got)
+	}
+}
+
+func TestTerminalLaunchReattachesToTmuxSession(t *testing.T) {
+	workspace := t.TempDir()
+	scriptPath, confPath, err := writeTerminalFiles(workspace, "agent", "exec claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := terminalLaunchCommand("agent", scriptPath, confPath)
+	for _, want := range []string{"new-session -A -s agent", "-L anvil", "/tmp/anvil-terminal-agent.pid", `kill "$anvil_old_pid"`} {
+		if !strings.Contains(command, want) {
+			t.Errorf("launch command %q does not contain %q", command, want)
+		}
+	}
+	script, err := os.ReadFile(scriptPath)
+	if err != nil || !strings.Contains(string(script), "exec claude") || !strings.Contains(string(script), workspace) {
+		t.Fatalf("start script = %q, %v", script, err)
+	}
+	conf, err := os.ReadFile(confPath)
+	if err != nil || !strings.Contains(string(conf), "escape-time 0") {
+		t.Fatalf("tmux config = %q, %v", conf, err)
 	}
 }

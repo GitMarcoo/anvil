@@ -247,3 +247,31 @@ func TestAdoptableSessionsToleratesSlowStart(t *testing.T) {
 		t.Fatalf("healthy = %v", healthy)
 	}
 }
+
+func TestStartupKeepsTerminalSessionsWhoseSandboxStillRuns(t *testing.T) {
+	workspacePath := t.TempDir()
+	sessions := []*server.Session{
+		{ID: "claude-alive", Status: "running", Mode: "terminal", Agent: "claude", WorkspacePath: workspacePath, Sandbox: &server.Sandbox{Name: "anvil-claude-alive"}},
+		{ID: "claude-gone", Status: "running", Mode: "terminal", Agent: "claude", WorkspacePath: workspacePath, Sandbox: &server.Sandbox{Name: "anvil-claude-gone"}},
+	}
+	originalList, originalKeep := runningSandboxNames, keepSandboxAlive
+	t.Cleanup(func() { runningSandboxNames, keepSandboxAlive = originalList, originalKeep })
+	runningSandboxNames = func() map[string]bool { return map[string]bool{"anvil-claude-alive": true} }
+	var kept []string
+	keepSandboxAlive = func(id string) error { kept = append(kept, id); return nil }
+	srv := server.NewWithSessions(nil, nil, nil, nil)
+	if err := srv.LoadSessions(context.Background(), startupSessionStore{sessions: sessions}); err != nil {
+		t.Fatal(err)
+	}
+	markOpenCodeWebSessionsStoppedOnStartup(srv)
+	got := map[string]*server.Session{}
+	for _, session := range srv.SessionsSnapshot() {
+		got[session.ID] = session
+	}
+	if got["claude-alive"].Status != "running" || len(kept) != 1 || kept[0] != "claude-alive" {
+		t.Fatalf("live terminal session = %+v, keep-alives = %v", got["claude-alive"], kept)
+	}
+	if got["claude-gone"].Status != "stopped" {
+		t.Fatalf("terminal session without a sandbox = %+v", got["claude-gone"])
+	}
+}

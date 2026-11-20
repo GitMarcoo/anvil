@@ -155,8 +155,16 @@ func terminalCommand(session *Session, id string, shell bool) *exec.Cmd {
 	if agent == "" {
 		agent = "opencode"
 	}
+	kind := "agent"
+	if shell {
+		kind = "shell"
+	}
 	startCommand := terminalStartCommand(session, agent, shell)
-	command := exec.Command("sbx", terminalExecArgs(session, id, agent, startCommand)...)
+	launch := startCommand
+	if scriptPath, confPath, err := writeTerminalFiles(session.WorkspacePath, kind, startCommand); err == nil {
+		launch = terminalLaunchCommand(kind, scriptPath, confPath)
+	}
+	command := exec.Command("sbx", terminalExecArgs(session, id, agent, launch)...)
 	command.Env = os.Environ()
 	if agent == "opencode" {
 		if apiKey := sandbox.ConfiguredOpenAIAPIKey(); apiKey != "" {
@@ -164,6 +172,54 @@ func terminalCommand(session *Session, id string, shell bool) *exec.Cmd {
 		}
 	}
 	return command
+}
+
+// terminalTmuxConfig keeps tmux out of the way: no status bar, no Escape delay
+// (Claude Code and OpenCode use Escape), and output goes to the browser
+// terminal's normal screen so its scrollback keeps working.
+const terminalTmuxConfig = `set -g status off
+set -sg escape-time 0
+set -g history-limit 50000
+set -g mouse off
+set -g default-terminal "screen-256color"
+set -ga terminal-overrides ",*:smcup@:rmcup@"
+set -ga terminal-overrides ",xterm-256color:Tc"
+`
+
+// writeTerminalFiles stores the start script and tmux config in the
+// workspace's .git directory, which the sandbox shares, so the launch command
+// does not need nested shell quoting.
+func writeTerminalFiles(workspacePath string, kind string, startCommand string) (string, string, error) {
+	dir := filepath.Join(workspacePath, ".git", "anvil-terminal")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", "", err
+	}
+	scriptPath := filepath.Join(dir, kind+".sh")
+	script := "cd " + terminalShellQuote(workspacePath) + " || exit 1\n" + startCommand + "\n"
+	if err := os.WriteFile(scriptPath, []byte(script), 0o644); err != nil {
+		return "", "", err
+	}
+	confPath := filepath.Join(dir, "tmux.conf")
+	if err := os.WriteFile(confPath, []byte(terminalTmuxConfig), 0o644); err != nil {
+		return "", "", err
+	}
+	return scriptPath, confPath, nil
+}
+
+// terminalLaunchCommand runs the terminal inside a tmux session in the
+// sandbox. A new connection (after a browser refresh, an Anvil restart, or a
+// dropped connection) attaches to the session that is already running instead
+// of starting a second agent. Without tmux it starts the agent directly, first
+// stopping the one a previous connection left behind, so agents never pile up.
+func terminalLaunchCommand(kind string, scriptPath string, confPath string) string {
+	script := terminalShellQuote(scriptPath)
+	pidFile := terminalShellQuote("/tmp/anvil-terminal-" + kind + ".pid")
+	return `case "${TERM:-}" in ""|dumb) TERM=xterm-256color;; esac; export TERM COLORTERM=truecolor; ` +
+		`if command -v tmux >/dev/null 2>&1; then ` +
+		`tmux -L anvil -f ` + terminalShellQuote(confPath) + ` new-session -A -s ` + kind + ` "sh ` + script + `" && exit 0; ` +
+		`fi; ` +
+		`if [ -f ` + pidFile + ` ]; then anvil_old_pid=$(cat ` + pidFile + `); [ -n "$anvil_old_pid" ] && kill "$anvil_old_pid" 2>/dev/null; fi; ` +
+		`echo $$ > ` + pidFile + `; exec sh ` + script
 }
 
 func terminalStartCommand(session *Session, agent string, shell bool) string {
@@ -199,7 +255,9 @@ func (s *Server) pumpTerminal(process *terminalProcess) {
 	for {
 		n, err := process.pty.Read(buffer)
 		if n > 0 {
-			process.broadcast(string(buffer[:n]))
+			if data := stripSBXTerminalNoise(string(buffer[:n])); data != "" {
+				process.broadcast(data)
+			}
 		}
 		if err != nil {
 			break
@@ -275,6 +333,22 @@ func (p *terminalProcess) kill() {
 		_ = p.command.Process.Kill()
 	}
 	_ = p.pty.Close()
+}
+
+// sbxRefreshLockWarning is printed by every sbx command that times out waiting
+// for the sbx daemon's Docker Hub refresh lock. It is harmless (the command
+// still runs), but sbx exec writes it into the terminal, where it looks like
+// output from the user's shell.
+const sbxRefreshLockWarning = "WARN: docker hub refresh lock held by another process: context deadline exceeded"
+
+func stripSBXTerminalNoise(data string) string {
+	if !strings.Contains(data, sbxRefreshLockWarning) {
+		return data
+	}
+	for _, line := range []string{sbxRefreshLockWarning + "\r\n", sbxRefreshLockWarning + "\n", sbxRefreshLockWarning} {
+		data = strings.ReplaceAll(data, line, "")
+	}
+	return data
 }
 
 // appendScrollback keeps the newest output within the limit, starting the kept
