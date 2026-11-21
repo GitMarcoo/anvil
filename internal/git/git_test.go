@@ -136,6 +136,22 @@ func TestPullDefaultBranchIntoCurrentBranch(t *testing.T) {
 	if !commitResult.Changed || commitResult.Commit == "" || commitResult.Branch != "feature/ui" {
 		t.Fatalf("commit and push result = %+v", commitResult)
 	}
+
+	// Nothing new: no commit and no push.
+	if again, err := c.CommitAndPush(ctx, clone, "Nothing"); err != nil || again.Changed || again.Output != "No changes to commit." {
+		t.Fatalf("clean commit and push = %+v, %v", again, err)
+	}
+	// A commit made outside Anvil with a clean tree is still pushed.
+	writeFile(t, clone, "agent-commit.txt", "agent\n")
+	runGit(t, ctx, clone, "add", ".")
+	runGit(t, ctx, clone, "-c", "user.name=Agent", "-c", "user.email=agent@example.com", "commit", "-m", "agent commit")
+	pushed, err := c.CommitAndPush(ctx, clone, "Push existing")
+	if err != nil || pushed.Changed {
+		t.Fatalf("push existing commits = %+v, %v", pushed, err)
+	}
+	if remoteLog, err := output(ctx, remote, "log", "--oneline", "-1", "feature/ui"); err != nil || !strings.Contains(remoteLog, "agent commit") {
+		t.Fatalf("remote feature/ui = %q, %v", remoteLog, err)
+	}
 }
 
 func TestChangeSummaryIncludesUntrackedAndTrackedStates(t *testing.T) {

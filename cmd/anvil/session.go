@@ -255,7 +255,11 @@ func startSessionEditor(ctx context.Context, session *server.Session, knownHostP
 	return hostPort, nil
 }
 
-func markOpenCodeWebSessionsStoppedOnStartup(srv *server.Server) {
+// markOpenCodeWebSessionsStoppedOnStartup marks sessions whose sandbox did not
+// survive the Anvil restart as stopped. It returns those with auto-start on,
+// so they can be started again; sessions the user stopped are never included.
+func markOpenCodeWebSessionsStoppedOnStartup(srv *server.Server) []string {
+	var autoStart []string
 	sessions := srv.SessionsSnapshot()
 	healthy := adoptableSessions(sessions)
 	for _, session := range sessions {
@@ -295,7 +299,42 @@ func markOpenCodeWebSessionsStoppedOnStartup(srv *server.Server) {
 				current.Sandbox.OpenCodeSessionID = ""
 			}
 		})
+		if session.AutoStart {
+			autoStart = append(autoStart, session.ID)
+		}
 	}
+	return autoStart
+}
+
+// autoStartConcurrency limits how many sandboxes start at once after an Anvil
+// restart; each start is a slow sbx call that loads the host.
+const autoStartConcurrency = 2
+
+// autoStartSessions restarts sessions like the Restart button does.
+func autoStartSessions(ctx context.Context, srv *server.Server, ids []string, logger *slog.Logger) {
+	if len(ids) == 0 {
+		return
+	}
+	logger.Info("auto-starting sessions", "count", len(ids))
+	slots := make(chan struct{}, autoStartConcurrency)
+	var wg sync.WaitGroup
+	for _, id := range ids {
+		select {
+		case <-ctx.Done():
+			wg.Wait()
+			return
+		case slots <- struct{}{}:
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-slots }()
+			if err := srv.RestartSessionAndWait(ctx, id); err != nil {
+				logger.Warn("auto-start session", "session_id", id, "error", err)
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 // adoptableSessions health-checks running OpenCode sessions in parallel. A

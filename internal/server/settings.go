@@ -74,14 +74,19 @@ type settingsResponse struct {
 	CollectedAt         time.Time      `json:"collectedAt"`
 }
 
-// Every sbx call costs seconds, so settings reads are cached briefly and
-// refreshed after each change.
+// Every sbx call costs seconds (tens of seconds on a busy host), so settings
+// are served from a cache that is warmed at startup and refreshed in the
+// background once it is older than settingsCacheTTL. Changes made through
+// Anvil update the cache directly instead of discarding it.
 const settingsCacheTTL = time.Minute
 
 type settingsCache struct {
-	mu       sync.Mutex
-	value    *settingsResponse
-	loadedAt time.Time
+	mu         sync.Mutex
+	value      *settingsResponse
+	loadedAt   time.Time
+	refreshing bool
+	// readMu serializes sbx reads so concurrent page loads share one.
+	readMu sync.Mutex
 }
 
 func (s *Server) SetSecretManager(manager SecretManager) {
@@ -100,12 +105,50 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.loadSettings(r.Context(), r.URL.Query().Get("refresh") == "true"))
 }
 
+// WarmSettings reads settings in the background so the first Settings visit
+// does not wait for sbx.
+func (s *Server) WarmSettings() {
+	go s.readSettings(context.Background(), time.Now())
+}
+
+// loadSettings returns cached settings when there are any, refreshing stale
+// ones in the background. Only force or an empty cache waits for sbx.
 func (s *Server) loadSettings(ctx context.Context, force bool) settingsResponse {
-	s.settings.mu.Lock()
-	defer s.settings.mu.Unlock()
-	if !force && s.settings.value != nil && time.Since(s.settings.loadedAt) < settingsCacheTTL {
-		return *s.settings.value
+	requested := time.Now()
+	if !force {
+		s.settings.mu.Lock()
+		cached := s.settings.value
+		if cached != nil {
+			if time.Since(s.settings.loadedAt) >= settingsCacheTTL && !s.settings.refreshing {
+				s.settings.refreshing = true
+				go func() {
+					s.readSettings(context.Background(), time.Now())
+					s.settings.mu.Lock()
+					s.settings.refreshing = false
+					s.settings.mu.Unlock()
+				}()
+			}
+			result := *cached
+			s.settings.mu.Unlock()
+			return result
+		}
+		s.settings.mu.Unlock()
 	}
+	return s.readSettings(ctx, requested)
+}
+
+// readSettings reads settings from sbx and caches them. A caller that waited
+// behind another read started after it was requested reuses that result.
+func (s *Server) readSettings(ctx context.Context, requested time.Time) settingsResponse {
+	s.settings.readMu.Lock()
+	defer s.settings.readMu.Unlock()
+	s.settings.mu.Lock()
+	if s.settings.value != nil && !s.settings.loadedAt.Before(requested) {
+		result := *s.settings.value
+		s.settings.mu.Unlock()
+		return result
+	}
+	s.settings.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	manager := s.secretManager()
@@ -136,29 +179,53 @@ func (s *Server) loadSettings(ctx context.Context, force bool) settingsResponse 
 		result.SandboxError = settingErr.Error()
 	}
 	for _, service := range sandbox.SecretServices {
-		status := secretStatus{Service: service, Label: secretServiceLabels[service]}
-		if stored[service] {
-			status.Configured, status.Source = true, "sandbox"
-		} else {
-			for _, name := range secretServiceEnv[service] {
-				if strings.TrimSpace(os.Getenv(name)) != "" {
-					status.Configured, status.Source = true, "environment"
-					break
-				}
-			}
-		}
-		result.Secrets = append(result.Secrets, status)
+		result.Secrets = append(result.Secrets, secretStatusFor(service, stored[service]))
 	}
 	if secretsErr == nil && settingErr == nil {
+		s.settings.mu.Lock()
 		s.settings.value, s.settings.loadedAt = &result, time.Now()
+		s.settings.mu.Unlock()
 	}
 	return result
 }
 
-func (s *Server) invalidateSettings() {
+func secretStatusFor(service string, stored bool) secretStatus {
+	status := secretStatus{Service: service, Label: secretServiceLabels[service]}
+	if stored {
+		status.Configured, status.Source = true, "sandbox"
+		return status
+	}
+	for _, name := range secretServiceEnv[service] {
+		if strings.TrimSpace(os.Getenv(name)) != "" {
+			status.Configured, status.Source = true, "environment"
+			break
+		}
+	}
+	return status
+}
+
+// updateCachedSettings applies a change Anvil just made to the cached
+// settings, so the next read reflects it without waiting for sbx.
+func (s *Server) updateCachedSettings(apply func(*settingsResponse)) {
 	s.settings.mu.Lock()
-	s.settings.value = nil
-	s.settings.mu.Unlock()
+	defer s.settings.mu.Unlock()
+	if s.settings.value == nil {
+		return
+	}
+	updated := *s.settings.value
+	updated.Secrets = append([]secretStatus(nil), updated.Secrets...)
+	apply(&updated)
+	s.settings.value = &updated
+}
+
+func (s *Server) updateCachedSecret(service string, stored bool) {
+	s.updateCachedSettings(func(settings *settingsResponse) {
+		for i := range settings.Secrets {
+			if settings.Secrets[i].Service == service {
+				settings.Secrets[i] = secretStatusFor(service, stored)
+			}
+		}
+	})
 }
 
 func (s *Server) setSecret(w http.ResponseWriter, r *http.Request) {
@@ -175,7 +242,7 @@ func (s *Server) setSecret(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.invalidateSettings()
+	s.updateCachedSecret(r.PathValue("service"), true)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -186,7 +253,7 @@ func (s *Server) removeSecret(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.invalidateSettings()
+	s.updateCachedSecret(r.PathValue("service"), false)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -209,7 +276,8 @@ func (s *Server) updateSandboxSettings(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadGateway, err.Error())
 			return
 		}
+		enabled := *req.ClaudeRemoteControl
+		s.updateCachedSettings(func(settings *settingsResponse) { settings.ClaudeRemoteControl = enabled })
 	}
-	s.invalidateSettings()
 	w.WriteHeader(http.StatusNoContent)
 }

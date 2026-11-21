@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -273,5 +275,54 @@ func TestStartupKeepsTerminalSessionsWhoseSandboxStillRuns(t *testing.T) {
 	}
 	if got["claude-gone"].Status != "stopped" {
 		t.Fatalf("terminal session without a sandbox = %+v", got["claude-gone"])
+	}
+}
+
+func TestAutoStartRestartsOnlyAutoStartSessionsTwoAtATime(t *testing.T) {
+	workspacePath := t.TempDir()
+	sessions := []*server.Session{
+		{ID: "main-1", Status: "running", Mode: "terminal", AutoStart: true, WorkspacePath: workspacePath},
+		{ID: "main-2", Status: "running", Mode: "opencode-web", AutoStart: true, WorkspacePath: workspacePath},
+		{ID: "main-3", Status: "restoring", Mode: "terminal", AutoStart: true, WorkspacePath: workspacePath},
+		{ID: "plain", Status: "running", Mode: "terminal", WorkspacePath: workspacePath},
+		{ID: "user-stopped", Status: "stopped", Mode: "terminal", AutoStart: true, WorkspacePath: workspacePath},
+	}
+	srv := server.NewWithSessions(nil, nil, nil, nil)
+	if err := srv.LoadSessions(context.Background(), startupSessionStore{sessions: sessions}); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	running, peak := 0, 0
+	restarted := map[string]bool{}
+	srv.SetSessionRestarter(func(ctx context.Context, session *server.Session, logger *slog.Logger) {
+		mu.Lock()
+		running++
+		peak = max(peak, running)
+		restarted[session.ID] = true
+		mu.Unlock()
+		time.Sleep(30 * time.Millisecond)
+		mu.Lock()
+		running--
+		mu.Unlock()
+		srv.UpdateSession(session.ID, func(current *server.Session) { current.Status = "running" })
+	})
+
+	ids := markOpenCodeWebSessionsStoppedOnStartup(srv)
+	slices.Sort(ids)
+	if strings.Join(ids, ",") != "main-1,main-2,main-3" {
+		t.Fatalf("auto-start ids = %v", ids)
+	}
+	autoStartSessions(context.Background(), srv, ids, slog.Default())
+	if len(restarted) != 3 || restarted["plain"] || restarted["user-stopped"] {
+		t.Fatalf("restarted = %v", restarted)
+	}
+	if peak > autoStartConcurrency {
+		t.Fatalf("peak concurrent starts = %d", peak)
+	}
+	for _, session := range srv.SessionsSnapshot() {
+		want := map[string]string{"main-1": "running", "main-2": "running", "main-3": "running", "plain": "stopped", "user-stopped": "stopped"}[session.ID]
+		if session.Status != want {
+			t.Errorf("%s status = %s, want %s", session.ID, session.Status, want)
+		}
 	}
 }

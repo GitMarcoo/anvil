@@ -28,6 +28,7 @@ func TestSQLiteSessionRoundTrip(t *testing.T) {
 		DebugEnabled:  true,
 		IDEAccessUser: "marco",
 		IsMain:        true,
+		AutoStart:     true,
 		RepositoryURL: "ssh://git@example.com/owner/repo.git",
 		WorkspacePath: "/var/lib/anvil/workspaces/anvil-session-1/repo",
 		Sandbox: &server.Sandbox{
@@ -56,7 +57,7 @@ func TestSQLiteSessionRoundTrip(t *testing.T) {
 		t.Fatalf("loaded sessions = %d, want 1", len(loaded))
 	}
 	got := loaded[0]
-	if got.ID != session.ID || got.Status != session.Status || got.Title != session.Title || got.Model != session.Model || got.Template != session.Template || got.WorkspacePath != session.WorkspacePath || got.DebugEnabled != session.DebugEnabled || got.IDEAccessUser != session.IDEAccessUser || got.IsMain != session.IsMain {
+	if got.ID != session.ID || got.Status != session.Status || got.Title != session.Title || got.Model != session.Model || got.Template != session.Template || got.WorkspacePath != session.WorkspacePath || got.DebugEnabled != session.DebugEnabled || got.IDEAccessUser != session.IDEAccessUser || got.IsMain != session.IsMain || got.AutoStart != session.AutoStart {
 		t.Fatalf("loaded session = %+v", got)
 	}
 	if got.Sandbox == nil || got.Sandbox.WebURL != session.Sandbox.WebURL || got.Sandbox.OpenCodeSessionID != session.Sandbox.OpenCodeSessionID || len(got.Sandbox.PublishedPorts) != 1 {
@@ -155,5 +156,43 @@ func TestWorkspaceTemplatesRoundTrip(t *testing.T) {
 	}
 	if loaded, _ := store.LoadWorkspaceTemplates(ctx); len(loaded) != 0 {
 		t.Fatalf("templates after delete = %+v", loaded)
+	}
+}
+
+func TestAutoStartMigrationEnablesExistingMainSandboxes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "anvil.db")
+	store, err := OpenSQLite(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, session := range []*server.Session{
+		{ID: "main", Status: "stopped", Mode: "terminal", IsMain: true, CreatedAt: time.Now().UTC()},
+		{ID: "plain", Status: "stopped", Mode: "terminal", CreatedAt: time.Now().UTC()},
+	} {
+		if err := store.SaveSession(ctx, session); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Simulate a database from before auto-start existed.
+	if _, err := store.db.ExecContext(ctx, `ALTER TABLE sessions DROP COLUMN auto_start`); err != nil {
+		t.Fatal(err)
+	}
+	store.Close()
+	store, err = OpenSQLite(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	loaded, err := store.LoadSessions(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, session := range loaded {
+		got[session.ID] = session.AutoStart
+	}
+	if !got["main"] || got["plain"] {
+		t.Fatalf("auto-start after migration = %v", got)
 	}
 }

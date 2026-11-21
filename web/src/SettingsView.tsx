@@ -97,10 +97,18 @@ export function SettingsView() {
 
   useEffect(() => { void load(); }, []);
 
+  // Anvil applies its own changes to the cached settings, so reloading
+  // without refresh is instant; reading sbx again can take many seconds.
   async function saved(message: string) {
     setNotice(message);
-    await load(true);
+    await load();
   }
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(""), 6000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
 
   async function toggleRemoteControl() {
     if (!settings) return;

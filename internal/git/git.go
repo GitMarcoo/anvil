@@ -232,7 +232,16 @@ func (c *Client) CommitAndPush(ctx context.Context, repositoryPath, message stri
 	}
 	result := CommitPushResult{Branch: state.Current}
 	if strings.TrimSpace(status) == "" {
-		result.Output = "No changes to commit."
+		// Commits made earlier (for example by the agent) still need pushing.
+		if !c.hasUnpushedCommits(ctx, repositoryPath, state.Current) {
+			result.Output = "No changes to commit."
+			return result, nil
+		}
+		pushOutput, err := output(ctx, repositoryPath, "push", "--set-upstream", "origin", state.Current)
+		if err != nil {
+			return result, fmt.Errorf("push existing commits: %w", err)
+		}
+		result.Output = strings.TrimSpace(pushOutput)
 		return result, nil
 	}
 	if err := run(ctx, repositoryPath, "add", "--all"); err != nil {
@@ -253,6 +262,18 @@ func (c *Client) CommitAndPush(ctx context.Context, repositoryPath, message stri
 	}
 	result.Output = strings.TrimSpace(pushOutput)
 	return result, nil
+}
+
+// hasUnpushedCommits reports whether HEAD has commits its remote branch lacks.
+// A branch that was never pushed counts as unpushed.
+func (c *Client) hasUnpushedCommits(ctx context.Context, repositoryPath, branch string) bool {
+	for _, base := range []string{"@{upstream}", "refs/remotes/origin/" + branch} {
+		count, err := output(ctx, repositoryPath, "rev-list", "--count", base+"..HEAD")
+		if err == nil {
+			return strings.TrimSpace(count) != "0"
+		}
+	}
+	return true
 }
 
 func validateBranchName(ctx context.Context, repositoryPath, branch string) error {

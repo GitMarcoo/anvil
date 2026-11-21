@@ -113,19 +113,49 @@ func (s *Server) stopSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) restartSession(w http.ResponseWriter, r *http.Request) {
-	if s.restarter == nil {
-		writeError(w, http.StatusNotImplemented, "session restart is not configured")
+	id := r.PathValue("id")
+	restore, status, err := s.beginSessionRestart(id)
+	if err != nil {
+		writeError(w, status, err.Error())
 		return
 	}
-	id := r.PathValue("id")
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), sessionRestoreTimeout)
+		defer cancel()
+		s.restarter(ctx, restore, s.logger.With("session_id", id))
+	}()
+	response := *restore
+	response.Status = "restoring"
+	response.Error = ""
+	writeJSON(w, http.StatusAccepted, &response)
+}
+
+// RestartSessionAndWait restarts a session like the Restart button and
+// returns when the restore has finished, so callers can limit how many
+// sandboxes start at once.
+func (s *Server) RestartSessionAndWait(ctx context.Context, id string) error {
+	restore, _, err := s.beginSessionRestart(id)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, sessionRestoreTimeout)
+	defer cancel()
+	s.restarter(ctx, restore, s.logger.With("session_id", id))
+	return nil
+}
+
+// beginSessionRestart checks that the session can be restarted and marks it
+// restoring. It returns the session to restore, or an HTTP status and error.
+func (s *Server) beginSessionRestart(id string) (*Session, int, error) {
+	if s.restarter == nil {
+		return nil, http.StatusNotImplemented, fmt.Errorf("session restart is not configured")
+	}
 	session := s.sessionSnapshot(id)
 	if session == nil {
-		writeError(w, http.StatusNotFound, "session not found")
-		return
+		return nil, http.StatusNotFound, fmt.Errorf("session not found")
 	}
 	if session.Mode != "opencode-web" && session.Mode != "terminal" {
-		writeError(w, http.StatusConflict, "only web and terminal sessions can be restarted")
-		return
+		return nil, http.StatusConflict, fmt.Errorf("only web and terminal sessions can be restarted")
 	}
 	if session.WorkspacePath == "" {
 		if workspacePath := recoverSessionWorkspace(session.ID); workspacePath != "" {
@@ -134,13 +164,8 @@ func (s *Server) restartSession(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if session.WorkspacePath == "" {
-		writeError(w, http.StatusConflict, "session workspace is not available")
-		return
+		return nil, http.StatusConflict, fmt.Errorf("session workspace is not available")
 	}
-	restoreSession := *session
-	responseSession := *session
-	responseSession.Status = "restoring"
-	responseSession.Error = ""
 	started := false
 	s.updateSession(id, func(session *Session) {
 		if session.Status == "deleted" {
@@ -151,16 +176,36 @@ func (s *Server) restartSession(w http.ResponseWriter, r *http.Request) {
 		started = true
 	})
 	if !started {
-		writeError(w, http.StatusConflict, "session was deleted before restart")
-		return
+		return nil, http.StatusConflict, fmt.Errorf("session was deleted before restart")
 	}
 	s.closeSessionTerminals(id)
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), sessionRestoreTimeout)
-		defer cancel()
-		s.restarter(ctx, &restoreSession, s.logger.With("session_id", id))
-	}()
-	writeJSON(w, http.StatusAccepted, &responseSession)
+	return session, 0, nil
+}
+
+// setAutoStartHandler sets whether a session's sandbox is started again when
+// Anvil starts after it was running.
+func (s *Server) setAutoStartHandler(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		AutoStart *bool `json:"autoStart"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.AutoStart == nil {
+		writeError(w, http.StatusBadRequest, "autoStart is required")
+		return
+	}
+	id := r.PathValue("id")
+	found := false
+	s.updateSession(id, func(session *Session) {
+		if session.Status == "deleted" {
+			return
+		}
+		found = true
+		session.AutoStart = *req.AutoStart
+	})
+	if !found {
+		writeError(w, http.StatusNotFound, "session not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, s.sessionSnapshot(id))
 }
 
 func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
@@ -195,8 +240,13 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "create session id")
 		return
 	}
+	// Main sandboxes start with Anvil unless the request says otherwise.
+	autoStart := req.IsMain
+	if req.AutoStart != nil {
+		autoStart = *req.AutoStart
+	}
 	// Leave the title empty until OpenCode has enough activity to generate a useful one.
-	session := &Session{ID: id, Status: "creating", Mode: sessionMode(req.Mode), Agent: req.Agent, Model: req.Model, Template: strings.TrimSpace(req.Template), DebugEnabled: req.DebugEnabled, IsMain: req.IsMain, RepositoryURL: req.RepositoryURL, CreatedAt: time.Now().UTC(), Sandbox: sandboxInfo(id, req.PublishPorts)}
+	session := &Session{ID: id, Status: "creating", Mode: sessionMode(req.Mode), Agent: req.Agent, Model: req.Model, Template: strings.TrimSpace(req.Template), DebugEnabled: req.DebugEnabled, IsMain: req.IsMain, AutoStart: autoStart, RepositoryURL: req.RepositoryURL, CreatedAt: time.Now().UTC(), Sandbox: sandboxInfo(id, req.PublishPorts)}
 	accepted := cloneSession(session)
 	s.setSession(session)
 	go s.runSessionCreate(id, req)
@@ -413,6 +463,10 @@ func (s *Server) setSessionMain(id string, isMain bool) *Session {
 	}
 	if isMain {
 		s.unmarkOtherMainSessionsLocked(&Session{ID: session.ID, RepositoryURL: session.RepositoryURL, IsMain: true})
+		// A newly pinned Main sandbox starts with Anvil, like a new one.
+		if !session.IsMain {
+			session.AutoStart = true
+		}
 	}
 	session.IsMain = isMain
 	s.saveSessionLocked(session)

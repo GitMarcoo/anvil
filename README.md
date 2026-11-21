@@ -341,6 +341,8 @@ The dashboard is served at `/ui/`. It opens into a coding workspace with recent 
 
 The dashboard also supports automated tasks and publishing session changes as pull requests. A session can be pinned as the Main sandbox for its repository; a repository has one Main pin at a time, while older and parallel sessions remain available under Disposable sessions. New disposable sessions and tasks can start from Main's latest pushed branch. Uncommitted Main workspace files are intentionally not copied into disposable clones; commit and push them first when they should be included. Sessions and tasks run in isolated workspaces.
 
+Sessions can **auto-start**: if Anvil restarts while such a session is running and its sandbox did not survive (for example after a host reboot), Anvil starts it again the way Restart does, two sandboxes at a time. Sessions you stopped stay stopped. Main sandboxes have auto-start on by default; switch it per session in the workspace actions, or with `PUT /sessions/<id>/auto-start` and `{"autoStart": true}`.
+
 The new-session dialog lets you choose an OpenCode `provider/model` identifier. Anvil remembers the selection in that browser and uses it for new OpenCode chat sessions, OpenCode terminal sessions, and automated tasks.
 
 OpenCode session/message storage is redirected into `.git/anvil-opencode-data` in the workspace clone, so chat history survives sandbox removal and restart while the workspace is retained. Existing sandbox storage is copied there the first time the updated runtime starts, when it is still available.

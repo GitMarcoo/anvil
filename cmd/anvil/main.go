@@ -76,9 +76,11 @@ func newServeCommand() *cobra.Command {
 			srv.SetTaskStore(sessionStore)
 			srv.SetScheduleStore(sessionStore)
 			srv.SetWorkspaceTemplateStore(sessionStore)
+			srv.WarmSettings()
 			srv.SetTaskWebhook(os.Getenv("ANVIL_HERMES_WEBHOOK_URL"), os.Getenv("ANVIL_HERMES_WEBHOOK_SECRET"))
 			srv.SetUIDir(cfg.UIDir)
-			markOpenCodeWebSessionsStoppedOnStartup(srv)
+			autoStart := markOpenCodeWebSessionsStoppedOnStartup(srv)
+			go autoStartSessions(cmd.Context(), srv, autoStart, logger)
 			deletedSessions, err := sessionStore.DeletedSessionWorkspaces(cmd.Context())
 			if err != nil {
 				logger.Warn("list deleted session workspaces", "error", err)

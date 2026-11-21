@@ -145,6 +145,7 @@ type Session struct {
 	DebugEnabled        bool      `json:"debugEnabled,omitempty"`
 	IDEAccessUser       string    `json:"ideAccessUser,omitempty"`
 	IsMain              bool      `json:"isMain,omitempty"`
+	AutoStart           bool      `json:"autoStart,omitempty"`
 	Title               string    `json:"title,omitempty"`
 	RepositoryURL       string    `json:"repo,omitempty"`
 	WorkspacePath       string    `json:"workspacePath,omitempty"`
@@ -206,6 +207,7 @@ type CreateSessionRequest struct {
 	Model         string   `json:"model,omitempty"`
 	DebugEnabled  bool     `json:"debugEnabled,omitempty"`
 	IsMain        bool     `json:"isMain,omitempty"`
+	AutoStart     *bool    `json:"autoStart,omitempty"`
 	Mode          string   `json:"mode,omitempty"`
 	Agent         string   `json:"agent,omitempty"`
 	WorkspaceRoot string   `json:"workspaceRoot,omitempty"`

@@ -30,6 +30,7 @@ type Session = {
   debugEnabled?: boolean;
   ideAccessUser?: string;
   isMain?: boolean;
+  autoStart?: boolean;
   title?: string;
   repo?: string;
   workspacePath?: string;
@@ -290,6 +291,16 @@ function App() {
   const [mobileWorkspacePane, setMobileWorkspacePane] = useState<"chat" | "tools">("chat");
   const [mobileBranchControlsOpen, setMobileBranchControlsOpen] = useState(false);
   const [mobileTopbarExpanded, setMobileTopbarExpanded] = useState(false);
+  const topbarRef = useRef<HTMLElement>(null);
+  useEffect(() => setMobileTopbarExpanded(false), [activeSessionId, view]);
+  useEffect(() => {
+    if (!mobileTopbarExpanded) return;
+    const closeOutside = (event: PointerEvent) => {
+      if (!topbarRef.current?.contains(event.target as Node)) setMobileTopbarExpanded(false);
+    };
+    document.addEventListener("pointerdown", closeOutside);
+    return () => document.removeEventListener("pointerdown", closeOutside);
+  }, [mobileTopbarExpanded]);
   const [chatWidth, setChatWidth] = useState(() => {
     const savedWidth = Number(window.localStorage.getItem("anvil.chatWidth"));
     return Number.isFinite(savedWidth) && savedWidth >= 32 && savedWidth <= 78 ? savedWidth : 62;
@@ -311,6 +322,9 @@ function App() {
   const [repo, setRepo] = useState("");
   const [sessionBaseBranch, setSessionBaseBranch] = useState("");
   const [createAsMain, setCreateAsMain] = useState(true);
+  const [autoStartNew, setAutoStartNew] = useState(true);
+  // Main sandboxes start with Anvil by default; others don't.
+  useEffect(() => setAutoStartNew(createAsMain), [createAsMain]);
   const [taskPrefill, setTaskPrefill] = useState<{ repo: string; baseBranch: string; nonce: number } | null>(null);
   const [manualRepo, setManualRepo] = useState(false);
   const [sessionMode, setSessionMode] = useState<"opencode-web" | "terminal">("opencode-web");
@@ -335,6 +349,12 @@ function App() {
   const [idePathCopied, setIDEPathCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  // Messages close themselves; failures stay longer so they can be read.
+  useEffect(() => {
+    if (!message) return;
+    const timer = window.setTimeout(() => setMessage(""), /fail|error|not responding/i.test(message) ? 15000 : 6000);
+    return () => window.clearTimeout(timer);
+  }, [message]);
 
   const activeSession = sessions.find((session) => session.id === activeSessionId) || null;
   const ideDialogSession = sessions.find((session) => session.id === ideDialogSessionId) || null;
@@ -720,6 +740,7 @@ function App() {
           keepWorkspace: true,
           debugEnabled: enableJavaDebug,
           isMain: createAsMain,
+          autoStart: autoStartNew,
           model: agent === "opencode" ? selectedModel : ""
         })
       });
@@ -879,6 +900,16 @@ function App() {
     } finally {
       setBusy(false);
       setPendingAction(null);
+    }
+  }
+
+  async function toggleAutoStart(session: Session) {
+    try {
+      const updated = await request<Session>(`/sessions/${session.id}/auto-start`, { method: "PUT", body: JSON.stringify({ autoStart: !session.autoStart }) });
+      setSessions((current) => current.map((item) => item.id === updated.id ? { ...item, autoStart: updated.autoStart } : item));
+      setMessage(updated.autoStart ? "This sandbox starts again automatically when Anvil restarts." : "Auto-start turned off for this sandbox.");
+    } catch (error) {
+      setMessage(error instanceof Error ? `Auto-start update failed: ${error.message}` : `Auto-start update failed: ${String(error)}`);
     }
   }
 
@@ -1064,7 +1095,7 @@ function App() {
       </aside>
 
       <section className="main-shell">
-        <header className="topbar">
+        <header className="topbar" ref={topbarRef}>
           <div className="topbar-context">
             <span className="topbar-kicker">{view === "system" ? "MONITORING" : view === "tasks" ? "AUTOMATION" : view === "settings" ? "CONFIGURATION" : "WORKSPACE"}</span>
             {view === "workspace" && activeSession ? (renamingSession ? (
@@ -1078,12 +1109,13 @@ function App() {
             {activeSession?.model && view === "workspace" && <span className="model-badge" title="Model used by this session">{activeSession.model}</span>}
             {activeSession?.debugEnabled && view === "workspace" && <span className="debug-badge" title="Session commands have ANVIL_JDWP=1">JDWP enabled</span>}
           </div>
-          <div className={`topbar-actions${mobileTopbarExpanded ? " mobile-expanded" : ""}`}>
+          <div className={`topbar-actions${mobileTopbarExpanded ? " mobile-expanded" : ""}`} onClick={(event) => { if ((event.target as HTMLElement).closest("button, a")) setMobileTopbarExpanded(false); }}>
             {activeSession && view === "workspace" && (
               <>
                 {activeSession.mode === "opencode-web" && <span className="usage-summary">{activeSession.usage ? `${formatCost(activeSession.usage.cost)} used` : activeSession.status !== "running" ? "Cost unavailable" : usageUnavailableFor === activeSession.id ? "No cost yet" : "Cost loading…"}</span>}
                 {activeSession.workspacePath && <button className="toolbar-button ide-connect-button" type="button" onClick={() => { setIDEAccessError(""); setIdeDialogSessionId(activeSession.id); }}>Connect IDE</button>}
                 {activeSession.pullRequestUrl && <a className="toolbar-button pull-request-link" href={activeSession.pullRequestUrl} target="_blank" rel="noreferrer" aria-label="Open pull request" title="Open pull request">Open PR ↗</a>}
+                {["opencode-web", "terminal"].includes(activeSession.mode) && <button className={`toolbar-button auto-start-button${activeSession.autoStart ? " on" : ""}`} type="button" aria-pressed={!!activeSession.autoStart} title="Start this sandbox again automatically when Anvil restarts while it was running" onClick={() => void toggleAutoStart(activeSession)}>{activeSession.autoStart ? "Auto-start on" : "Auto-start off"}</button>}
                 {activeSession.status === "running" && <button className="toolbar-button stop-button" disabled={busy} type="button" onClick={() => void stopSession(activeSession.id)}>{pendingAction === "stop" ? "Stopping…" : "Stop"}</button>}
                 {canRestart(activeSession) && <button className="toolbar-button" disabled={busy} type="button" onClick={() => void restartSession(activeSession.id)}>{pendingAction === "restart" ? "Restarting…" : "Restart"}</button>}
                 <button className="toolbar-button primary-toolbar-button" disabled={busy || !canPublish(activeSession)} type="button" onClick={() => void publishSession(activeSession.id)}>{pendingAction === "publish" ? "Publishing…" : "Publish changes"}</button>
@@ -1289,6 +1321,7 @@ function App() {
           {!manualRepo && repositories.length > 0 ? <select id="repo-select" value={repo} onChange={(event) => { const nextRepo = event.target.value; setRepo(nextRepo); setSessionBaseBranch(""); setCreateAsMain(true); }}>{repositories.map((repository) => <option key={repository.cloneUrl} value={repository.cloneUrl}>{repository.fullName}</option>)}</select> : <input id="repo-select" value={repo} onChange={(event) => { const nextRepo = event.target.value; setRepo(nextRepo); setSessionBaseBranch(""); setCreateAsMain(true); }} placeholder="ssh://git@host/owner/repo.git" />}
           <button className="manual-repo-toggle" type="button" onClick={() => setManualRepo((value) => !value)}>{manualRepo ? "Choose from repository list" : "Enter repository URL instead"}</button>
           <label className="main-session-toggle"><input type="checkbox" checked={createAsMain} onChange={(event) => setCreateAsMain(event.target.checked)} /><span><strong>Keep as this repository’s Main sandbox</strong><small>One Main sandbox is pinned per repository. Replacing it keeps the previous session available under Disposable sessions.</small></span></label>
+          <label className="main-session-toggle"><input type="checkbox" checked={autoStartNew} onChange={(event) => setAutoStartNew(event.target.checked)} /><span><strong>Start automatically when Anvil restarts</strong><small>If Anvil restarts while this sandbox is running, it is started again. Stopping it yourself keeps it stopped.</small></span></label>
           <label htmlFor="session-base-branch">Start from branch (optional)</label>
           <input id="session-base-branch" value={sessionBaseBranch} onChange={(event) => setSessionBaseBranch(event.target.value)} placeholder="Repository default branch" />
           <small className="model-help">Sessions clone the latest pushed version of this branch. Uncommitted changes in another session are not copied.</small>

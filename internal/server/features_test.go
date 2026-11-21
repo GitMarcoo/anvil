@@ -362,3 +362,73 @@ func TestWorkspaceTemplateLifecycle(t *testing.T) {
 		t.Fatalf("second delete status = %d", rec.Code)
 	}
 }
+
+func TestSettingsServeCacheAndApplyChangesWithoutRereading(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	secrets := &fakeSecrets{stored: map[string]string{}, settings: map[string]string{}}
+	srv := New(nil, slog.Default())
+	srv.SetSecretManager(secrets)
+	handler := srv.Handler()
+	read := func() settingsResponse {
+		var settings settingsResponse
+		_ = json.NewDecoder(doJSON(t, handler, http.MethodGet, "/settings", "").Body).Decode(&settings)
+		return settings
+	}
+	calls := func() int {
+		secrets.mu.Lock()
+		defer secrets.mu.Unlock()
+		return secrets.calls
+	}
+
+	if read().ClaudeRemoteControl || calls() != 1 {
+		t.Fatalf("first read calls = %d", calls())
+	}
+	doJSON(t, handler, http.MethodPut, "/settings/sandbox", `{"claudeRemoteControl":true}`)
+	doJSON(t, handler, http.MethodPut, "/settings/secrets/anthropic", `{"value":"sk-ant-x"}`)
+	settings := read()
+	anthropic := false
+	for _, secret := range settings.Secrets {
+		anthropic = anthropic || (secret.Service == "anthropic" && secret.Configured && secret.Source == "sandbox")
+	}
+	if !settings.ClaudeRemoteControl || !anthropic || calls() != 1 {
+		t.Fatalf("after changes settings = %+v calls = %d", settings, calls())
+	}
+
+	// A stale cache is still answered at once and refreshed in the background.
+	srv.settings.mu.Lock()
+	srv.settings.loadedAt = time.Now().Add(-2 * settingsCacheTTL)
+	srv.settings.mu.Unlock()
+	if !read().ClaudeRemoteControl {
+		t.Fatal("stale read lost cached value")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for calls() != 2 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if calls() != 2 {
+		t.Fatalf("background refresh calls = %d", calls())
+	}
+}
+
+func TestAutoStartDefaultsAndToggle(t *testing.T) {
+	srv := New(nil, slog.Default())
+	srv.setSession(&Session{ID: "a", Status: "running", Mode: "terminal", RepositoryURL: "r", WorkspacePath: t.TempDir()})
+	handler := srv.Handler()
+	if rec := doJSON(t, handler, http.MethodPut, "/sessions/a/auto-start", `{}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("missing value status = %d", rec.Code)
+	}
+	if rec := doJSON(t, handler, http.MethodPut, "/sessions/missing/auto-start", `{"autoStart":true}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("missing session status = %d", rec.Code)
+	}
+	if rec := doJSON(t, handler, http.MethodPut, "/sessions/a/auto-start", `{"autoStart":true}`); rec.Code != http.StatusOK || !srv.sessionSnapshot("a").AutoStart {
+		t.Fatalf("enable status = %d", rec.Code)
+	}
+	doJSON(t, handler, http.MethodPut, "/sessions/a/auto-start", `{"autoStart":false}`)
+	if srv.sessionSnapshot("a").AutoStart {
+		t.Fatal("auto-start still on")
+	}
+	// Pinning as Main turns auto-start on, like creating a Main sandbox.
+	if updated := srv.setSessionMain("a", true); updated == nil || !updated.AutoStart {
+		t.Fatalf("pinned = %+v", updated)
+	}
+}
