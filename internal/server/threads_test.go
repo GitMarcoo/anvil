@@ -112,3 +112,20 @@ func TestWorkspaceSessionsWorktreesMergeAndClose(t *testing.T) {
 		t.Fatalf("threads after close = %d", got)
 	}
 }
+
+func TestListSessionsIncludesAgentAndThreadState(t *testing.T) {
+	srv := NewWithSessions(nil, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	srv.setSession(&Session{ID: "w1", Status: "running", Mode: "terminal", Threads: []Thread{{ID: "t1", Name: "Docs", Branch: "anvil/docs"}}})
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/sessions", nil))
+	var body struct {
+		Sessions []Session `json:"sessions"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || len(body.Sessions) != 1 {
+		t.Fatalf("list: %v %s", err, rec.Body.String())
+	}
+	session := body.Sessions[0]
+	if session.AgentState != "not-started" || len(session.Threads) != 1 || session.Threads[0].State != "not-started" {
+		t.Fatalf("states = %q %+v", session.AgentState, session.Threads)
+	}
+}

@@ -8,71 +8,98 @@ export type WorkspaceThread = {
 
 function message(error: unknown) { return error instanceof Error ? error.message : String(error); }
 
-// WorkspaceSessions is the bar above a workspace's panels: Main (the
-// workspace's own checkout) and its extra sessions, each on its own branch.
-export function WorkspaceSessions({ workspaceId, running, mainBranch, active, onSelect, onNotice }: {
-  workspaceId: string; running: boolean; mainBranch?: string; active: string;
-  onSelect: (threadId: string) => void; onNotice: (text: string) => void;
-}) {
+const stateLabel = { working: "working", idle: "idle", "not-started": "not started" };
+
+// useWorkspaceThreads loads a workspace's extra sessions and keeps them fresh
+// while the page is visible.
+export function useWorkspaceThreads(workspaceId: string | undefined, pageVisible: boolean) {
   const [threads, setThreads] = useState<WorkspaceThread[]>([]);
   const [limit, setLimit] = useState(8);
-  const [creating, setCreating] = useState(false);
-  const [form, setForm] = useState({ name: "", instruction: "", agent: "claude" });
-  const [busy, setBusy] = useState("");
-  const [error, setError] = useState("");
+  const [loaded, setLoaded] = useState(false);
 
   async function load() {
+    if (!workspaceId) return;
     try {
       const result = await authRequest<{ sessions: WorkspaceThread[]; limit: number }>(`/sessions/${encodeURIComponent(workspaceId)}/threads`);
-      setThreads(result.sessions); setLimit(result.limit);
-      if (active && !result.sessions.some((thread) => thread.id === active)) onSelect("");
+      setThreads(result.sessions); setLimit(result.limit); setLoaded(true);
     } catch { /* the workspace list shows connection problems */ }
   }
+  useEffect(() => { setThreads([]); setLoaded(false); }, [workspaceId]);
   useEffect(() => {
-    setThreads([]); void load();
+    if (!workspaceId || !pageVisible) return;
+    void load();
     const timer = window.setInterval(() => void load(), 8000);
     return () => window.clearInterval(timer);
-  }, [workspaceId]);
+  }, [workspaceId, pageVisible]);
+  return { threads, limit, loaded, reload: load };
+}
 
-  async function run(label: string, action: () => Promise<void>) {
-    setBusy(label); setError("");
-    try { await action(); await load(); } catch (actionError) { setError(message(actionError)); } finally { setBusy(""); }
+// WorkspaceSessions lists Main (the workspace's own checkout) and its extra
+// sessions, each on its own branch: a chip bar on phones, a column on desktop.
+export function WorkspaceSessions({ workspaceId, threads, limit, running, mainBranch, mainState, active, onSelect, onChanged, onNotice }: {
+  workspaceId: string; threads: WorkspaceThread[]; limit: number; running: boolean; mainBranch?: string; mainState?: string; active: string;
+  onSelect: (threadId: string) => void; onChanged: () => Promise<void>; onNotice: (text: string) => void;
+}) {
+  const [creating, setCreating] = useState(false);
+  const [form, setForm] = useState({ name: "", instruction: "", agent: "claude" });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const working = threads.filter((thread) => thread.state === "working").length + (mainState === "working" ? 1 : 0);
+  const mainLabel = !running ? "stopped" : mainState === "working" ? "working" : "running";
+
+  async function create() {
+    setBusy(true); setError("");
+    try {
+      const created = await authRequest<WorkspaceThread>(`/sessions/${encodeURIComponent(workspaceId)}/threads`, { method: "POST", body: JSON.stringify(form) });
+      setCreating(false); setForm({ name: "", instruction: "", agent: form.agent });
+      await onChanged();
+      onSelect(created.id);
+      onNotice(`Session “${created.name}” started on branch ${created.branch}.`);
+    } catch (createError) { setError(message(createError)); } finally { setBusy(false); }
   }
-  const current = threads.find((thread) => thread.id === active);
-  const stateLabel = { working: "working", idle: "idle", "not-started": "not started" };
 
-  return <div className="workspace-sessions">
+  return <section className="workspace-sessions" aria-label="Sessions">
+    <div className="ws-column-heading"><h2>Sessions</h2><span>{working > 0 ? `${working} of ${threads.length + 1} working` : `${threads.length + 1} total`}</span></div>
     <div className="workspace-sessions-row" role="tablist" aria-label="Sessions in this workspace">
       <button type="button" role="tab" aria-selected={!active} className={`ws-chip${!active ? " active" : ""}`} onClick={() => onSelect("")}>
-        <span className={`status-dot ${running ? "running" : ""}`} />Main{mainBranch ? <small>{mainBranch}</small> : null}
+        <span className={`status-dot ${mainState === "working" ? "creating" : running ? "running" : ""}`} /><span className="ws-chip-name">Main</span><small className="ws-chip-state">{mainLabel}</small>{mainBranch ? <small className="ws-chip-branch">{mainBranch}</small> : null}
       </button>
       {threads.map((thread) => <button key={thread.id} type="button" role="tab" aria-selected={active === thread.id} className={`ws-chip${active === thread.id ? " active" : ""}`} onClick={() => onSelect(thread.id)} title={`${thread.branch} · ${stateLabel[thread.state || "not-started"]}`}>
-        <span className={`status-dot ${thread.state === "working" ? "creating" : thread.state === "idle" ? "running" : ""}`} />{thread.name}<small>{stateLabel[thread.state || "not-started"]}</small>
+        <span className={`status-dot ${thread.state === "working" ? "creating" : thread.state === "idle" ? "running" : ""}`} /><span className="ws-chip-name">{thread.name}</span><small className="ws-chip-state">{stateLabel[thread.state || "not-started"]}</small><small className="ws-chip-branch">{thread.branch}</small>
       </button>)}
       {threads.length < limit && <button type="button" className="ws-chip ws-chip-add" disabled={!running} title={running ? "Start another session with its own branch" : "Start the workspace first"} onClick={() => setCreating((open) => !open)}>+ New session</button>}
     </div>
-    {creating && <form className="ws-new" onSubmit={(event) => {
-      event.preventDefault();
-      void run("create", async () => {
-        const created = await authRequest<WorkspaceThread>(`/sessions/${encodeURIComponent(workspaceId)}/threads`, { method: "POST", body: JSON.stringify(form) });
-        setCreating(false); setForm({ name: "", instruction: "", agent: form.agent });
-        onSelect(created.id);
-        onNotice(`Session “${created.name}” started on branch ${created.branch}.`);
-      });
-    }}>
+    {creating && <form className="ws-new" onSubmit={(event) => { event.preventDefault(); void create(); }}>
       <input aria-label="Session name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Name, e.g. fix-preview" autoFocus />
       <input aria-label="First instruction (optional)" className="ws-new-instruction" value={form.instruction} onChange={(event) => setForm({ ...form, instruction: event.target.value })} placeholder="What should the agent do? (optional)" />
       <select aria-label="Agent" value={form.agent} onChange={(event) => setForm({ ...form, agent: event.target.value })}><option value="claude">Claude Code</option><option value="opencode">OpenCode</option><option value="gemini">Gemini CLI</option></select>
-      <button type="submit" className="primary" disabled={busy !== "" || (!form.name.trim() && !form.instruction.trim())}>{busy === "create" ? "Starting…" : "Start"}</button>
+      <button type="submit" className="primary" disabled={busy || (!form.name.trim() && !form.instruction.trim())}>{busy ? "Starting…" : "Start"}</button>
       <button type="button" onClick={() => setCreating(false)}>Cancel</button>
     </form>}
-    {current && <div className="ws-thread-bar">
-      <span>Branch <code>{current.branch}</code> · own working copy · shares this sandbox</span>
-      {current.pullRequestUrl && <a href={current.pullRequestUrl} target="_blank" rel="noreferrer">Pull request ↗</a>}
-      <button type="button" disabled={busy !== ""} onClick={() => void run("merge", async () => { await authRequest(`/sessions/${encodeURIComponent(workspaceId)}/threads/${current.id}/merge`, { method: "POST" }); onNotice(`Merged ${current.branch} into Main.`); })}>{busy === "merge" ? "Merging…" : "Merge into Main"}</button>
-      <button type="button" disabled={busy !== ""} onClick={() => void run("publish", async () => { const result = await authRequest<{ pullRequestUrl?: string; status: string }>(`/sessions/${encodeURIComponent(workspaceId)}/threads/${current.id}/publish`, { method: "POST" }); onNotice(result.pullRequestUrl ? `Published: ${result.pullRequestUrl}` : `Publish: ${result.status}`); })}>{busy === "publish" ? "Publishing…" : current.pullRequestUrl ? "Update pull request" : "Open pull request"}</button>
-      <button type="button" className="danger" disabled={busy !== ""} onClick={() => { if (window.confirm(`Close “${current.name}”? Its working copy is removed; the branch ${current.branch} is kept.`)) void run("close", async () => { await authRequest(`/sessions/${encodeURIComponent(workspaceId)}/threads/${current.id}`, { method: "DELETE" }); onSelect(""); onNotice(`Closed “${current.name}”. Branch ${current.branch} is kept.`); }); }}>Close</button>
-    </div>}
+    <p className="ws-column-note">Each session has its own working copy and branch. All share this sandbox and its tools.</p>
+    {error && <p className="inline-error" role="alert">{error}</p>}
+  </section>;
+}
+
+// ThreadActions are the actions for a selected non-Main session: merge into
+// Main, open or update its pull request, and close it.
+export function ThreadActions({ workspaceId, thread, className, onSelect, onChanged, onNotice }: {
+  workspaceId: string; thread: WorkspaceThread; className: string;
+  onSelect: (threadId: string) => void; onChanged: () => Promise<void>; onNotice: (text: string) => void;
+}) {
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  async function run(label: string, action: () => Promise<void>) {
+    setBusy(label); setError("");
+    try { await action(); await onChanged(); } catch (actionError) { setError(message(actionError)); } finally { setBusy(""); }
+  }
+  const path = `/sessions/${encodeURIComponent(workspaceId)}/threads/${encodeURIComponent(thread.id)}`;
+  return <div className={className}>
+    <span className="ws-thread-summary">Branch <code>{thread.branch}</code> · own working copy · shares this sandbox</span>
+    {thread.pullRequestUrl && <a href={thread.pullRequestUrl} target="_blank" rel="noreferrer">Pull request ↗</a>}
+    <button type="button" disabled={busy !== ""} onClick={() => void run("merge", async () => { await authRequest(`${path}/merge`, { method: "POST" }); onNotice(`Merged ${thread.branch} into Main.`); })}>{busy === "merge" ? "Merging…" : "Merge into Main"}</button>
+    <button type="button" disabled={busy !== ""} onClick={() => void run("publish", async () => { const result = await authRequest<{ pullRequestUrl?: string; status: string }>(`${path}/publish`, { method: "POST" }); onNotice(result.pullRequestUrl ? `Published: ${result.pullRequestUrl}` : `Publish: ${result.status}`); })}>{busy === "publish" ? "Publishing…" : thread.pullRequestUrl ? "Update pull request" : "Open pull request"}</button>
+    <button type="button" className="danger" disabled={busy !== ""} onClick={() => { if (window.confirm(`Close “${thread.name}”? Its working copy is removed; the branch ${thread.branch} is kept.`)) void run("close", async () => { await authRequest(path, { method: "DELETE" }); onSelect(""); onNotice(`Closed “${thread.name}”. Branch ${thread.branch} is kept.`); }); }}>{busy === "close" ? "Closing…" : "Close"}</button>
     {error && <p className="inline-error" role="alert">{error}</p>}
   </div>;
 }

@@ -65,8 +65,14 @@ func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 }
 
 func (s *Server) threadState(sessionID string, thread *Thread) string {
+	return s.terminalState(threadTerminalKey(sessionID, false, thread.ID))
+}
+
+// terminalState reports whether the agent terminal under key is working
+// (output in the last 90 seconds), idle (running) or not-started.
+func (s *Server) terminalState(key string) string {
 	s.terminalsMu.Lock()
-	process := s.terminals[threadTerminalKey(sessionID, false, thread.ID)]
+	process := s.terminals[key]
 	s.terminalsMu.Unlock()
 	if process == nil || process.hasExited() {
 		return "not-started"

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 export type Task = {
   id: string;
@@ -50,10 +50,16 @@ type Schedule = {
 };
 
 const followUpLabels = { "follow-up": "Follow up on it", skip: "Skip runs while it's open", fresh: "Open a new one each time" } as const;
+const followUpNotes = {
+  "follow-up": "The next run continues that branch: the agent first reads the review comments and CI results, fixes what was wrong, and pushes to the same pull request.",
+  skip: "Nothing runs until the pull request is merged or closed.",
+  fresh: "Every run opens its own pull request."
+} as const;
 
 type ModelGroup = { providerId: string; providerName: string; options: { value: string; label: string }[] };
 type Repository = { fullName: string; cloneUrl: string };
-type Frequency = "now" | "hourly" | "daily" | "weekdays" | "weekly" | "custom";
+type Frequency = "hourly" | "daily" | "weekdays" | "weekly" | "custom";
+const frequencyLabels: Record<Frequency, string> = { hourly: "Every hour", daily: "Every day", weekdays: "Weekdays", weekly: "Every week", custom: "Custom cron" };
 
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
@@ -79,6 +85,22 @@ function cronFor(frequency: Frequency, time: string, weekday: number, custom: st
     case "weekly": return `${minute} ${hour} * * ${weekday}`;
     default: return custom.trim();
   }
+}
+
+// whenFromCron is cronFor in reverse, so an existing schedule opens in the
+// editor with its preset selected; other expressions open as custom.
+function whenFromCron(cron: string): { frequency: Frequency; time: string; weekday: number; custom: string } {
+  const fallback = { frequency: "custom" as Frequency, time: "08:00", weekday: 1, custom: cron };
+  const parts = cron.trim().split(/\s+/);
+  if (parts.length !== 5 || !/^\d+$/.test(parts[0]) || parts[2] !== "*" || parts[3] !== "*") return fallback;
+  const [minute, hour, , , dow] = parts;
+  if (hour === "*" && dow === "*") return { ...fallback, frequency: "hourly", time: `00:${minute.padStart(2, "0")}` };
+  if (!/^\d+$/.test(hour)) return fallback;
+  const time = `${hour.padStart(2, "0")}:${minute.padStart(2, "0")}`;
+  if (dow === "*") return { ...fallback, frequency: "daily", time };
+  if (dow === "1-5") return { ...fallback, frequency: "weekdays", time };
+  if (/^[0-6]$/.test(dow)) return { ...fallback, frequency: "weekly", time, weekday: Number(dow) };
+  return fallback;
 }
 
 // describeCron turns the presets above back into words; other expressions are shown as-is.
@@ -126,6 +148,173 @@ function resultLabel(task: Task) {
   }
 }
 
+type EditorMode = { kind: "new" } | { kind: "once" } | { kind: "edit"; id: string } | { kind: "runs" };
+
+type EditorDefaults = { repositories: Repository[]; repoName: (url?: string) => string; modelGroups: ModelGroup[]; defaultModel: string; defaultTemplate?: string; defaultWorkspaceRoot?: string; timezone: string };
+
+// ScheduleEditor creates a schedule, edits one, or runs a task once.
+function ScheduleEditor({ mode, schedule, initialRepo, initialBaseBranch, defaults, runs, pendingId, onSaved, onAction, onCancelTask }: {
+  mode: "new" | "once" | "edit"; schedule?: Schedule; initialRepo?: string; initialBaseBranch?: string; defaults: EditorDefaults; runs: Task[]; pendingId: string | null;
+  onSaved: (notice: string, created?: Schedule) => Promise<void>; onAction: (schedule: Schedule, action: "run" | "toggle" | "delete") => void; onCancelTask: (task: Task) => void;
+}) {
+  const { repositories, repoName, modelGroups, defaultModel, defaultTemplate, defaultWorkspaceRoot, timezone } = defaults;
+  const initialWhen = schedule ? whenFromCron(schedule.cron) : { frequency: "weekdays" as Frequency, time: "08:00", weekday: 1, custom: "0 8 * * 1-5" };
+  const [repo, setRepo] = useState(schedule?.task.repo || initialRepo || repositories[0]?.cloneUrl || "");
+  const [prompt, setPrompt] = useState(schedule?.task.task || "");
+  const [baseBranch, setBaseBranch] = useState(schedule?.task.baseBranch || initialBaseBranch || "");
+  const [model, setModel] = useState(schedule?.task.model || defaultModel);
+  const [validation, setValidation] = useState((schedule?.task.validationCommands || []).join("\n"));
+  const [createPR, setCreatePR] = useState(schedule?.task.createPR ?? true);
+  const [frequency, setFrequency] = useState<Frequency>(initialWhen.frequency);
+  const [time, setTime] = useState(initialWhen.time);
+  const [weekday, setWeekday] = useState(initialWhen.weekday);
+  const [customCron, setCustomCron] = useState(initialWhen.custom);
+  const [scheduleName, setScheduleName] = useState(schedule?.name || "");
+  const [followUp, setFollowUp] = useState<keyof typeof followUpLabels>(schedule?.followUp || "follow-up");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => { if (!model && defaultModel) setModel(defaultModel); }, [defaultModel, model]);
+  useEffect(() => { if (!repo && repositories[0]) setRepo(repositories[0].cloneUrl); }, [repo, repositories]);
+
+  function taskRequest(): TaskRequest {
+    return {
+      repo: repo.trim(),
+      task: prompt.trim(),
+      baseBranch: baseBranch.trim(),
+      model,
+      template: schedule?.task.template || defaultTemplate || "docker/sandbox-templates:opencode",
+      workspaceRoot: schedule?.task.workspaceRoot ?? (defaultWorkspaceRoot || ""),
+      validationCommands: validation.split("\n").map((line) => line.trim()).filter(Boolean),
+      createPR,
+      timeout: schedule?.task.timeout || "30m"
+    };
+  }
+
+  async function submit() {
+    setBusy(true); setError("");
+    try {
+      if (mode === "once") {
+        await apiRequest("/tasks", { method: "POST", body: JSON.stringify(taskRequest()) });
+        setPrompt("");
+        await onSaved("Task queued. It appears under Recent runs.");
+      } else {
+        const cron = cronFor(frequency, time, weekday, customCron);
+        const body = JSON.stringify({ name: scheduleName.trim(), cron, timezone: schedule?.timezone || timezone, task: taskRequest(), followUp });
+        if (schedule) {
+          await apiRequest(`/schedules/${encodeURIComponent(schedule.id)}`, { method: "PUT", body });
+          await onSaved(`Saved “${scheduleName.trim() || schedule.name}”.`);
+        } else {
+          const created = await apiRequest<Schedule>("/schedules", { method: "POST", body });
+          await onSaved(`Schedule created: ${describeCron(cron)} (${timezone}).`, created);
+        }
+      }
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : String(submitError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const canSubmit = !busy && repo.trim() !== "" && prompt.trim() !== "" && (mode === "once" || frequency !== "custom" || customCron.trim() !== "");
+  const cron = cronFor(frequency, time, weekday, customCron);
+
+  return <form className="task-composer schedule-editor" onSubmit={(event) => { event.preventDefault(); if (canSubmit) void submit(); }}>
+    <div className="schedule-editor-head">
+      <h2>{mode === "once" ? "Run a task once" : schedule ? schedule.name : "New schedule"}</h2>
+      {schedule && <>
+        <label className="task-checkbox schedule-enabled"><input type="checkbox" checked={schedule.enabled} disabled={pendingId !== null} onChange={() => onAction(schedule, "toggle")} /><span>{pendingId === `${schedule.id}:toggle` ? "Saving…" : "Enabled"}</span></label>
+        <button type="button" disabled={pendingId !== null} onClick={() => onAction(schedule, "run")}>{pendingId === `${schedule.id}:run` ? "Starting…" : "Run now"}</button>
+      </>}
+    </div>
+    {schedule && <small className="task-base-branch-help">{schedule.enabled ? `Next run ${relative(schedule.nextRunAt) || "soon"}` : "Paused"}{schedule.lastRunAt && relative(schedule.lastRunAt) ? ` · last run ${relative(schedule.lastRunAt)}` : ""}</small>}
+    {schedule?.lastSkipped && <small className="task-base-branch-help">{schedule.lastSkipped}</small>}
+    {schedule?.lastError && <p className="inline-error">{schedule.lastError}</p>}
+    {mode !== "once" && <>
+      <label htmlFor="schedule-name">Name {schedule ? "" : "(optional)"}</label>
+      <input id="schedule-name" value={scheduleName} onChange={(event) => setScheduleName(event.target.value)} placeholder="Defaults to the first line of the task" />
+    </>}
+    <label htmlFor="task-prompt">Instruction</label>
+    <textarea id="task-prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Update dependencies, fix anything that breaks, and summarize the changes." />
+    <label htmlFor="task-repo">Repository</label>
+    <input id="task-repo" list="task-repository-options" value={repo} onChange={(event) => setRepo(event.target.value)} placeholder="ssh://git@git.example.com/owner/repo.git" />
+    <datalist id="task-repository-options">{repositories.map((repository) => <option key={repository.cloneUrl} value={repository.cloneUrl}>{repository.fullName}</option>)}</datalist>
+    <small className="task-base-branch-help">{repoName(repo) !== repo ? repoName(repo) : "Choose a connected repository or paste its clone URL."}</small>
+    <div className="task-composer-grid">
+      <div>
+        <label htmlFor="task-base-branch">Base branch</label>
+        <input id="task-base-branch" value={baseBranch} onChange={(event) => setBaseBranch(event.target.value)} placeholder="Repository default" />
+      </div>
+      <div>
+        <label htmlFor="task-model">Model</label>
+        <select id="task-model" value={model} onChange={(event) => setModel(event.target.value)}>
+          {model && !modelGroups.some((group) => group.options.some((option) => option.value === model)) && <option value={model}>{model}</option>}
+          {modelGroups.map((group) => <optgroup key={group.providerId} label={group.providerName}>{group.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</optgroup>)}
+        </select>
+      </div>
+    </div>
+    <label htmlFor="task-validation">Validation commands (optional, one per line)</label>
+    <textarea id="task-validation" className="task-validation" value={validation} onChange={(event) => setValidation(event.target.value)} placeholder={"go test ./...\nnpm test"} />
+    <small className="task-base-branch-help">Commands run in the repository after the agent finishes; publishing stops if one fails. Leave empty to skip.</small>
+    <label className="task-checkbox"><input type="checkbox" checked={createPR} onChange={(event) => setCreatePR(event.target.checked)} /><span>Open a pull request when there are changes</span></label>
+    {mode !== "once" && <fieldset className="schedule-when">
+      <legend>When</legend>
+      <div className="segmented" role="group" aria-label="Frequency">
+        {(Object.keys(frequencyLabels) as Frequency[]).map((item) => <button key={item} type="button" aria-pressed={frequency === item} className={frequency === item ? "active" : ""} onClick={() => setFrequency(item)}>{frequencyLabels[item]}</button>)}
+      </div>
+      <div className="task-schedule-row">
+        {frequency === "weekly" && <select aria-label="Day of the week" value={weekday} onChange={(event) => setWeekday(Number(event.target.value))}>{weekdays.map((day, index) => <option key={day} value={index}>{day}</option>)}</select>}
+        {(frequency === "daily" || frequency === "weekdays" || frequency === "weekly") && <input aria-label="Time" type="time" value={time} onChange={(event) => setTime(event.target.value)} />}
+        {frequency === "hourly" && <input aria-label="Minute past the hour" type="time" value={time} onChange={(event) => setTime(event.target.value)} title="Only the minutes are used" />}
+        {frequency === "custom" && <input aria-label="Cron expression" value={customCron} onChange={(event) => setCustomCron(event.target.value)} placeholder="minute hour day month weekday" />}
+      </div>
+      <small className="task-base-branch-help">{describeCron(cron)}, {schedule?.timezone || timezone} time. A run is skipped while the previous one is still going.</small>
+    </fieldset>}
+    {mode !== "once" && createPR && <fieldset className="schedule-follow-up">
+      <legend>If the last run’s pull request is still open</legend>
+      {(Object.keys(followUpLabels) as (keyof typeof followUpLabels)[]).map((value) => <label key={value} className={`follow-up-option${followUp === value ? " selected" : ""}`}>
+        <input type="radio" name="schedule-follow-up" checked={followUp === value} onChange={() => setFollowUp(value)} />
+        <span><strong>{followUpLabels[value]}</strong><small>{followUpNotes[value]}</small></span>
+      </label>)}
+    </fieldset>}
+    <div className="task-composer-footer">
+      <span>{createPR ? "Validates, then opens a pull request when changes pass." : "Validates and pushes a branch; no pull request."}</span>
+      {schedule && <button type="button" className="danger-text" disabled={pendingId !== null} onClick={() => onAction(schedule, "delete")}>{pendingId === `${schedule.id}:delete` ? "Deleting…" : "Delete"}</button>}
+      <button type="submit" disabled={!canSubmit}>{busy ? "Working…" : mode === "once" ? "Run task" : schedule ? "Save changes" : "Create schedule"} <span>↗</span></button>
+    </div>
+    {error && <p className="inline-error" role="alert">{error}</p>}
+    {schedule && <section className="schedule-history">
+      <h3>Recent runs</h3>
+      {runs.length === 0 ? <p className="task-base-branch-help">No runs yet.</p> : <RunList tasks={runs.slice(0, 5)} repoName={repoName} scheduleNames={new Map()} pendingId={pendingId} onCancel={onCancelTask} />}
+    </section>}
+  </form>;
+}
+
+function RunList({ tasks, repoName, scheduleNames, pendingId, onCancel }: { tasks: Task[]; repoName: (url?: string) => string; scheduleNames: Map<string, string>; pendingId: string | null; onCancel: (task: Task) => void }) {
+  return <div className="task-list">
+    {tasks.map((task) => {
+      const active = task.status === "queued" || task.status === "running";
+      return <article className="task-card" key={task.id}>
+        <span className={`status-dot ${task.status}`} />
+        <div className="task-card-copy">
+          <strong className="task-title">{task.prompt ? task.prompt.split("\n")[0] : task.id}</strong>
+          <small>{[task.repo ? repoName(task.repo) : "", relative(task.createdAt), duration(task) && (active ? `running ${duration(task)}` : `took ${duration(task)}`), task.scheduleId && scheduleNames.size > 0 ? `schedule: ${scheduleNames.get(task.scheduleId) || "deleted"}` : ""].filter(Boolean).join(" · ")}</small>
+          {active && (task.message || task.phase) && <p className="task-progress-copy">{task.message || task.phase}</p>}
+          {!active && resultLabel(task) && <p className="task-progress-copy">{resultLabel(task)}</p>}
+          {task.error && <p className="inline-error">{task.error}</p>}
+        </div>
+        <div className="task-card-actions">
+          <span className={`task-status ${task.status}`}>{task.status}</span>
+          {task.pullRequestUrl && <a className="task-pr-link" href={task.pullRequestUrl} target="_blank" rel="noreferrer">Pull request ↗</a>}
+          {active && <button type="button" className="danger" disabled={pendingId === `${task.id}:cancel` || task.phase === "cancelling"} onClick={() => onCancel(task)}>{pendingId === `${task.id}:cancel` || task.phase === "cancelling" ? "Cancelling…" : "Cancel"}</button>}
+        </div>
+      </article>;
+    })}
+  </div>;
+}
+
+// TasksView is the Schedules page: schedules on the left, the selected one's
+// editor (or a new schedule, a one-off task, or all recent runs) on the right.
 export function TasksView({ tasks, repositories, repoName, modelGroups, defaultModel, defaultTemplate, defaultWorkspaceRoot, initialRepo, initialBaseBranch, pageVisible, tasksLoaded, onTasksChanged }: {
   tasks: Task[];
   repositories: Repository[];
@@ -140,28 +329,14 @@ export function TasksView({ tasks, repositories, repoName, modelGroups, defaultM
   tasksLoaded: boolean;
   onTasksChanged: () => Promise<void> | void;
 }) {
-  const [repo, setRepo] = useState(initialRepo || "");
-  const [prompt, setPrompt] = useState("");
-  const [baseBranch, setBaseBranch] = useState(initialBaseBranch || "");
-  const [model, setModel] = useState(defaultModel);
-  const [validation, setValidation] = useState("");
-  const [createPR, setCreatePR] = useState(true);
-  const [frequency, setFrequency] = useState<Frequency>("now");
-  const [time, setTime] = useState("08:00");
-  const [weekday, setWeekday] = useState(1);
-  const [customCron, setCustomCron] = useState("0 8 * * 1-5");
-  const [scheduleName, setScheduleName] = useState("");
-  const [followUp, setFollowUp] = useState<keyof typeof followUpLabels>("follow-up");
   const [schedules, setSchedules] = useState<Schedule[]>([]);
   const [schedulesLoaded, setSchedulesLoaded] = useState(false);
+  const [mode, setMode] = useState<EditorMode>(initialRepo ? { kind: "once" } : { kind: "new" });
   const [pendingId, setPendingId] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const detailRef = useRef<HTMLDivElement>(null);
   const timezone = useMemo(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC", []);
-
-  useEffect(() => { if (!model && defaultModel) setModel(defaultModel); }, [defaultModel, model]);
-  useEffect(() => { if (!repo && repositories[0]) setRepo(repositories[0].cloneUrl); }, [repo, repositories]);
 
   async function loadSchedules() {
     try {
@@ -181,40 +356,10 @@ export function TasksView({ tasks, repositories, repoName, modelGroups, defaultM
     return () => window.clearInterval(timer);
   }, [pageVisible]);
 
-  function taskRequest(): TaskRequest {
-    return {
-      repo: repo.trim(),
-      task: prompt.trim(),
-      baseBranch: baseBranch.trim(),
-      model,
-      template: defaultTemplate || "docker/sandbox-templates:opencode",
-      workspaceRoot: defaultWorkspaceRoot || "",
-      validationCommands: validation.split("\n").map((line) => line.trim()).filter(Boolean),
-      createPR,
-      timeout: "30m"
-    };
-  }
-
-  async function submit() {
-    setBusy(true); setError(""); setNotice("");
-    try {
-      if (frequency === "now") {
-        await apiRequest("/tasks", { method: "POST", body: JSON.stringify(taskRequest()) });
-        setNotice("Task queued. It appears under Recent runs.");
-        await onTasksChanged();
-      } else {
-        const cron = cronFor(frequency, time, weekday, customCron);
-        await apiRequest("/schedules", { method: "POST", body: JSON.stringify({ name: scheduleName.trim(), cron, timezone, task: taskRequest(), followUp }) });
-        setNotice(`Schedule created: ${describeCron(cron)} (${timezone}).`);
-        setScheduleName("");
-        await loadSchedules();
-      }
-      setPrompt("");
-    } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : String(submitError));
-    } finally {
-      setBusy(false);
-    }
+  // On phones the editor sits below the list; bring it into view when chosen.
+  function choose(next: EditorMode) {
+    setMode(next); setNotice(""); setError("");
+    if (window.matchMedia("(max-width: 900px)").matches) window.setTimeout(() => detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 0);
   }
 
   async function scheduleAction(schedule: Schedule, action: "run" | "toggle" | "delete") {
@@ -230,6 +375,7 @@ export function TasksView({ tasks, repositories, repoName, modelGroups, defaultM
         await apiRequest(`/schedules/${encodeURIComponent(schedule.id)}`, { method: "PUT", body: JSON.stringify({ enabled: !schedule.enabled }) });
       } else {
         await apiRequest(`/schedules/${encodeURIComponent(schedule.id)}`, { method: "DELETE" });
+        setMode({ kind: "new" });
       }
       await loadSchedules();
     } catch (actionError) {
@@ -254,119 +400,69 @@ export function TasksView({ tasks, repositories, repoName, modelGroups, defaultM
 
   const tasksById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
   const scheduleNames = useMemo(() => new Map(schedules.map((schedule) => [schedule.id, schedule.name])), [schedules]);
-  const canSubmit = !busy && repo.trim() !== "" && prompt.trim() !== "" && (frequency !== "custom" || customCron.trim() !== "");
+  const selected = mode.kind === "edit" ? schedules.find((schedule) => schedule.id === mode.id) : undefined;
+  const activeRuns = tasks.filter((task) => task.status === "queued" || task.status === "running").length;
+  const defaults: EditorDefaults = { repositories, repoName, modelGroups, defaultModel, defaultTemplate, defaultWorkspaceRoot, timezone };
 
   return (
-    <section className="tasks-view">
-      <div className="page-intro">
-        <p className="eyebrow">BACKGROUND RUNS</p>
-        <h1>Let an agent handle a task.</h1>
-        <p>Run a focused change in an isolated sandbox, validate it, and open a pull request, once or on a schedule.</p>
-      </div>
-      <div className="task-composer">
-        <label htmlFor="task-repo">Repository</label>
-        <input id="task-repo" list="task-repository-options" value={repo} onChange={(event) => setRepo(event.target.value)} placeholder="ssh://git@git.example.com/owner/repo.git" />
-        <datalist id="task-repository-options">{repositories.map((repository) => <option key={repository.cloneUrl} value={repository.cloneUrl}>{repository.fullName}</option>)}</datalist>
-        <small className="task-base-branch-help">{repoName(repo) !== repo ? repoName(repo) : "Choose a connected repository or paste its clone URL."}</small>
-        <label htmlFor="task-prompt">What should the agent work on?</label>
-        <textarea id="task-prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Update dependencies, fix anything that breaks, and summarize the changes." />
-        <div className="task-composer-grid">
-          <div>
-            <label htmlFor="task-base-branch">Base branch</label>
-            <input id="task-base-branch" value={baseBranch} onChange={(event) => setBaseBranch(event.target.value)} placeholder="Repository default" />
-          </div>
-          <div>
-            <label htmlFor="task-model">Model</label>
-            <select id="task-model" value={model} onChange={(event) => setModel(event.target.value)}>
-              {model && !modelGroups.some((group) => group.options.some((option) => option.value === model)) && <option value={model}>{model}</option>}
-              {modelGroups.map((group) => <optgroup key={group.providerId} label={group.providerName}>{group.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</optgroup>)}
-            </select>
-          </div>
+    <section className="tasks-view schedules-page">
+      <div className="schedules-header">
+        <div><h1>Schedules</h1></div>
+        <div className="schedules-header-actions">
+          <button type="button" className={mode.kind === "once" ? "active" : ""} onClick={() => choose({ kind: "once" })}>Run a task once</button>
+          <button type="button" className="primary" onClick={() => choose({ kind: "new" })}>＋ New schedule</button>
         </div>
-        <label htmlFor="task-validation">Validation commands (optional, one per line)</label>
-        <textarea id="task-validation" className="task-validation" value={validation} onChange={(event) => setValidation(event.target.value)} placeholder={"go test ./...\nnpm test"} />
-        <small className="task-base-branch-help">Commands run in the repository after the agent finishes; publishing stops if one fails. Leave empty to skip.</small>
-        <label className="task-checkbox"><input type="checkbox" checked={createPR} onChange={(event) => setCreatePR(event.target.checked)} /><span>Open a pull request when there are changes</span></label>
-        <label htmlFor="task-frequency">When</label>
-        <div className="task-schedule-row">
-          <select id="task-frequency" value={frequency} onChange={(event) => setFrequency(event.target.value as Frequency)}>
-            <option value="now">Run once, now</option>
-            <option value="hourly">Every hour</option>
-            <option value="daily">Every day</option>
-            <option value="weekdays">Every weekday</option>
-            <option value="weekly">Every week</option>
-            <option value="custom">Custom cron</option>
-          </select>
-          {frequency === "weekly" && <select aria-label="Day of the week" value={weekday} onChange={(event) => setWeekday(Number(event.target.value))}>{weekdays.map((day, index) => <option key={day} value={index}>{day}</option>)}</select>}
-          {(frequency === "daily" || frequency === "weekdays" || frequency === "weekly") && <input aria-label="Time" type="time" value={time} onChange={(event) => setTime(event.target.value)} />}
-          {frequency === "hourly" && <input aria-label="Minute past the hour" type="time" value={time} onChange={(event) => setTime(event.target.value)} title="Only the minutes are used" />}
-          {frequency === "custom" && <input aria-label="Cron expression" value={customCron} onChange={(event) => setCustomCron(event.target.value)} placeholder="minute hour day month weekday" />}
-        </div>
-        {frequency !== "now" && <>
-          <small className="task-base-branch-help">{describeCron(cronFor(frequency, time, weekday, customCron))}, {timezone} time. A run is skipped while the previous one is still going.</small>
-          <label htmlFor="schedule-name">Schedule name (optional)</label>
-          <input id="schedule-name" value={scheduleName} onChange={(event) => setScheduleName(event.target.value)} placeholder="Defaults to the first line of the task" />
-          {createPR && <>
-            <label htmlFor="schedule-follow-up">If the last run’s pull request is still open</label>
-            <select id="schedule-follow-up" value={followUp} onChange={(event) => setFollowUp(event.target.value as keyof typeof followUpLabels)}>
-              {Object.entries(followUpLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
-            <small className="task-base-branch-help">{followUp === "follow-up" ? "The next run continues that branch: the agent first reads the review comments and CI results, fixes what was wrong, and pushes to the same pull request." : followUp === "skip" ? "Nothing runs until the pull request is merged or closed." : "Every run opens its own pull request."}</small>
-          </>}
-        </>}
-        <div className="task-composer-footer">
-          <span>{createPR ? "Validates, then opens a pull request when changes pass." : "Validates and pushes a branch; no pull request."}</span>
-          <button type="button" disabled={!canSubmit} onClick={() => void submit()}>{busy ? "Working…" : frequency === "now" ? "Run task" : "Create schedule"} <span>↗</span></button>
-        </div>
-        {notice && <p className="task-notice" role="status">{notice}</p>}
-        {error && <p className="inline-error" role="alert">{error}</p>}
       </div>
-
-      <div className="tasks-heading"><h2>Schedules</h2><span>{schedules.length} total</span></div>
-      <div className="task-list">
-        {schedules.map((schedule) => {
-          const last = schedule.lastTaskId ? tasksById.get(schedule.lastTaskId) : undefined;
-          return <article className={`task-card schedule-card${schedule.enabled ? "" : " paused"}`} key={schedule.id}>
-            <span className={`status-dot ${schedule.enabled ? "running" : ""}`} />
-            <div className="task-card-copy">
-              <strong className="task-title">{schedule.name}</strong>
-              <small>{repoName(schedule.task.repo)} · {describeCron(schedule.cron)}{schedule.timezone ? ` (${schedule.timezone})` : ""}</small>
-              <small>{schedule.enabled ? `Next run ${relative(schedule.nextRunAt) || "soon"}` : "Paused"}{schedule.lastRunAt && relative(schedule.lastRunAt) ? ` · last run ${relative(schedule.lastRunAt)}${last ? `, ${last.status}` : ""}` : ""}{last?.pullRequestUrl ? <> · <a href={last.pullRequestUrl} target="_blank" rel="noreferrer">pull request ↗</a></> : null}</small>
-              <small>{followUpLabels[schedule.followUp || "follow-up"]} while a pull request is open</small>
-              {schedule.lastSkipped && <small>{schedule.lastSkipped}</small>}
-              {schedule.lastError && <p className="inline-error">{schedule.lastError}</p>}
-            </div>
-            <div className="task-card-actions">
-              <button type="button" disabled={pendingId !== null} onClick={() => void scheduleAction(schedule, "run")}>{pendingId === `${schedule.id}:run` ? "Starting…" : "Run now"}</button>
-              <button type="button" disabled={pendingId !== null} onClick={() => void scheduleAction(schedule, "toggle")}>{pendingId === `${schedule.id}:toggle` ? "Saving…" : schedule.enabled ? "Pause" : "Resume"}</button>
-              <button type="button" className="danger" disabled={pendingId !== null} onClick={() => void scheduleAction(schedule, "delete")}>{pendingId === `${schedule.id}:delete` ? "Deleting…" : "Delete"}</button>
-            </div>
-          </article>;
-        })}
-        {schedules.length === 0 && (schedulesLoaded ? <div className="empty-card">No schedules yet. Pick a frequency under “When” to create one.</div> : <div className="empty-card loading-card"><span className="loader small" /> Loading schedules…</div>)}
-      </div>
-
-      <div className="tasks-heading"><h2>Recent runs</h2><span>{tasks.length} total</span></div>
-      <div className="task-list">
-        {tasks.map((task) => {
-          const active = task.status === "queued" || task.status === "running";
-          return <article className="task-card" key={task.id}>
-            <span className={`status-dot ${task.status}`} />
-            <div className="task-card-copy">
-              <strong className="task-title">{task.prompt ? task.prompt.split("\n")[0] : task.id}</strong>
-              <small>{[task.repo ? repoName(task.repo) : "", relative(task.createdAt), duration(task) && (active ? `running ${duration(task)}` : `took ${duration(task)}`), task.scheduleId ? `schedule: ${scheduleNames.get(task.scheduleId) || "deleted"}` : ""].filter(Boolean).join(" · ")}</small>
-              {active && (task.message || task.phase) && <p className="task-progress-copy">{task.message || task.phase}</p>}
-              {!active && resultLabel(task) && <p className="task-progress-copy">{resultLabel(task)}</p>}
-              {task.error && <p className="inline-error">{task.error}</p>}
-            </div>
-            <div className="task-card-actions">
-              <span className={`task-status ${task.status}`}>{task.status}</span>
-              {task.pullRequestUrl && <a className="task-pr-link" href={task.pullRequestUrl} target="_blank" rel="noreferrer">Pull request ↗</a>}
-              {active && <button type="button" className="danger" disabled={pendingId === `${task.id}:cancel` || task.phase === "cancelling"} onClick={() => void cancelTask(task)}>{pendingId === `${task.id}:cancel` || task.phase === "cancelling" ? "Cancelling…" : "Cancel"}</button>}
-            </div>
-          </article>;
-        })}
-        {tasks.length === 0 && (tasksLoaded ? <div className="empty-card">No automated tasks yet.</div> : <div className="empty-card loading-card"><span className="loader small" /> Loading runs…</div>)}
+      {notice && <p className="task-notice" role="status">{notice}</p>}
+      {error && <p className="inline-error" role="alert">{error}</p>}
+      <div className="schedules-layout">
+        <nav className="schedules-list" aria-label="Schedules">
+          {schedules.map((schedule) => {
+            const last = schedule.lastTaskId ? tasksById.get(schedule.lastTaskId) : undefined;
+            const isSelected = mode.kind === "edit" && mode.id === schedule.id;
+            return <button type="button" key={schedule.id} className={`schedule-item${isSelected ? " selected" : ""}${schedule.enabled ? "" : " paused"}`} aria-current={isSelected ? "true" : undefined} onClick={() => choose({ kind: "edit", id: schedule.id })}>
+              <span className={`status-dot ${schedule.enabled ? "running" : ""}`} />
+              <span className="schedule-item-copy">
+                <strong>{schedule.name}</strong>
+                <small>{repoName(schedule.task.repo)} · {describeCron(schedule.cron)}</small>
+                <small>{schedule.enabled ? `Next ${relative(schedule.nextRunAt) || "soon"}` : "Paused"}{last ? ` · last ${last.status}` : ""}</small>
+              </span>
+            </button>;
+          })}
+          {schedules.length === 0 && (schedulesLoaded ? <div className="empty-card">No schedules yet.</div> : <div className="empty-card loading-card"><span className="loader small" /> Loading schedules…</div>)}
+          <button type="button" className={`schedule-item runs-item${mode.kind === "runs" ? " selected" : ""}`} aria-current={mode.kind === "runs" ? "true" : undefined} onClick={() => choose({ kind: "runs" })}>
+            <span className={`status-dot ${activeRuns > 0 ? "creating" : ""}`} />
+            <span className="schedule-item-copy"><strong>Recent runs</strong><small>{tasks.length} total{activeRuns > 0 ? ` · ${activeRuns} running` : ""}</small></span>
+          </button>
+        </nav>
+        <div className="schedules-detail" ref={detailRef}>
+          {mode.kind === "runs" ? <>
+            <div className="tasks-heading"><h2>Recent runs</h2><span>{tasks.length} total</span></div>
+            {tasks.length === 0 ? (tasksLoaded ? <div className="empty-card">No automated tasks yet.</div> : <div className="empty-card loading-card"><span className="loader small" /> Loading runs…</div>)
+              : <RunList tasks={tasks} repoName={repoName} scheduleNames={scheduleNames} pendingId={pendingId} onCancel={(task) => void cancelTask(task)} />}
+          </> : mode.kind === "edit" && !selected ? (
+            <div className="empty-card">{schedulesLoaded ? "This schedule no longer exists." : "Loading schedule…"}</div>
+          ) : (
+            <ScheduleEditor
+              key={mode.kind === "edit" ? mode.id : mode.kind}
+              mode={mode.kind}
+              schedule={selected}
+              initialRepo={initialRepo}
+              initialBaseBranch={initialBaseBranch}
+              defaults={defaults}
+              runs={selected ? tasks.filter((task) => task.scheduleId === selected.id) : []}
+              pendingId={pendingId}
+              onAction={(schedule, action) => void scheduleAction(schedule, action)}
+              onCancelTask={(task) => void cancelTask(task)}
+              onSaved={async (text, created) => {
+                setNotice(text);
+                if (mode.kind === "once") await onTasksChanged();
+                await loadSchedules();
+                if (created) setMode({ kind: "edit", id: created.id });
+              }}
+            />
+          )}
+        </div>
       </div>
     </section>
   );
