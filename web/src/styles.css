@@ -1147,3 +1147,4 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
 .setup-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 20px; }
 .setup-footer .action-button { margin-left: auto; }
 @media (max-width: 640px) { .setup-modal { padding: 22px 16px; } .setup-step { padding: 12px; } }
+.setup-step-body .token-form > .settings-hint, .setup-step-body .token-form > .inline-error { flex-basis: 100%; margin-top: 2px; }

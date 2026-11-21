@@ -45,7 +45,7 @@ function TokenStep({ hasPassword, onCreated, onOpenSettings }: { hasPassword: bo
     <small>Added Anvil to Claude Code before? Run <code>claude mcp remove anvil</code> first. Scripts that call Anvil’s API can use the same token as <code>Authorization: Bearer …</code>.</small>
     <button type="button" className="system-text-button" onClick={() => { setToken(""); onCreated(); }}>Done, I’ve run it</button>
   </div>;
-  if (!hasPassword) return <p className="settings-hint">Creating a token asks for your password, and you signed up with a sign-in provider. <button type="button" className="system-text-button" onClick={onOpenSettings}>Set a password in Settings</button></p>;
+  if (!hasPassword) return <p className="settings-hint">Creating a token asks for your Anvil password, and you signed up with a sign-in provider. <button type="button" className="system-text-button" onClick={onOpenSettings}>Set a password in Settings</button></p>;
   return <form className="account-row token-form" onSubmit={(event) => {
     event.preventDefault();
     setBusy(true); setError("");
@@ -56,9 +56,10 @@ function TokenStep({ hasPassword, onCreated, onOpenSettings }: { hasPassword: bo
   }}>
     <label className="account-field">Name<input value={form.name} maxLength={80} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
     <label className="account-field">Expires<select value={form.expiresInDays} onChange={(event) => setForm({ ...form, expiresInDays: Number(event.target.value) })}><option value={30}>In 30 days</option><option value={90}>In 90 days</option><option value={365}>In a year</option><option value={0}>Never</option></select></label>
-    <label className="account-field">Your password<input type="password" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} autoComplete="current-password" /></label>
+    <label className="account-field">Your Anvil password<input type="password" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} autoComplete="current-password" /></label>
     <button type="submit" className="primary" disabled={busy || !form.name.trim() || !form.password}>{busy ? "Creating…" : "Create token"}</button>
     {error && <p className="inline-error" role="alert">{error}</p>}
+    <p className="settings-hint">Your Anvil password only confirms it’s you before Anvil creates the token. Claude Code doesn’t need a password: the token goes into the command you copy next, and it tells Anvil the requests are yours.</p>
   </form>;
 }
 
