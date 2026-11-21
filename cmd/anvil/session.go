@@ -93,6 +93,7 @@ func createSession(ctx context.Context, req server.CreateSessionRequest, id stri
 			Mode:          mode,
 			Agent:         agent,
 			Model:         model,
+			Template:      sessionTemplate(req.Template, agent),
 			DebugEnabled:  req.DebugEnabled,
 			IsMain:        req.IsMain,
 			RepositoryURL: req.RepositoryURL,
@@ -489,7 +490,7 @@ func restoreTerminalSession(ctx context.Context, srv *server.Server, session *se
 	if session.Sandbox != nil {
 		ports = session.Sandbox.PublishedPorts
 	}
-	_, err := sbx.CreateSession(ctx, sandbox.SessionSpec{ID: session.ID, Agent: session.Agent, Template: configuredTemplate(session.Agent), WorkspacePath: session.WorkspacePath, PublishPorts: ports})
+	_, err := sbx.CreateSession(ctx, sandbox.SessionSpec{ID: session.ID, Agent: session.Agent, Template: restoreTemplate(session), WorkspacePath: session.WorkspacePath, PublishPorts: ports})
 	if err != nil && sandboxExists(ctx, session.ID) {
 		// The sandbox outlived an Anvil restart; the terminal reattaches to it.
 		err = nil
@@ -543,7 +544,7 @@ func recreateOpenCodeWebSandbox(ctx context.Context, sbx *sandbox.SBX, session *
 			return nil, err
 		}
 	}
-	spec := sandbox.SessionSpec{ID: session.ID, Agent: "opencode", Template: configuredTemplate("opencode"), WorkspacePath: session.WorkspacePath, PublishPorts: sessionPublishedPorts(session)}
+	spec := sandbox.SessionSpec{ID: session.ID, Agent: "opencode", Template: restoreTemplate(session), WorkspacePath: session.WorkspacePath, PublishPorts: sessionPublishedPorts(session)}
 	hostPorts, err := sbx.CreateSession(ctx, spec)
 	if err != nil && !removeFirst {
 		// A sandbox with this name may survive from an older Anvil or a crash; replace it once.
@@ -624,7 +625,17 @@ func sandboxExists(ctx context.Context, id string) bool {
 	return err == nil && slices.Contains(names, sandbox.Name(id))
 }
 
-// configuredTemplate is the template for restoring a session. ANVIL_TEMPLATE is
+// restoreTemplate is the template a session was created with, so restarts keep
+// custom workspace images. Sessions created before templates were recorded use
+// the configured default.
+func restoreTemplate(session *server.Session) string {
+	if template := strings.TrimSpace(session.Template); template != "" {
+		return template
+	}
+	return configuredTemplate(session.Agent)
+}
+
+// configuredTemplate is the default template for restoring a session. ANVIL_TEMPLATE is
 // an OpenCode image, so other agents keep their own default template.
 func configuredTemplate(agent string) string {
 	if agent == "" || agent == "opencode" {

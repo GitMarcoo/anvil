@@ -95,6 +95,7 @@ func (s *SQLite) migrate(ctx context.Context) error {
 		{name: "publish_branch", def: "TEXT NOT NULL DEFAULT ''"},
 		{name: "pull_request_url", def: "TEXT NOT NULL DEFAULT ''"},
 		{name: "last_published_commit", def: "TEXT NOT NULL DEFAULT ''"},
+		{name: "template", def: "TEXT NOT NULL DEFAULT ''"},
 	} {
 		if err := s.addColumnIfMissing(ctx, "sessions", column.name, column.def); err != nil {
 			return err
@@ -109,6 +110,13 @@ func (s *SQLite) migrate(ctx context.Context) error {
 		created_at TEXT NOT NULL
 	)`); err != nil {
 		return fmt.Errorf("migrate schedules: %w", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS workspace_templates (
+		id TEXT PRIMARY KEY,
+		template_json TEXT NOT NULL,
+		created_at TEXT NOT NULL
+	)`); err != nil {
+		return fmt.Errorf("migrate workspace templates: %w", err)
 	}
 	return nil
 }
@@ -214,7 +222,7 @@ func (s *SQLite) addColumnIfMissing(ctx context.Context, table string, name stri
 }
 
 func (s *SQLite) LoadSessions(ctx context.Context) ([]*server.Session, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, status, error, mode, agent, title, model, debug_enabled, ide_access_user, is_main, repo, workspace_path, sandbox_name, ssh_host, attach_command, shell_command, web_url, open_code_session_id, published_ports, publish_branch, pull_request_url, last_published_commit, created_at, ended_at FROM sessions WHERE status != 'deleted' ORDER BY created_at`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, status, error, mode, agent, title, model, template, debug_enabled, ide_access_user, is_main, repo, workspace_path, sandbox_name, ssh_host, attach_command, shell_command, web_url, open_code_session_id, published_ports, publish_branch, pull_request_url, last_published_commit, created_at, ended_at FROM sessions WHERE status != 'deleted' ORDER BY created_at`)
 	if err != nil {
 		return nil, err
 	}
@@ -229,7 +237,7 @@ func (s *SQLite) LoadSessions(ctx context.Context) ([]*server.Session, error) {
 		var isMain int
 		var createdAt string
 		var endedAt string
-		if err := rows.Scan(&session.ID, &session.Status, &session.Error, &session.Mode, &session.Agent, &session.Title, &session.Model, &debugEnabled, &session.IDEAccessUser, &isMain, &session.RepositoryURL, &session.WorkspacePath, &sandbox.Name, &sandbox.SSHHost, &sandbox.AttachCommand, &sandbox.ShellCommand, &sandbox.WebURL, &sandbox.OpenCodeSessionID, &portsJSON, &session.PublishBranch, &session.PullRequestURL, &session.LastPublishedCommit, &createdAt, &endedAt); err != nil {
+		if err := rows.Scan(&session.ID, &session.Status, &session.Error, &session.Mode, &session.Agent, &session.Title, &session.Model, &session.Template, &debugEnabled, &session.IDEAccessUser, &isMain, &session.RepositoryURL, &session.WorkspacePath, &sandbox.Name, &sandbox.SSHHost, &sandbox.AttachCommand, &sandbox.ShellCommand, &sandbox.WebURL, &sandbox.OpenCodeSessionID, &portsJSON, &session.PublishBranch, &session.PullRequestURL, &session.LastPublishedCommit, &createdAt, &endedAt); err != nil {
 			return nil, err
 		}
 		session.DebugEnabled = debugEnabled != 0
@@ -301,6 +309,47 @@ func (s *SQLite) DeleteSchedule(ctx context.Context, id string) error {
 	return nil
 }
 
+func (s *SQLite) LoadWorkspaceTemplates(ctx context.Context) ([]*server.WorkspaceTemplate, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT template_json FROM workspace_templates ORDER BY created_at`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var templates []*server.WorkspaceTemplate
+	for rows.Next() {
+		var encoded string
+		if err := rows.Scan(&encoded); err != nil {
+			return nil, err
+		}
+		var template server.WorkspaceTemplate
+		if err := json.Unmarshal([]byte(encoded), &template); err != nil {
+			return nil, fmt.Errorf("decode workspace template: %w", err)
+		}
+		templates = append(templates, &template)
+	}
+	return templates, rows.Err()
+}
+
+func (s *SQLite) SaveWorkspaceTemplate(ctx context.Context, template *server.WorkspaceTemplate) error {
+	encoded, err := json.Marshal(template)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO workspace_templates (id, template_json, created_at) VALUES (?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET template_json=excluded.template_json`, template.ID, string(encoded), formatTime(template.CreatedAt))
+	if err != nil {
+		return fmt.Errorf("save workspace template %s: %w", template.ID, err)
+	}
+	return nil
+}
+
+func (s *SQLite) DeleteWorkspaceTemplate(ctx context.Context, id string) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM workspace_templates WHERE id = ?`, id); err != nil {
+		return fmt.Errorf("delete workspace template %s: %w", id, err)
+	}
+	return nil
+}
+
 // DeletedSessionWorkspaces returns deleted sessions that still record a
 // workspace, so cleanups interrupted by a crash or restart can be finished.
 func (s *SQLite) DeletedSessionWorkspaces(ctx context.Context) ([]*server.Session, error) {
@@ -339,10 +388,10 @@ func (s *SQLite) SaveSession(ctx context.Context, session *server.Session) error
 	if session.IsMain {
 		isMain = 1
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO sessions (id, status, error, mode, agent, title, model, debug_enabled, ide_access_user, is_main, repo, workspace_path, sandbox_name, ssh_host, attach_command, shell_command, web_url, open_code_session_id, published_ports, publish_branch, pull_request_url, last_published_commit, created_at, ended_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET status=excluded.status, error=excluded.error, mode=excluded.mode, agent=excluded.agent, title=excluded.title, model=excluded.model, debug_enabled=excluded.debug_enabled, ide_access_user=excluded.ide_access_user, is_main=excluded.is_main, repo=excluded.repo, workspace_path=excluded.workspace_path, sandbox_name=excluded.sandbox_name, ssh_host=excluded.ssh_host, attach_command=excluded.attach_command, shell_command=excluded.shell_command, web_url=excluded.web_url, open_code_session_id=excluded.open_code_session_id, published_ports=excluded.published_ports, publish_branch=excluded.publish_branch, pull_request_url=excluded.pull_request_url, last_published_commit=excluded.last_published_commit, created_at=excluded.created_at, ended_at=excluded.ended_at`,
-		session.ID, session.Status, session.Error, session.Mode, session.Agent, session.Title, session.Model, debugEnabled, session.IDEAccessUser, isMain, session.RepositoryURL, session.WorkspacePath, sandbox.Name, sandbox.SSHHost, sandbox.AttachCommand, sandbox.ShellCommand, sandbox.WebURL, sandbox.OpenCodeSessionID, string(portsJSON), session.PublishBranch, session.PullRequestURL, session.LastPublishedCommit, formatTime(session.CreatedAt), formatTime(session.EndedAt))
+	_, err = s.db.ExecContext(ctx, `INSERT INTO sessions (id, status, error, mode, agent, title, model, template, debug_enabled, ide_access_user, is_main, repo, workspace_path, sandbox_name, ssh_host, attach_command, shell_command, web_url, open_code_session_id, published_ports, publish_branch, pull_request_url, last_published_commit, created_at, ended_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET status=excluded.status, error=excluded.error, mode=excluded.mode, agent=excluded.agent, title=excluded.title, model=excluded.model, template=excluded.template, debug_enabled=excluded.debug_enabled, ide_access_user=excluded.ide_access_user, is_main=excluded.is_main, repo=excluded.repo, workspace_path=excluded.workspace_path, sandbox_name=excluded.sandbox_name, ssh_host=excluded.ssh_host, attach_command=excluded.attach_command, shell_command=excluded.shell_command, web_url=excluded.web_url, open_code_session_id=excluded.open_code_session_id, published_ports=excluded.published_ports, publish_branch=excluded.publish_branch, pull_request_url=excluded.pull_request_url, last_published_commit=excluded.last_published_commit, created_at=excluded.created_at, ended_at=excluded.ended_at`,
+		session.ID, session.Status, session.Error, session.Mode, session.Agent, session.Title, session.Model, session.Template, debugEnabled, session.IDEAccessUser, isMain, session.RepositoryURL, session.WorkspacePath, sandbox.Name, sandbox.SSHHost, sandbox.AttachCommand, sandbox.ShellCommand, sandbox.WebURL, sandbox.OpenCodeSessionID, string(portsJSON), session.PublishBranch, session.PullRequestURL, session.LastPublishedCommit, formatTime(session.CreatedAt), formatTime(session.EndedAt))
 	if err != nil {
 		return fmt.Errorf("save session %s: %w", session.ID, err)
 	}

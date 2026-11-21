@@ -24,6 +24,7 @@ func TestSQLiteSessionRoundTrip(t *testing.T) {
 		Mode:          "opencode-web",
 		Title:         "Fix flaky tests",
 		Model:         "openai/gpt-5.5",
+		Template:      "docker.io/owner/anvil-slides:v1",
 		DebugEnabled:  true,
 		IDEAccessUser: "marco",
 		IsMain:        true,
@@ -55,7 +56,7 @@ func TestSQLiteSessionRoundTrip(t *testing.T) {
 		t.Fatalf("loaded sessions = %d, want 1", len(loaded))
 	}
 	got := loaded[0]
-	if got.ID != session.ID || got.Status != session.Status || got.Title != session.Title || got.Model != session.Model || got.WorkspacePath != session.WorkspacePath || got.DebugEnabled != session.DebugEnabled || got.IDEAccessUser != session.IDEAccessUser || got.IsMain != session.IsMain {
+	if got.ID != session.ID || got.Status != session.Status || got.Title != session.Title || got.Model != session.Model || got.Template != session.Template || got.WorkspacePath != session.WorkspacePath || got.DebugEnabled != session.DebugEnabled || got.IDEAccessUser != session.IDEAccessUser || got.IsMain != session.IsMain {
 		t.Fatalf("loaded session = %+v", got)
 	}
 	if got.Sandbox == nil || got.Sandbox.WebURL != session.Sandbox.WebURL || got.Sandbox.OpenCodeSessionID != session.Sandbox.OpenCodeSessionID || len(got.Sandbox.PublishedPorts) != 1 {
@@ -127,5 +128,32 @@ func TestSchedulesAndTaskDetailsRoundTrip(t *testing.T) {
 	tasks, err := store.LoadTasks(ctx)
 	if err != nil || len(tasks) != 1 || tasks[0].PullRequestURL != "https://pr" || tasks[0].ScheduleID != "sched-1" {
 		t.Fatalf("tasks = %+v, err = %v", tasks, err)
+	}
+}
+
+func TestWorkspaceTemplatesRoundTrip(t *testing.T) {
+	store, err := OpenSQLite(filepath.Join(t.TempDir(), "anvil.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	template := &server.WorkspaceTemplate{ID: "tmpl-1", Name: "Slides", Image: "docker.io/owner/anvil-slides:v1", Mode: "terminal", Agent: "claude", CreatedAt: time.Now().UTC()}
+	if err := store.SaveWorkspaceTemplate(ctx, template); err != nil {
+		t.Fatal(err)
+	}
+	template.Description = "Marp and python-pptx"
+	if err := store.SaveWorkspaceTemplate(ctx, template); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := store.LoadWorkspaceTemplates(ctx)
+	if err != nil || len(loaded) != 1 || loaded[0].Description != template.Description || loaded[0].Image != template.Image {
+		t.Fatalf("loaded = %+v err = %v", loaded, err)
+	}
+	if err := store.DeleteWorkspaceTemplate(ctx, "tmpl-1"); err != nil {
+		t.Fatal(err)
+	}
+	if loaded, _ := store.LoadWorkspaceTemplates(ctx); len(loaded) != 0 {
+		t.Fatalf("templates after delete = %+v", loaded)
 	}
 }

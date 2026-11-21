@@ -8,6 +8,7 @@ import { OpenCodeChat } from "./OpenCodeChat";
 import { SystemView } from "./SystemView";
 import { SettingsView } from "./SettingsView";
 import { TasksView, type Task } from "./TasksView";
+import { loadWorkspaceTemplates, startChoiceFor, type WorkspaceTemplate } from "./WorkspaceTemplates";
 import { memorableName, sessionDisplayName } from "./sessionNames";
 import "./styles.css";
 
@@ -314,6 +315,8 @@ function App() {
   const [manualRepo, setManualRepo] = useState(false);
   const [sessionMode, setSessionMode] = useState<"opencode-web" | "terminal">("opencode-web");
   const [sessionAgent, setSessionAgent] = useState("opencode");
+  const [workspaceTemplates, setWorkspaceTemplates] = useState<WorkspaceTemplate[]>([]);
+  const [selectedTemplateId, setSelectedTemplateId] = useState("");
   const [enableJavaDebug, setEnableJavaDebug] = useState(false);
   const [model, setModel] = useState(() => window.localStorage.getItem("anvil.model") || "");
   const [modelOptions, setModelOptions] = useState<ModelOption[]>(() => {
@@ -370,6 +373,13 @@ function App() {
   useEffect(() => {
     if (!model && config?.defaultModel) setModel(config.defaultModel);
   }, [config?.defaultModel, model]);
+
+  useEffect(() => {
+    if (!showNewSession) return;
+    setSelectedTemplateId("");
+    // Templates are optional; the dialog works without them.
+    loadWorkspaceTemplates().then(setWorkspaceTemplates).catch(() => setWorkspaceTemplates([]));
+  }, [showNewSession]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -676,9 +686,25 @@ function App() {
     }
   }
 
+  function chooseWorkspaceTemplate(id: string) {
+    setSelectedTemplateId(id);
+    const template = workspaceTemplates.find((item) => item.id === id);
+    if (!template) return;
+    setSessionMode(template.mode);
+    setSessionAgent(template.agent);
+    if (template.repo) {
+      setRepo(template.repo);
+      setManualRepo(!repositories.some((repository) => repository.cloneUrl === template.repo));
+    }
+    setSessionBaseBranch(template.baseBranch || "");
+    // A template workspace is usually a side project, not the repository's Main sandbox.
+    setCreateAsMain(false);
+  }
+
   async function createSession() {
     setBusy(true);
     try {
+      const selectedTemplate = workspaceTemplates.find((item) => item.id === selectedTemplateId);
       const agent = sessionMode === "terminal" ? sessionAgent : "opencode";
       const created = await request<Session>("/sessions", {
         method: "POST",
@@ -688,7 +714,7 @@ function App() {
           mode: sessionMode,
           agent,
           // The configured default template is an OpenCode image; other agents need their own.
-          template: agent === "opencode" ? config?.defaultTemplate || defaultTemplate(agent) : defaultTemplate(agent),
+          template: selectedTemplate?.image || (agent === "opencode" ? config?.defaultTemplate || defaultTemplate(agent) : defaultTemplate(agent)),
           workspaceRoot: config?.defaultWorkspaceRoot || "",
           publishPorts: previewCandidates.map(String),
           keepWorkspace: true,
@@ -703,7 +729,7 @@ function App() {
       setWorkspaceTab("preview");
       setMobileWorkspacePane("chat");
       setShowNewSession(false);
-      setMessage(createAsMain ? "Your Main sandbox is starting and will stay available for this repository." : "Your disposable session is starting from the latest pushed branch.");
+      setMessage(selectedTemplate ? `Your ${selectedTemplate.name} workspace is starting.` : createAsMain ? "Your Main sandbox is starting and will stay available for this repository." : "Your disposable session is starting from the latest pushed branch.");
       await refresh();
     } catch (error) {
       setMessage(error instanceof Error ? `Create session failed: ${error.message}` : `Create session failed: ${String(error)}`);
@@ -1058,7 +1084,7 @@ function App() {
                 {activeSession.mode === "opencode-web" && <span className="usage-summary">{activeSession.usage ? `${formatCost(activeSession.usage.cost)} used` : activeSession.status !== "running" ? "Cost unavailable" : usageUnavailableFor === activeSession.id ? "No cost yet" : "Cost loading…"}</span>}
                 {activeSession.workspacePath && <button className="toolbar-button ide-connect-button" type="button" onClick={() => { setIDEAccessError(""); setIdeDialogSessionId(activeSession.id); }}>Connect IDE</button>}
                 {activeSession.pullRequestUrl && <a className="toolbar-button pull-request-link" href={activeSession.pullRequestUrl} target="_blank" rel="noreferrer" aria-label="Open pull request" title="Open pull request">Open PR ↗</a>}
-                {activeSession.status === "running" && <button className="toolbar-button" disabled={busy} type="button" onClick={() => void stopSession(activeSession.id)}>{pendingAction === "stop" ? "Stopping…" : "Stop"}</button>}
+                {activeSession.status === "running" && <button className="toolbar-button stop-button" disabled={busy} type="button" onClick={() => void stopSession(activeSession.id)}>{pendingAction === "stop" ? "Stopping…" : "Stop"}</button>}
                 {canRestart(activeSession) && <button className="toolbar-button" disabled={busy} type="button" onClick={() => void restartSession(activeSession.id)}>{pendingAction === "restart" ? "Restarting…" : "Restart"}</button>}
                 <button className="toolbar-button primary-toolbar-button" disabled={busy || !canPublish(activeSession)} type="button" onClick={() => void publishSession(activeSession.id)}>{pendingAction === "publish" ? "Publishing…" : "Publish changes"}</button>
                 <button className="icon-button delete-icon" disabled={busy} type="button" title={pendingAction === "delete" ? "Deleting…" : "Delete session"} aria-label={pendingAction === "delete" ? "Deleting session" : "Delete session"} aria-busy={pendingAction === "delete"} onClick={() => void deleteSession(activeSession)}>{pendingAction === "delete" ? <span className="loader small" /> : "⌫"}</button>
@@ -1066,7 +1092,7 @@ function App() {
             )}
             {config?.forgejoConfigured && <span className="forgejo-indicator"><i /> Forgejo</span>}
           </div>
-          {activeSession && view === "workspace" && <button className="mobile-topbar-toggle" type="button" aria-label={mobileTopbarExpanded ? "Hide workspace actions" : "Show workspace actions"} aria-expanded={mobileTopbarExpanded} onClick={() => setMobileTopbarExpanded((expanded) => !expanded)}>{mobileTopbarExpanded ? "Done" : "•••"}</button>}
+          {activeSession && view === "workspace" && <button className="mobile-topbar-toggle" type="button" aria-label={mobileTopbarExpanded ? "Hide workspace actions" : "Show workspace actions"} aria-expanded={mobileTopbarExpanded} onClick={() => setMobileTopbarExpanded((expanded) => !expanded)}>{mobileTopbarExpanded ? "Done" : "Actions"}</button>}
         </header>
 
         {(apiOffline || (view === "tasks" && taskLoadError)) && <div className="api-health-banner" role="status">
@@ -1142,7 +1168,7 @@ function App() {
                 ) : activeSession.status === "running" && activeSession.mode === "terminal" ? (
                   <>
                     <div className="panel-toolbar chat-toolbar">
-                      <div className="panel-heading"><span className="panel-icon chat-icon">›_</span><div><strong>{activeSession.agent === "claude" ? "Claude Code" : "Agent terminal"}</strong><small>{activeSession.agent === "claude" ? <>Run <code>/remote-control</code> to continue in the Claude app</> : `Interactive ${activeSession.agent || "agent"} session`}</small></div></div>
+                      <div className="panel-heading"><span className="panel-icon chat-icon">›_</span><div><strong>{activeSession.agent === "claude" ? "Claude Code" : "Agent terminal"}</strong><small>{activeSession.agent === "claude" ? <>Remote Control starts automatically; continue in the Claude app</> : `Interactive ${activeSession.agent || "agent"} session`}</small></div></div>
                     </div>
                     <div className="chat-content">
                     <TerminalSurface key={`${activeSession.id}-agent`} session={activeSession} shell={false} />
@@ -1251,6 +1277,14 @@ function App() {
         <section className="new-session-modal" role="dialog" aria-modal="true" aria-labelledby="new-session-title">
           <button className="modal-close" type="button" aria-label="Close dialog" onClick={() => setShowNewSession(false)}>×</button>
           <span className="modal-mark">✳</span><p className="eyebrow">NEW WORKSPACE</p><h2 id="new-session-title">What are we building?</h2><p className="modal-description">Choose a repository. Anvil creates an isolated sandbox for your session.</p>
+          {workspaceTemplates.length > 0 && <>
+            <label htmlFor="workspace-template">Template</label>
+            <select id="workspace-template" value={selectedTemplateId} onChange={(event) => chooseWorkspaceTemplate(event.target.value)}>
+              <option value="">Standard sandbox</option>
+              {workspaceTemplates.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}
+            </select>
+            {(() => { const template = workspaceTemplates.find((item) => item.id === selectedTemplateId); return <small className="model-help">{template ? <>{template.description ? `${template.description} · ` : ""}{startChoiceFor(template.mode, template.agent).label} · <code>{template.image}</code></> : "Manage templates in Settings."}</small>; })()}
+          </>}
           <label htmlFor="repo-select">Repository</label>
           {!manualRepo && repositories.length > 0 ? <select id="repo-select" value={repo} onChange={(event) => { const nextRepo = event.target.value; setRepo(nextRepo); setSessionBaseBranch(""); setCreateAsMain(true); }}>{repositories.map((repository) => <option key={repository.cloneUrl} value={repository.cloneUrl}>{repository.fullName}</option>)}</select> : <input id="repo-select" value={repo} onChange={(event) => { const nextRepo = event.target.value; setRepo(nextRepo); setSessionBaseBranch(""); setCreateAsMain(true); }} placeholder="ssh://git@host/owner/repo.git" />}
           <button className="manual-repo-toggle" type="button" onClick={() => setManualRepo((value) => !value)}>{manualRepo ? "Choose from repository list" : "Enter repository URL instead"}</button>
@@ -1259,15 +1293,15 @@ function App() {
           <input id="session-base-branch" value={sessionBaseBranch} onChange={(event) => setSessionBaseBranch(event.target.value)} placeholder="Repository default branch" />
           <small className="model-help">Sessions clone the latest pushed version of this branch. Uncommitted changes in another session are not copied.</small>
           <label htmlFor="session-mode">Start with</label>
-          <select id="session-mode" value={sessionMode === "terminal" && sessionAgent === "claude" ? "claude" : sessionMode} onChange={(event) => {
+          <select id="session-mode" disabled={!!selectedTemplateId} title={selectedTemplateId ? "Set by the template" : undefined} value={sessionMode === "terminal" && sessionAgent === "claude" ? "claude" : sessionMode} onChange={(event) => {
             const choice = event.target.value;
             if (choice === "claude") { setSessionMode("terminal"); setSessionAgent("claude"); }
             else if (choice === "terminal") { setSessionMode("terminal"); if (sessionAgent === "claude") setSessionAgent("opencode"); }
             else setSessionMode("opencode-web");
           }}><option value="opencode-web">Agent chat · OpenCode</option><option value="claude">Claude Code · terminal</option><option value="terminal">Other agent terminal</option></select>
-          {sessionMode === "terminal" && sessionAgent === "claude" && <small className="model-help">Uses the Anthropic key from Settings, or sign in with <code>/login</code>. Run <code>/remote-control</code> to continue in the Claude app on your Mac or phone.</small>}
+          {sessionMode === "terminal" && sessionAgent === "claude" && <small className="model-help">Uses the Anthropic key from Settings, or sign in with <code>/login</code>. Remote Control starts automatically, so you can continue in the Claude app on your Mac or phone.</small>}
           <label className="debug-toggle"><input type="checkbox" checked={enableJavaDebug} onChange={(event) => setEnableJavaDebug(event.target.checked)} /><span><strong>Enable JVM remote debugging</strong><small>Sets ANVIL_JDWP=1 for sandbox commands. Configure your app to start JDWP on 127.0.0.1:5005 only when this flag is set.</small></span></label>
-          {sessionMode === "terminal" && sessionAgent !== "claude" && <><label htmlFor="session-agent">Terminal agent</label><select id="session-agent" value={sessionAgent} onChange={(event) => setSessionAgent(event.target.value)}><option value="opencode">OpenCode</option><option value="gemini">Gemini CLI</option></select></>}
+          {sessionMode === "terminal" && sessionAgent !== "claude" && <><label htmlFor="session-agent">Terminal agent</label><select id="session-agent" disabled={!!selectedTemplateId} value={sessionAgent} onChange={(event) => setSessionAgent(event.target.value)}><option value="opencode">OpenCode</option><option value="gemini">Gemini CLI</option></select></>}
           {(sessionMode === "opencode-web" || sessionAgent === "opencode") && <><label htmlFor="session-model">Provider and model</label><select id="session-model" value={selectedModel} onChange={(event) => setModel(event.target.value)}>{sessionModelGroups.map((group) => <optgroup label={group.providerName} key={group.providerId}>{group.options.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</optgroup>)}</select><small className="model-help">{modelOptions.length > 0 ? "Showing models from providers connected to OpenCode. Your choice is remembered." : "Choose Anvil’s configured default. Connected provider models appear here once an OpenCode workspace is available."}</small></>}
           <button className="action-button modal-submit" disabled={busy || !repo.trim()} type="button" onClick={() => void createSession()}>{busy ? "Starting sandbox…" : "Create workspace"}<span>↗</span></button>
         </section>

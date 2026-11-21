@@ -69,9 +69,13 @@ func newServeCommand() *cobra.Command {
 			if err := srv.LoadSchedules(cmd.Context(), sessionStore); err != nil {
 				return fmt.Errorf("load schedules: %w", err)
 			}
+			if err := srv.LoadWorkspaceTemplates(cmd.Context(), sessionStore); err != nil {
+				return fmt.Errorf("load workspace templates: %w", err)
+			}
 			srv.SetSessionStore(sessionStore)
 			srv.SetTaskStore(sessionStore)
 			srv.SetScheduleStore(sessionStore)
+			srv.SetWorkspaceTemplateStore(sessionStore)
 			srv.SetTaskWebhook(os.Getenv("ANVIL_HERMES_WEBHOOK_URL"), os.Getenv("ANVIL_HERMES_WEBHOOK_SECRET"))
 			srv.SetUIDir(cfg.UIDir)
 			markOpenCodeWebSessionsStoppedOnStartup(srv)

@@ -38,31 +38,32 @@ type TaskStore interface {
 }
 
 type Server struct {
-	executor          Executor
-	creator           SessionCreator
-	remover           SessionRemover
-	publisher         SessionPublisher
-	restarter         SessionRestarter
-	stopper           SessionStopper
-	editorStarter     SessionEditorStarter
-	ideAccessManager  IDEAccessManager
-	store             SessionStore
-	taskStore         TaskStore
-	scheduleStore     ScheduleStore
-	secrets           SecretManager
-	settings          settingsCache
-	mcpHandler        http.Handler
-	gitClient         *gitpkg.Client
-	taskWebhookURL    string
-	taskWebhookSecret string
-	logger            *slog.Logger
-	uiDir             string
-	systemMu          sync.Mutex
-	diagnoseMu        sync.Mutex
-	systemCache       *systemSnapshot
-	systemCommand     sandbox.CommandRunner
-	systemHost        func(context.Context) hostStats
-	lastDiagnose      time.Time
+	executor               Executor
+	creator                SessionCreator
+	remover                SessionRemover
+	publisher              SessionPublisher
+	restarter              SessionRestarter
+	stopper                SessionStopper
+	editorStarter          SessionEditorStarter
+	ideAccessManager       IDEAccessManager
+	store                  SessionStore
+	taskStore              TaskStore
+	scheduleStore          ScheduleStore
+	workspaceTemplateStore WorkspaceTemplateStore
+	secrets                SecretManager
+	settings               settingsCache
+	mcpHandler             http.Handler
+	gitClient              *gitpkg.Client
+	taskWebhookURL         string
+	taskWebhookSecret      string
+	logger                 *slog.Logger
+	uiDir                  string
+	systemMu               sync.Mutex
+	diagnoseMu             sync.Mutex
+	systemCache            *systemSnapshot
+	systemCommand          sandbox.CommandRunner
+	systemHost             func(context.Context) hostStats
+	lastDiagnose           time.Time
 
 	mu                  sync.RWMutex
 	editorMu            sync.Mutex
@@ -73,6 +74,7 @@ type Server struct {
 	taskWatchers        map[string]map[chan TaskEvent]struct{}
 	sessions            map[string]*Session
 	schedules           map[string]*Schedule
+	workspaceTemplates  map[string]*WorkspaceTemplate
 	previewPortCache    map[string]previewPortCacheEntry
 	titleRefreshPending map[string]bool
 	titleRefreshAfter   map[string]time.Time
@@ -139,6 +141,7 @@ type Session struct {
 	Mode                string    `json:"mode"`
 	Agent               string    `json:"agent,omitempty"`
 	Model               string    `json:"model,omitempty"`
+	Template            string    `json:"template,omitempty"`
 	DebugEnabled        bool      `json:"debugEnabled,omitempty"`
 	IDEAccessUser       string    `json:"ideAccessUser,omitempty"`
 	IsMain              bool      `json:"isMain,omitempty"`
@@ -289,7 +292,7 @@ func NewWithSessionPublisher(executor Executor, creator SessionCreator, remover 
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Server{executor: executor, creator: creator, remover: remover, publisher: publisher, ideAccessManager: systemIDEAccessManager{}, logger: logger, tasks: map[string]*Task{}, taskCancels: map[string]context.CancelFunc{}, taskEventLog: map[string][]TaskEvent{}, taskWatchers: map[string]map[chan TaskEvent]struct{}{}, sessions: map[string]*Session{}, schedules: map[string]*Schedule{}, previewPortCache: map[string]previewPortCacheEntry{}, titleRefreshPending: map[string]bool{}, titleRefreshAfter: map[string]time.Time{}, runs: make(chan struct{}, 1)}
+	return &Server{executor: executor, creator: creator, remover: remover, publisher: publisher, ideAccessManager: systemIDEAccessManager{}, logger: logger, tasks: map[string]*Task{}, taskCancels: map[string]context.CancelFunc{}, taskEventLog: map[string][]TaskEvent{}, taskWatchers: map[string]map[chan TaskEvent]struct{}{}, sessions: map[string]*Session{}, schedules: map[string]*Schedule{}, workspaceTemplates: map[string]*WorkspaceTemplate{}, previewPortCache: map[string]previewPortCacheEntry{}, titleRefreshPending: map[string]bool{}, titleRefreshAfter: map[string]time.Time{}, runs: make(chan struct{}, 1)}
 }
 
 func (s *Server) SetSessionEditorStarter(starter SessionEditorStarter) {

@@ -48,7 +48,7 @@ func TestTerminalExecArgsEnablesRequestedJVMDebugEnvironment(t *testing.T) {
 func TestClaudeTerminalGetsAnvilInstructions(t *testing.T) {
 	session := &Session{ID: "session-1", Agent: "claude", WorkspacePath: "/workspace/repo"}
 	command := terminalStartCommand(session, "claude", false)
-	for _, want := range []string{"exec claude", "--append-system-prompt", "/workspace/repo/.git/ANVIL_AGENT_INSTRUCTIONS.md", "--continue"} {
+	for _, want := range []string{"exec claude", "--remote-control", "--append-system-prompt", "/workspace/repo/.git/ANVIL_AGENT_INSTRUCTIONS.md", "--continue"} {
 		if !strings.Contains(command, want) {
 			t.Errorf("claude start command %q does not contain %q", command, want)
 		}

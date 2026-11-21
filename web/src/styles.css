@@ -412,6 +412,7 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
 .debug-toggle small { margin-top: 5px; color: #788475; font-size: 9px; line-height: 1.5; }
 .new-session-modal input, .new-session-modal select, .task-composer textarea { width: 100%; min-height: 38px; padding: 9px 11px; border: 1px solid rgba(224, 237, 221, .13); border-radius: 7px; background: #111511; color: #e2e8dd; font-size: 11px; outline: none; }
 .new-session-modal select option { background: #171c17; }
+.new-session-modal select:disabled { opacity: .55; cursor: not-allowed; }
 .new-session-modal input:focus, .new-session-modal select:focus, .task-composer textarea:focus { border-color: rgba(185, 237, 127, .48); }
 .ide-connection-modal { width: min(100%, 560px); }
 .ide-connection-modal .modal-description { margin-bottom: 16px; }
@@ -546,7 +547,6 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
 @media (max-width: 430px) {
   .new-session-button { gap: 5px; font-size: 9px; }
   .new-session-button > span { font-size: 14px; }
-  .topbar-actions button.toolbar-button:not(.primary-toolbar-button):not(.ide-connect-button) { display: none; }
   .ide-connect-button { padding: 0 5px; font-size: 7px; }
   .topbar-status, .model-badge, .debug-badge { display: none; }
   .pull-request-link { padding: 0 6px; font-size: 8px; }
@@ -579,10 +579,16 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
   .mobile-session-toggle { position: absolute; z-index: 1; top: 12px; right: 116px; min-height: 34px; padding: 0 9px; border: 1px solid var(--line-strong); border-radius: 7px; background: rgba(255, 255, 255, .025); color: #bdc8b7; font-size: 10px; }
   .mobile-sessions-collapsed .session-search, .mobile-sessions-collapsed .sidebar-label, .mobile-sessions-collapsed .session-list, .mobile-sessions-collapsed .sidebar-bottom { display: none; }
   .mobile-sessions-collapsed.sidebar { padding-bottom: 8px; }
-  .topbar { position: relative; overflow: visible; }
-  .mobile-topbar-toggle { width: 36px; height: 32px; flex: 0 0 auto; border: 1px solid var(--line-strong); border-radius: 7px; background: rgba(255, 255, 255, .025); color: #bdc8b7; font-size: 11px; }
+  /* Above the panels so the actions menu covers terminal controls. */
+  .topbar { position: relative; z-index: 6; overflow: visible; }
+  .mobile-topbar-toggle { height: 32px; flex: 0 0 auto; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 7px; background: rgba(255, 255, 255, .025); color: #bdc8b7; font-size: 11px; }
   .topbar-actions { display: none; }
-  .topbar-actions.mobile-expanded { position: absolute; top: calc(100% + 4px); right: 8px; z-index: 8; display: flex; flex-wrap: wrap; justify-content: flex-end; max-width: min(360px, calc(100vw - 16px)); padding: 8px; border: 1px solid var(--line-strong); border-radius: 9px; background: #191e19; box-shadow: 0 12px 35px rgba(0, 0, 0, .38); }
+  .topbar-actions.mobile-expanded { position: absolute; top: calc(100% + 4px); right: 8px; z-index: 8; display: flex; flex-direction: column; align-items: stretch; gap: 6px; width: min(240px, calc(100vw - 16px)); padding: 8px; border: 1px solid var(--line-strong); border-radius: 9px; background: #191e19; box-shadow: 0 12px 35px rgba(0, 0, 0, .38); }
+  .topbar-actions.mobile-expanded .toolbar-button, .topbar-actions.mobile-expanded .ide-connect-button, .topbar-actions.mobile-expanded .pull-request-link, .topbar-actions.mobile-expanded .primary-toolbar-button { min-height: 40px; padding: 0 12px; font-size: 12px; text-align: left; }
+  .topbar-actions.mobile-expanded .pull-request-link { display: flex; align-items: center; }
+  .topbar-actions.mobile-expanded .icon-button { width: 100%; height: 40px; display: flex; align-items: center; justify-content: flex-start; gap: 8px; padding: 0 12px; }
+  .topbar-actions.mobile-expanded .icon-button::after { content: "Delete session"; font-size: 12px; }
+  .topbar-actions.mobile-expanded .usage-summary { padding: 2px 4px; }
   .mobile-branch-toggle { width: 100%; min-height: 29px; justify-content: flex-start; padding: 0 8px; border: 1px solid rgba(224, 237, 221, .1); border-radius: 6px; background: rgba(255, 255, 255, .025); color: #aebaa6; font: 9px var(--mono); }
   .mobile-branch-controls { display: none; }
   .mobile-branch-controls.mobile-open { display: contents; }
@@ -912,4 +918,21 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
   .oc-composer-hint { display: none; }
   .oc-composer-actions { width: auto; flex: 0 0 auto; margin-left: 0; }
   .oc-send-button, .oc-stop-button { min-height: 38px; padding: 0 14px; font-size: 14px; }
+}
+
+.stop-button { color: #f0b9a9; border-color: rgba(226, 161, 145, .35); }
+.stop-button:hover:not(:disabled) { background: rgba(226, 161, 145, .1); }
+.template-mark { width: 7px; color: var(--accent); font-size: 10px; text-align: center; }
+.settings-secret-main small code { font-family: var(--mono); font-size: 9px; color: #a9c58f; }
+.template-form { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.template-form label { display: flex; flex-direction: column; gap: 4px; color: #9aa596; font-size: 9px; }
+.template-form input, .template-form select { min-width: 0; height: 30px; padding: 0 9px; border: 1px solid rgba(224, 237, 221, .13); border-radius: 6px; background: #0f130f; color: #e2e8dd; font-size: 10px; }
+.template-form-wide { grid-column: 1 / -1; }
+.template-form-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 6px; }
+.template-form-actions button { min-height: 28px; padding: 0 11px; border: 1px solid var(--line-strong); border-radius: 6px; background: rgba(255, 255, 255, .03); color: #c3ccbf; font-size: 10px; cursor: pointer; }
+.template-form-actions button.primary { color: #d9f4c0; border-color: rgba(185, 237, 127, .3); background: rgba(185, 237, 127, .1); }
+.template-form-actions button:disabled { opacity: .5; cursor: not-allowed; }
+@media (max-width: 600px) {
+  .template-form { grid-template-columns: 1fr; }
+  .template-form input, .template-form select { height: 36px; font-size: 13px; }
 }

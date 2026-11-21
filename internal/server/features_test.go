@@ -322,3 +322,43 @@ func TestRenameSession(t *testing.T) {
 		t.Fatalf("reset to automatic naming failed: %d", rec.Code)
 	}
 }
+
+func TestWorkspaceTemplateLifecycle(t *testing.T) {
+	handler := New(nil, slog.Default()).Handler()
+	for _, body := range []string{
+		`{"image":"docker.io/owner/slides:v1"}`,
+		`{"name":"Slides","image":"bad image"}`,
+		`{"name":"Slides","image":"docker.io/owner/slides:v1","mode":"terminal","agent":"bash"}`,
+	} {
+		if rec := doJSON(t, handler, http.MethodPost, "/workspace-templates", body); rec.Code != http.StatusBadRequest {
+			t.Fatalf("POST %s status = %d", body, rec.Code)
+		}
+	}
+	rec := doJSON(t, handler, http.MethodPost, "/workspace-templates", `{"name":" Slides ","image":"docker.io/owner/slides:v1","mode":"opencode-web","agent":"claude"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	var created WorkspaceTemplate
+	_ = json.NewDecoder(rec.Body).Decode(&created)
+	// Agent chat always runs OpenCode.
+	if created.Name != "Slides" || created.Agent != "opencode" || !strings.HasPrefix(created.ID, "tmpl-") {
+		t.Fatalf("created = %+v", created)
+	}
+	rec = doJSON(t, handler, http.MethodPut, "/workspace-templates/"+created.ID, `{"name":"Slides","image":"docker.io/owner/slides:v2","mode":"terminal","agent":"claude"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	var listed struct {
+		Templates []WorkspaceTemplate `json:"templates"`
+	}
+	_ = json.NewDecoder(doJSON(t, handler, http.MethodGet, "/workspace-templates", "").Body).Decode(&listed)
+	if len(listed.Templates) != 1 || listed.Templates[0].Image != "docker.io/owner/slides:v2" || listed.Templates[0].Agent != "claude" {
+		t.Fatalf("listed = %+v", listed.Templates)
+	}
+	if rec := doJSON(t, handler, http.MethodDelete, "/workspace-templates/"+created.ID, ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete status = %d", rec.Code)
+	}
+	if rec := doJSON(t, handler, http.MethodDelete, "/workspace-templates/"+created.ID, ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("second delete status = %d", rec.Code)
+	}
+}

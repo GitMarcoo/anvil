@@ -244,11 +244,12 @@ func terminalStartCommand(session *Session, agent string, shell bool) string {
 // claudeStartCommand starts Claude Code with Anvil's sandbox instructions in its
 // system prompt (they live in .git so they never land in the repository). If
 // Claude Code already has a conversation for this workspace, for example after
-// the sandbox restarted, it continues that conversation.
+// the sandbox restarted, it continues that conversation. Remote Control is
+// always started with the session so it can be continued from the Claude app.
 func claudeStartCommand(instructionsPath string) string {
 	return `anvil_claude_projects="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$(pwd | sed 's/[^A-Za-z0-9]/-/g')"; ` +
 		`if ls "$anvil_claude_projects"/*.jsonl >/dev/null 2>&1; then set -- --continue; else set --; fi; ` +
-		`exec claude "$@" --append-system-prompt "$(cat ` + terminalShellQuote(instructionsPath) + ` 2>/dev/null)"`
+		`exec claude "$@" --remote-control --append-system-prompt "$(cat ` + terminalShellQuote(instructionsPath) + ` 2>/dev/null)"`
 }
 
 func (s *Server) pumpTerminal(process *terminalProcess) {

@@ -13,6 +13,7 @@ export default defineConfig({
       "/opencode": "http://localhost:8080",
       "/terminal": { target: "http://localhost:8080", ws: true },
       "/config": "http://localhost:8080",
+      "/workspace-templates": "http://localhost:8080",
       "/healthz": "http://localhost:8080",
       "/openapi.json": "http://localhost:8080"
     }

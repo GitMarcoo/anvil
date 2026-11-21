@@ -196,7 +196,7 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Leave the title empty until OpenCode has enough activity to generate a useful one.
-	session := &Session{ID: id, Status: "creating", Mode: sessionMode(req.Mode), Agent: req.Agent, Model: req.Model, DebugEnabled: req.DebugEnabled, IsMain: req.IsMain, RepositoryURL: req.RepositoryURL, CreatedAt: time.Now().UTC(), Sandbox: sandboxInfo(id, req.PublishPorts)}
+	session := &Session{ID: id, Status: "creating", Mode: sessionMode(req.Mode), Agent: req.Agent, Model: req.Model, Template: strings.TrimSpace(req.Template), DebugEnabled: req.DebugEnabled, IsMain: req.IsMain, RepositoryURL: req.RepositoryURL, CreatedAt: time.Now().UTC(), Sandbox: sandboxInfo(id, req.PublishPorts)}
 	accepted := cloneSession(session)
 	s.setSession(session)
 	go s.runSessionCreate(id, req)
@@ -367,6 +367,9 @@ func (s *Server) runSessionCreate(id string, req CreateSessionRequest) {
 		current.WorkspacePath = session.WorkspacePath
 		current.Agent = session.Agent
 		current.Model = session.Model
+		if session.Template != "" {
+			current.Template = session.Template
+		}
 		current.IsMain = session.IsMain
 		current.Sandbox = session.Sandbox
 	})

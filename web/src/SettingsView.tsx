@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { WorkspaceTemplatesPanel } from "./WorkspaceTemplates";
 
 type SecretStatus = { service: string; label: string; configured: boolean; source?: "sandbox" | "environment" };
 type Settings = {
@@ -119,7 +120,7 @@ export function SettingsView() {
 
   return <section className="settings-view">
     <div className="system-heading">
-      <div><p className="eyebrow">CONFIGURATION</p><h1>Settings</h1><p>API keys for agents, Claude Code access, and connecting Claude Code to Anvil.</p></div>
+      <div><p className="eyebrow">CONFIGURATION</p><h1>Settings</h1><p>API keys for agents, Claude Code access, workspace templates, and connecting Claude Code to Anvil.</p></div>
       <div className="system-actions"><button className="toolbar-button" disabled={loading} onClick={() => void load(true)}>{loading ? "Loading…" : "Refresh"}</button></div>
     </div>
     {notice && <p className="task-notice" role="status">{notice}</p>}
@@ -146,14 +147,16 @@ export function SettingsView() {
       <ol className="settings-steps">
         <li>Set the <strong>Anthropic</strong> key above, or sign in with your Claude subscription inside the session (run <code>/login</code>).</li>
         <li>Start a session with <strong>Start with → Claude Code</strong>. It opens Claude Code in the session’s terminal.</li>
-        <li>To continue on your Mac or phone, turn on Remote Control below, then run <code>/remote-control</code> in that terminal and open the session in the Claude app. Remote Control needs a subscription sign-in, not an API key.</li>
+        <li>To continue on your Mac or phone, turn on Remote Control below. Claude Code sessions then start with Remote Control running; open the session in the Claude app. Remote Control needs a subscription sign-in, not an API key.</li>
       </ol>
       <div className="settings-toggle">
-        <div><strong>Remote Control{!settings && loading ? " · checking…" : remoteBusy ? " · saving…" : ""}</strong><small>Lets Claude Code’s <code>/remote-control</code> connect from inside sandboxes. Applies to sessions started after the change.</small></div>
+        <div><strong>Remote Control{!settings && loading ? " · checking…" : remoteBusy ? " · saving…" : ""}</strong><small>Lets Claude Code’s Remote Control connect from inside sandboxes. Applies to sessions started after the change.</small></div>
         <button type="button" role="switch" aria-checked={!!settings?.claudeRemoteControl} className={`settings-switch${settings?.claudeRemoteControl ? " on" : ""}`} disabled={!settings || remoteBusy || !!settings.sandboxError} onClick={() => void toggleRemoteControl()}><span /></button>
       </div>
       {settings?.sandboxError && <p className="inline-error" role="alert">{settings.sandboxError}</p>}
     </section>
+
+    <WorkspaceTemplatesPanel />
 
     <section className="system-panel" aria-labelledby="mcp-title">
       <div className="system-panel-heading"><h2 id="mcp-title">Use Anvil from Claude Code</h2></div>

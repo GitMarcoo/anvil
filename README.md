@@ -287,6 +287,20 @@ USER agent
 
 Build and publish or load the template with Docker Sandboxes, then pass it to Anvil with `--template` or `ANVIL_TEMPLATE`. Task prompts and repository-specific instructions remain runtime data passed by Anvil; do not bake per-task prompts or secrets into the template image.
 
+### Workspace templates
+
+To keep several prepared images for different kinds of work, add them in the dashboard under **Settings → Workspace templates**. A workspace template has a name, the sandbox image, what to start with (Claude Code, OpenCode chat, or another agent terminal) and, optionally, a repository and branch to pre-select. The **New workspace** dialog then offers a **Template** choice. The image must extend the Docker Sandboxes template of the agent it starts, such as `docker/sandbox-templates:claude-code` for Claude Code. A session remembers its image, so Restart and Anvil restarts recreate the sandbox from the same image.
+
+[`examples/presentation-template`](examples/presentation-template) builds a Claude Code image for making slide decks with Marp, python-pptx and LibreOffice.
+
+Templates are stored in Anvil's database and managed with `GET/POST /workspace-templates` and `PUT/DELETE /workspace-templates/{id}`:
+
+```bash
+curl -X POST http://localhost:8080/workspace-templates \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Presentations","image":"docker.io/owner/anvil-slides:v1","mode":"terminal","agent":"claude","description":"Marp and python-pptx"}'
+```
+
 ## Failure Recovery
 
 - If validation fails, Anvil does not stage, commit, push, or create a PR.
@@ -341,7 +355,7 @@ Runs missed while Anvil is down are skipped rather than replayed, and a run is s
 
 **Settings** in the dashboard manages provider API keys (Anthropic, OpenAI, GitHub, Google, OpenRouter and the other providers Docker Sandboxes supports). Keys are stored with `sbx secret set` in the Docker Sandboxes secret store: the sandbox proxy adds them to agents' API requests, so a key never enters a sandbox, and Anvil never returns a stored value. Keys still set in `/etc/anvil/anvil.env` are shown as coming from the environment. The Forgejo token stays in `anvil.env` because Anvil itself uses it.
 
-To work with Claude Code, set the Anthropic key or sign in with `/login` inside the session, then choose **Start with → Claude Code** for a new session. To continue that session from the Claude app on your Mac or phone, turn on **Remote Control** in Settings (the `claude.remoteControl` sandbox setting) and run `/remote-control` in the Claude Code terminal. Remote Control needs a Claude subscription sign-in rather than an API key.
+To work with Claude Code, set the Anthropic key or sign in with `/login` inside the session, then choose **Start with → Claude Code** for a new session. To continue that session from the Claude app on your Mac or phone, turn on **Remote Control** in Settings (the `claude.remoteControl` sandbox setting) and Claude Code sessions start with Remote Control already running (`claude --remote-control`). Remote Control needs a Claude subscription sign-in rather than an API key.
 
 ## Using Anvil from Claude Code (MCP)
 
