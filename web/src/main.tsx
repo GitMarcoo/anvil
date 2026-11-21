@@ -8,6 +8,7 @@ import { OpenCodeChat } from "./OpenCodeChat";
 import { SystemView } from "./SystemView";
 import { SettingsView } from "./SettingsView";
 import { TasksView, type Task } from "./TasksView";
+import { AuthGate, type User } from "./Auth";
 import { loadWorkspaceTemplates, startChoiceFor, type WorkspaceTemplate } from "./WorkspaceTemplates";
 import { memorableName, sessionDisplayName } from "./sessionNames";
 import "./styles.css";
@@ -160,8 +161,8 @@ function TerminalSurface({ session, shell }: { session: Session; shell: boolean 
       fastScrollSensitivity: 10,
       scrollOnUserInput: true,
       fontSize: window.matchMedia("(max-width: 600px)").matches ? 14 : 13,
-      fontFamily: '"SFMono-Regular", Consolas, "Liberation Mono", monospace',
-      theme: { background: "#101411", foreground: "#e5eee6", cursor: "#b7ee78" }
+      fontFamily: '"JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace',
+      theme: { background: "#0b0c0e", foreground: "#e6e7e9", cursor: "#f2994a", selectionBackground: "#3a2a1c" }
     });
     const fit = new FitAddon();
     terminal.loadAddon(fit);
@@ -258,7 +259,7 @@ function TerminalSurface({ session, shell }: { session: Session; shell: boolean 
   );
 }
 
-function App() {
+function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<void> }) {
   const [sessions, setSessions] = useState<Session[]>(() => readBrowserCache<Session[]>("sessions") || []);
   const [sessionsLoaded, setSessionsLoaded] = useState(() => readBrowserCache<Session[]>("sessions") !== undefined);
   const [tasks, setTasks] = useState<Task[]>(() => readBrowserCache<Task[]>("tasks") || []);
@@ -274,7 +275,7 @@ function App() {
     const cached = readBrowserCache<Session[]>("sessions");
     return cached?.find((session) => session.status === "running")?.id || cached?.[0]?.id || null;
   });
-  const [view, setView] = useState<View>("workspace");
+  const [view, setView] = useState<View>(() => new URLSearchParams(window.location.search).get("view") === "settings" ? "settings" : "workspace");
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("preview");
   const pageVisible = usePageVisible();
   const [renamingSession, setRenamingSession] = useState(false);
@@ -1031,49 +1032,59 @@ function App() {
     return value < 0.01 ? "<$0.01" : `$${value.toFixed(2)}`;
   }
 
+  const reviewCount = reviewData ? (reviewData.branch.modifiedTracked?.length ?? 0) + (reviewData.branch.addedUntracked?.length ?? 0) + (reviewData.branch.deleted?.length ?? 0) + (reviewData.branch.renamed?.length ?? 0) : 0;
+  // Phones get a bottom tab bar on the session list and the other pages; inside a
+  // session the header's Sessions button goes back instead, leaving room for the agent.
+  const showMobileNav = mobileSessionsOpen || view !== "workspace" || !activeSession;
+  const openMobileView = (next: View) => { setView(next); setMobileSessionsOpen(false); setMobileTopbarExpanded(false); };
+
+  const renderSessionRow = (session: Session, main: boolean) => {
+    const name = sessionDisplayName(session);
+    const selected = activeSessionId === session.id && view === "workspace";
+    return (
+      <div className={`session-row${selected ? " selected" : ""}`} key={session.id}>
+        <button className={`session-link${selected ? " selected" : ""}`} type="button" onClick={() => selectSession(session)}>
+          <span className={`status-dot ${session.status}`} />
+          <span className="session-link-copy">
+            <strong>{name}</strong>
+            <small>{main && <i className="session-main-tag">MAIN</i>}{main ? " " : ""}{repositoryName(session.repo) || session.mode} · {session.status === "running" ? "running" : session.status === "restoring" ? "starting…" : formatRelativeDate(session.createdAt)}</small>
+          </span>
+          {session.autoStart && <svg className="session-auto-start" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" role="img" aria-label="Starts when Anvil starts"><title>Starts when Anvil starts</title><path d="M13 2 4 14h7l-1 8 9-12h-7z" /></svg>}
+        </button>
+        {session.status === "running" ? (
+          <button className="session-quick-action stop" type="button" disabled={busy} aria-label={`Stop ${name}`} title="Stop" onClick={() => void stopSession(session.id)}><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" /></svg></button>
+        ) : canRestart(session) ? (
+          <button className="session-quick-action start" type="button" disabled={busy} aria-label={`Start ${name}`} title="Start" onClick={() => void restartSession(session.id)}><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg></button>
+        ) : null}
+      </div>
+    );
+  };
+
   return (
     <main className="app-shell">
       <aside className={`sidebar${mobileSessionsOpen ? " mobile-sessions-open" : " mobile-sessions-collapsed"}`}>
         <button className="brand" type="button" onClick={() => setView("workspace")} aria-label="Anvil home">
-          <span className="brand-mark">A</span>
-          <span><strong>anvil</strong><small>AGENT WORKSPACE</small></span>
+          <span className="brand-mark"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 9h12l4-3v5l-4 2H9l-2 4h8" /><path d="M7 17v3h10v-3" /></svg></span>
+          <span><strong>Anvil</strong></span>
         </button>
 
         <button className="new-session-button" type="button" onClick={() => openNewSession()}>
-          <span aria-hidden="true">＋</span> New session <kbd>⌘ K</kbd>
+          <span aria-hidden="true">＋</span> New workspace <kbd>⌘ K</kbd>
         </button>
         <button className="mobile-session-toggle" type="button" aria-expanded={mobileSessionsOpen} onClick={() => setMobileSessionsOpen((open) => !open)}>{mobileSessionsOpen ? "Hide" : "Sessions"}</button>
 
         <label className="sr-only" htmlFor="session-search">Search workspaces</label>
         <input id="session-search" className="session-search" type="search" value={sessionSearch} onChange={(event) => setSessionSearch(event.target.value)} placeholder="Search repositories and sessions" />
 
-        <div className={`sidebar-label main-session-label${mainSessions.length === 0 ? " empty" : ""}`}><span>MAIN SANDBOXES</span><span>{mainSessions.length}</span></div>
+        <div className={`sidebar-label main-session-label${mainSessions.length === 0 ? " empty" : ""}`}><span>Main sandboxes</span><span>{mainSessions.length}</span></div>
         <nav className={`session-list main-session-list${mainSessions.length === 0 ? " empty" : ""}`} aria-label="Main sandboxes">
-          {mainSessions.map((session) => (
-            <button className={`session-link${activeSessionId === session.id && view === "workspace" ? " selected" : ""}`} key={session.id} type="button" onClick={() => selectSession(session)}>
-              <span className={`status-dot ${session.status}`} />
-              <span className="session-link-copy">
-                <strong>{sessionDisplayName(session)}</strong>
-                <small><i className="session-main-tag">MAIN</i> {repositoryName(session.repo) || session.mode} · {formatRelativeDate(session.createdAt)}</small>
-              </span>
-              {session.status === "running" && <span className="session-live-mark" title="Running" />}
-            </button>
-          ))}
+          {mainSessions.map((session) => renderSessionRow(session, true))}
           {mainSessions.length === 0 && <p className="sidebar-empty">{!sessionsLoaded ? "Loading sessions…" : normalizedSessionSearch ? "No main sandbox matches." : "Pin a session as Main for quick access."}</p>}
         </nav>
 
-        <div className="sidebar-label"><span>DISPOSABLE SESSIONS</span><span>{recentSessions.length}</span></div>
+        <div className="sidebar-label"><span>Sessions</span><span>{recentSessions.length}</span></div>
         <nav className="session-list recent-session-list" aria-label="Disposable sessions">
-          {recentSessions.map((session) => (
-            <button className={`session-link${activeSessionId === session.id && view === "workspace" ? " selected" : ""}`} key={session.id} type="button" onClick={() => selectSession(session)}>
-              <span className={`status-dot ${session.status}`} />
-              <span className="session-link-copy">
-                <strong>{sessionDisplayName(session)}</strong>
-                <small>{repositoryName(session.repo) || session.mode} · {formatRelativeDate(session.createdAt)}</small>
-              </span>
-              {session.status === "running" && <span className="session-live-mark" title="Running" />}
-            </button>
-          ))}
+          {recentSessions.map((session) => renderSessionRow(session, false))}
           {recentSessions.length === 0 && <p className="sidebar-empty">{sessionsLoaded ? "No disposable sessions match." : "Loading sessions…"}</p>}
         </nav>
 
@@ -1087,6 +1098,10 @@ function App() {
           <button className={`sidebar-nav-button${view === "settings" ? " selected" : ""}`} type="button" onClick={() => { setView("settings"); setMobileSessionsOpen(false); }}>
             <span aria-hidden="true">⚙</span> Settings
           </button>
+          {user && <button className="sidebar-user" type="button" title="Your account" onClick={() => { setView("settings"); setMobileSessionsOpen(false); }}>
+            <span className="user-avatar" aria-hidden="true">{(user.name || user.email).slice(0, 1).toUpperCase()}</span>
+            <span><strong>{user.name}</strong><small>{user.role === "admin" ? "Administrator" : user.email}</small></span>
+          </button>}
           <div className="connection-state">
             <span className={`status-dot ${config?.forgejoConfigured ? "running" : "stopped"}`} />
             <span>{config?.forgejoConfigured ? "Forgejo connected" : "Anvil workspace"}</span>
@@ -1105,7 +1120,8 @@ function App() {
             ) : (
               <button type="button" className="session-title-button" title="Rename session" onClick={() => { setRenameValue(activeSession.title || ""); renameActiveRef.current = true; setRenamingSession(true); }}><strong>{sessionDisplayName(activeSession)}</strong><span aria-hidden="true">✎</span></button>
             )) : <strong>{view === "system" ? "System health" : view === "tasks" ? "Automated tasks" : view === "settings" ? "Settings" : "Your coding workspace"}</strong>}
-            {activeSession && view === "workspace" && <span className={`topbar-status ${activeSession.status}`}><i />{activeSession.status}</span>}
+            {activeSession && view === "workspace" && <span className={`topbar-status ${activeSession.status}`}><i />{activeSession.status === "restoring" ? "starting" : activeSession.status}</span>}
+            {activeSession && view === "workspace" && activeSession.mode === "terminal" && <span className="agent-badge">{activeSession.agent === "claude" ? "Claude Code · Remote Control" : activeSession.agent === "gemini" ? "Gemini CLI" : "OpenCode terminal"}</span>}
             {activeSession?.model && view === "workspace" && <span className="model-badge" title="Model used by this session">{activeSession.model}</span>}
             {activeSession?.debugEnabled && view === "workspace" && <span className="debug-badge" title="Session commands have ANVIL_JDWP=1">JDWP enabled</span>}
           </div>
@@ -1116,15 +1132,20 @@ function App() {
                 {activeSession.workspacePath && <button className="toolbar-button ide-connect-button" type="button" onClick={() => { setIDEAccessError(""); setIdeDialogSessionId(activeSession.id); }}>Connect IDE</button>}
                 {activeSession.pullRequestUrl && <a className="toolbar-button pull-request-link" href={activeSession.pullRequestUrl} target="_blank" rel="noreferrer" aria-label="Open pull request" title="Open pull request">Open PR ↗</a>}
                 {["opencode-web", "terminal"].includes(activeSession.mode) && <button className={`toolbar-button auto-start-button${activeSession.autoStart ? " on" : ""}`} type="button" aria-pressed={!!activeSession.autoStart} title="Start this sandbox again automatically when Anvil restarts while it was running" onClick={() => void toggleAutoStart(activeSession)}>{activeSession.autoStart ? "Auto-start on" : "Auto-start off"}</button>}
-                {activeSession.status === "running" && <button className="toolbar-button stop-button" disabled={busy} type="button" onClick={() => void stopSession(activeSession.id)}>{pendingAction === "stop" ? "Stopping…" : "Stop"}</button>}
-                {canRestart(activeSession) && <button className="toolbar-button" disabled={busy} type="button" onClick={() => void restartSession(activeSession.id)}>{pendingAction === "restart" ? "Restarting…" : "Restart"}</button>}
-                <button className="toolbar-button primary-toolbar-button" disabled={busy || !canPublish(activeSession)} type="button" onClick={() => void publishSession(activeSession.id)}>{pendingAction === "publish" ? "Publishing…" : "Publish changes"}</button>
+                {activeSession.status === "running" && <button className="toolbar-button stop-button quick-dup" disabled={busy} type="button" onClick={() => void stopSession(activeSession.id)}>{pendingAction === "stop" ? "Stopping…" : "Stop"}</button>}
+                {canRestart(activeSession) && <button className="toolbar-button quick-dup" disabled={busy} type="button" onClick={() => void restartSession(activeSession.id)}>{pendingAction === "restart" ? "Restarting…" : "Restart"}</button>}
+                <button className="toolbar-button primary-toolbar-button quick-dup" disabled={busy || !canPublish(activeSession)} type="button" onClick={() => void publishSession(activeSession.id)}>{pendingAction === "publish" ? "Publishing…" : "Publish changes"}</button>
                 <button className="icon-button delete-icon" disabled={busy} type="button" title={pendingAction === "delete" ? "Deleting…" : "Delete session"} aria-label={pendingAction === "delete" ? "Deleting session" : "Delete session"} aria-busy={pendingAction === "delete"} onClick={() => void deleteSession(activeSession)}>{pendingAction === "delete" ? <span className="loader small" /> : "⌫"}</button>
               </>
             )}
             {config?.forgejoConfigured && <span className="forgejo-indicator"><i /> Forgejo</span>}
           </div>
-          {activeSession && view === "workspace" && <button className="mobile-topbar-toggle" type="button" aria-label={mobileTopbarExpanded ? "Hide workspace actions" : "Show workspace actions"} aria-expanded={mobileTopbarExpanded} onClick={() => setMobileTopbarExpanded((expanded) => !expanded)}>{mobileTopbarExpanded ? "Done" : "Actions"}</button>}
+          {activeSession && view === "workspace" && <div className="mobile-quick-actions">
+            {activeSession.status === "running" && <button className="quick-stop" disabled={busy} type="button" onClick={() => void stopSession(activeSession.id)}>{pendingAction === "stop" ? "Stopping…" : "Stop"}</button>}
+            {canRestart(activeSession) && <button disabled={busy} type="button" onClick={() => void restartSession(activeSession.id)}>{pendingAction === "restart" ? "Restarting…" : activeSession.status === "running" ? "Restart" : "Start"}</button>}
+            <button className="quick-publish" disabled={busy || !canPublish(activeSession)} type="button" onClick={() => void publishSession(activeSession.id)}>{pendingAction === "publish" ? "Publishing…" : "Publish"}</button>
+          </div>}
+          {activeSession && view === "workspace" && <button className="mobile-topbar-toggle" type="button" aria-label={mobileTopbarExpanded ? "Hide more workspace actions" : "More workspace actions"} aria-expanded={mobileTopbarExpanded} onClick={() => setMobileTopbarExpanded((expanded) => !expanded)}>{mobileTopbarExpanded ? "×" : "⋯"}</button>}
         </header>
 
         {(apiOffline || (view === "tasks" && taskLoadError)) && <div className="api-health-banner" role="status">
@@ -1135,7 +1156,7 @@ function App() {
 
         {message && <div className="toast" role="status"><span>{message}</span><button type="button" aria-label="Dismiss message" onClick={() => setMessage("")}>×</button></div>}
 
-        {view === "system" ? <SystemView onSession={(id) => { const session = sessions.find(item => item.id === id); if (session) selectSession(session); }} onTasks={() => setView("tasks")} /> : view === "settings" ? <SettingsView /> : view === "tasks" ? (
+        {view === "system" ? <SystemView onSession={(id) => { const session = sessions.find(item => item.id === id); if (session) selectSession(session); }} onTasks={() => setView("tasks")} /> : view === "settings" ? <SettingsView user={user} onSignOut={() => void onSignOut()} /> : view === "tasks" ? (
           <TasksView
             key={taskPrefill?.nonce ?? "tasks"}
             tasks={tasks}
@@ -1187,7 +1208,7 @@ function App() {
             <div className="mobile-workspace-tabs" role="group" aria-label="Workspace views">
               <button className={mobileWorkspacePane === "chat" ? "active" : ""} type="button" aria-pressed={mobileWorkspacePane === "chat"} onClick={() => setMobileWorkspacePane("chat")}>Chat</button>
               <button className={mobileWorkspacePane === "tools" && workspaceTab === "terminal" ? "active" : ""} type="button" aria-pressed={mobileWorkspacePane === "tools" && workspaceTab === "terminal"} onClick={() => { setMobileWorkspacePane("tools"); setWorkspaceTab("terminal"); }}>Shell</button>
-              <button className={mobileWorkspacePane === "tools" && workspaceTab === "review" ? "active" : ""} type="button" aria-pressed={mobileWorkspacePane === "tools" && workspaceTab === "review"} onClick={() => { setMobileWorkspacePane("tools"); setWorkspaceTab("review"); }}>Review</button>
+              <button className={mobileWorkspacePane === "tools" && workspaceTab === "review" ? "active" : ""} type="button" aria-pressed={mobileWorkspacePane === "tools" && workspaceTab === "review"} onClick={() => { setMobileWorkspacePane("tools"); setWorkspaceTab("review"); }}>Review{reviewCount > 0 && <span className="tab-count">{reviewCount}</span>}</button>
               {previewPort ? <a className="mobile-preview-link" href={previewUrl(activeSession, previewPort)} target="_blank" rel="noreferrer" aria-label={`Open app preview on port ${previewPort} in a new tab`}>Preview ↗</a> : <button type="button" aria-pressed={mobileWorkspacePane === "tools" && workspaceTab === "preview"} onClick={() => { setMobileWorkspacePane("tools"); setWorkspaceTab("preview"); }}>Preview</button>}
               <a className="mobile-preview-link" href={`/sessions/${encodeURIComponent(activeSession.id)}/editor/open`} target="_blank" rel="noreferrer">Editor ↗</a>
             </div>
@@ -1223,7 +1244,7 @@ function App() {
                   <button className={workspaceTab === "terminal" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "terminal"} onClick={() => { setWorkspaceTab("terminal"); setMobileWorkspacePane("tools"); }}><span>›_</span> Terminal</button>
                   <button className={workspaceTab === "api" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "api"} onClick={() => { setWorkspaceTab("api"); setMobileWorkspacePane("tools"); }}><span>⇄</span> API</button>
                   <button className={workspaceTab === "editor" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "editor"} onClick={() => { setWorkspaceTab("editor"); setMobileWorkspacePane("tools"); }}>Editor</button>
-                  <button className={workspaceTab === "review" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "review"} onClick={() => { setWorkspaceTab("review"); setMobileWorkspacePane("tools"); }}>Review{reviewData && ((reviewData.branch.modifiedTracked?.length ?? 0) + (reviewData.branch.addedUntracked?.length ?? 0) + (reviewData.branch.deleted?.length ?? 0) + (reviewData.branch.renamed?.length ?? 0) > 0) && <i className="tab-live-dot" />}</button>
+                  <button className={workspaceTab === "review" ? "active" : ""} type="button" role="tab" aria-selected={workspaceTab === "review"} onClick={() => { setWorkspaceTab("review"); setMobileWorkspacePane("tools"); }}>Review{reviewCount > 0 && <span className="tab-count">{reviewCount}</span>}</button>
                 </div>
                 <div className={`inspector-content${workspaceTab === "preview" ? " is-active" : ""}`} aria-hidden={workspaceTab !== "preview"}>
                   <div className="preview-toolbar">
@@ -1309,14 +1330,26 @@ function App() {
         <section className="new-session-modal" role="dialog" aria-modal="true" aria-labelledby="new-session-title">
           <button className="modal-close" type="button" aria-label="Close dialog" onClick={() => setShowNewSession(false)}>×</button>
           <span className="modal-mark">✳</span><p className="eyebrow">NEW WORKSPACE</p><h2 id="new-session-title">What are we building?</h2><p className="modal-description">Choose a repository. Anvil creates an isolated sandbox for your session.</p>
-          {workspaceTemplates.length > 0 && <>
-            <label htmlFor="workspace-template">Template</label>
-            <select id="workspace-template" value={selectedTemplateId} onChange={(event) => chooseWorkspaceTemplate(event.target.value)}>
-              <option value="">Standard sandbox</option>
-              {workspaceTemplates.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}
-            </select>
-            {(() => { const template = workspaceTemplates.find((item) => item.id === selectedTemplateId); return <small className="model-help">{template ? <>{template.description ? `${template.description} · ` : ""}{startChoiceFor(template.mode, template.agent).label} · <code>{template.image}</code></> : "Manage templates in Settings."}</small>; })()}
-          </>}
+          <fieldset className="start-cards">
+            <legend>Start from</legend>
+            <div className="start-card-grid">
+              {[
+                { key: "claude", name: "Claude Code", sub: "Terminal agent · Remote Control" },
+                { key: "opencode-web", name: "Agent chat", sub: "OpenCode in the browser" },
+                { key: "terminal", name: "Other agent", sub: "OpenCode or Gemini CLI terminal" }
+              ].map((choice) => {
+                const current = selectedTemplateId ? "" : sessionMode === "opencode-web" ? "opencode-web" : sessionAgent === "claude" ? "claude" : "terminal";
+                return <button key={choice.key} type="button" className={`start-card${current === choice.key ? " selected" : ""}`} aria-pressed={current === choice.key} onClick={() => {
+                  chooseWorkspaceTemplate("");
+                  if (choice.key === "claude") { setSessionMode("terminal"); setSessionAgent("claude"); }
+                  else if (choice.key === "terminal") { setSessionMode("terminal"); if (sessionAgent === "claude") setSessionAgent("opencode"); }
+                  else setSessionMode("opencode-web");
+                }}><strong>{choice.name}</strong><small>{choice.sub}</small></button>;
+              })}
+              {workspaceTemplates.map((template) => <button key={template.id} type="button" className={`start-card template${selectedTemplateId === template.id ? " selected" : ""}`} aria-pressed={selectedTemplateId === template.id} title={template.image} onClick={() => chooseWorkspaceTemplate(template.id)}><strong>{template.name}</strong><small>{template.description || startChoiceFor(template.mode, template.agent).label}</small></button>)}
+            </div>
+            <small className="model-help">{workspaceTemplates.length > 0 ? "Your own templates are managed in Settings." : "Add your own sandbox images as templates in Settings."}</small>
+          </fieldset>
           <label htmlFor="repo-select">Repository</label>
           {!manualRepo && repositories.length > 0 ? <select id="repo-select" value={repo} onChange={(event) => { const nextRepo = event.target.value; setRepo(nextRepo); setSessionBaseBranch(""); setCreateAsMain(true); }}>{repositories.map((repository) => <option key={repository.cloneUrl} value={repository.cloneUrl}>{repository.fullName}</option>)}</select> : <input id="repo-select" value={repo} onChange={(event) => { const nextRepo = event.target.value; setRepo(nextRepo); setSessionBaseBranch(""); setCreateAsMain(true); }} placeholder="ssh://git@host/owner/repo.git" />}
           <button className="manual-repo-toggle" type="button" onClick={() => setManualRepo((value) => !value)}>{manualRepo ? "Choose from repository list" : "Enter repository URL instead"}</button>
@@ -1325,13 +1358,6 @@ function App() {
           <label htmlFor="session-base-branch">Start from branch (optional)</label>
           <input id="session-base-branch" value={sessionBaseBranch} onChange={(event) => setSessionBaseBranch(event.target.value)} placeholder="Repository default branch" />
           <small className="model-help">Sessions clone the latest pushed version of this branch. Uncommitted changes in another session are not copied.</small>
-          <label htmlFor="session-mode">Start with</label>
-          <select id="session-mode" disabled={!!selectedTemplateId} title={selectedTemplateId ? "Set by the template" : undefined} value={sessionMode === "terminal" && sessionAgent === "claude" ? "claude" : sessionMode} onChange={(event) => {
-            const choice = event.target.value;
-            if (choice === "claude") { setSessionMode("terminal"); setSessionAgent("claude"); }
-            else if (choice === "terminal") { setSessionMode("terminal"); if (sessionAgent === "claude") setSessionAgent("opencode"); }
-            else setSessionMode("opencode-web");
-          }}><option value="opencode-web">Agent chat · OpenCode</option><option value="claude">Claude Code · terminal</option><option value="terminal">Other agent terminal</option></select>
           {sessionMode === "terminal" && sessionAgent === "claude" && <small className="model-help">Uses the Anthropic key from Settings, or sign in with <code>/login</code>. Remote Control starts automatically, so you can continue in the Claude app on your Mac or phone.</small>}
           <label className="debug-toggle"><input type="checkbox" checked={enableJavaDebug} onChange={(event) => setEnableJavaDebug(event.target.checked)} /><span><strong>Enable JVM remote debugging</strong><small>Sets ANVIL_JDWP=1 for sandbox commands. Configure your app to start JDWP on 127.0.0.1:5005 only when this flag is set.</small></span></label>
           {sessionMode === "terminal" && sessionAgent !== "claude" && <><label htmlFor="session-agent">Terminal agent</label><select id="session-agent" disabled={!!selectedTemplateId} value={sessionAgent} onChange={(event) => setSessionAgent(event.target.value)}><option value="opencode">OpenCode</option><option value="gemini">Gemini CLI</option></select></>}
@@ -1340,8 +1366,22 @@ function App() {
         </section>
       </div>}
 
+      <nav className={`mobile-nav${showMobileNav ? " visible" : ""}`} aria-label="Main">
+        <button type="button" className={view === "workspace" ? "active" : ""} aria-current={view === "workspace" ? "page" : undefined} onClick={() => { setView("workspace"); setMobileSessionsOpen(true); }}>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" /><path d="m7 9 3 3-3 3M13 15h4" /></svg>Sessions
+        </button>
+        <button type="button" className={view === "tasks" ? "active" : ""} aria-current={view === "tasks" ? "page" : undefined} onClick={() => openMobileView("tasks")}>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01" /></svg>Tasks
+        </button>
+        <button type="button" className={view === "system" ? "active" : ""} aria-current={view === "system" ? "page" : undefined} onClick={() => openMobileView("system")}>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4" /></svg>System
+        </button>
+        <button type="button" className={view === "settings" ? "active" : ""} aria-current={view === "settings" ? "page" : undefined} onClick={() => openMobileView("settings")}>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" /></svg>Settings
+        </button>
+      </nav>
     </main>
   );
 }
 
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(<AuthGate>{(user, signOut) => <App user={user} onSignOut={signOut} />}</AuthGate>);

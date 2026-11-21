@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
 import { WorkspaceTemplatesPanel } from "./WorkspaceTemplates";
+import { AccountPanel, UsersPanel } from "./AccountSettings";
+import { ConnectionsPanel, SignInProvidersPanel } from "./Connections";
+import type { User } from "./Auth";
 
 type SecretStatus = { service: string; label: string; configured: boolean; source?: "sandbox" | "environment" };
 type Settings = {
@@ -11,6 +14,7 @@ type Settings = {
   forgejoUrl?: string;
   mcpPath: string;
   mcpTokenRequired: boolean;
+  accountsEnabled?: boolean;
   collectedAt: string;
 };
 
@@ -30,7 +34,7 @@ async function settingsRequest<T>(path: string, init: RequestInit = {}): Promise
   return (text ? JSON.parse(text) : undefined) as T;
 }
 
-function SecretRow({ secret, onSaved }: { secret: SecretStatus; onSaved: (message: string) => Promise<void> }) {
+function SecretRow({ secret, onSaved, readOnly }: { secret: SecretStatus; onSaved: (message: string) => Promise<void>; readOnly?: boolean }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
@@ -63,12 +67,12 @@ function SecretRow({ secret, onSaved }: { secret: SecretStatus; onSaved: (messag
     <div className="settings-secret-main">
       <span className={`status-dot ${secret.configured ? "running" : ""}`} />
       <div><strong>{secret.label}</strong><small>{status}</small></div>
-      <div className="settings-secret-actions">
+      {!readOnly && <div className="settings-secret-actions">
         <button type="button" disabled={busy} onClick={() => { setEditing((open) => !open); setError(""); }}>{editing ? "Cancel" : secret.source === "sandbox" ? "Replace" : "Set key"}</button>
         {secret.source === "sandbox" && <button type="button" className="danger" disabled={busy} onClick={() => void remove()}>Remove</button>}
-      </div>
+      </div>}
     </div>
-    {secret.source === "environment" && !editing && <p className="settings-hint">Storing it here keeps the key out of sandboxes: the sandbox proxy adds it to requests, so agents never see it. Then remove it from anvil.env.</p>}
+    {secret.source === "environment" && !editing && !readOnly && <p className="settings-hint">Storing it here keeps the key out of sandboxes: the sandbox proxy adds it to requests, so agents never see it. Then remove it from anvil.env.</p>}
     {editing && <form className="settings-secret-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
       <input type="password" autoComplete="off" value={value} onChange={(event) => setValue(event.target.value)} placeholder={`${secret.label} API key`} aria-label={`${secret.label} API key`} autoFocus />
       <button type="submit" disabled={busy || !value.trim()}>{busy ? "Saving…" : "Save"}</button>
@@ -77,7 +81,9 @@ function SecretRow({ secret, onSaved }: { secret: SecretStatus; onSaved: (messag
   </div>;
 }
 
-export function SettingsView() {
+export function SettingsView({ user, onSignOut }: { user?: User | null; onSignOut?: () => void }) {
+  // With accounts on, server-wide keys and switches are for administrators.
+  const canManageServer = !user || user.role === "admin";
   const [settings, setSettings] = useState<Settings | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -122,7 +128,8 @@ export function SettingsView() {
   }
 
   const mcpURL = `${window.location.origin}${settings?.mcpPath || "/anvil/mcp"}`;
-  const mcpCommand = `claude mcp add --transport http anvil ${mcpURL}${settings?.mcpTokenRequired ? ' --header "Authorization: Bearer $ANVIL_MCP_TOKEN"' : ""}`;
+  const mcpTokenVariable = settings?.accountsEnabled ? "$ANVIL_ACCESS_TOKEN" : "$ANVIL_MCP_TOKEN";
+  const mcpCommand = `claude mcp add --transport http anvil ${mcpURL}${settings?.mcpTokenRequired ? ` --header "Authorization: Bearer ${mcpTokenVariable}"` : ""}`;
   const secrets = settings?.secrets || [];
   const visibleSecrets = showAll ? secrets : secrets.filter((secret) => primaryServices.includes(secret.service) || secret.configured);
 
@@ -134,12 +141,15 @@ export function SettingsView() {
     {notice && <p className="task-notice" role="status">{notice}</p>}
     {error && <p className="inline-error" role="alert">{error}</p>}
 
+    {user && onSignOut && <AccountPanel user={user} onSignOut={onSignOut} />}
+    {user && <ConnectionsPanel />}
+
     <section className="system-panel" aria-labelledby="keys-title">
-      <div className="system-panel-heading"><h2 id="keys-title">API keys</h2><span>Shared by all sandboxes</span></div>
+      <div className="system-panel-heading"><h2 id="keys-title">API keys</h2><span>{user ? "Server defaults, used when you have no key of your own" : "Shared by all sandboxes"}</span></div>
       <p className="system-note">Keys are stored in Docker Sandboxes’ secret store. Its proxy adds them to agents’ API requests, so the key never enters a sandbox. Anvil never shows a stored key again.</p>
       {loading && !settings && <p className="system-note loading-note"><span className="loader small" /> Reading stored keys… this can take a few seconds.</p>}
       {settings?.secretsError && <p className="inline-error" role="alert">{settings.secretsError}</p>}
-      <div className="settings-secrets">{visibleSecrets.map((secret) => <SecretRow key={secret.service} secret={secret} onSaved={saved} />)}</div>
+      <div className="settings-secrets">{visibleSecrets.map((secret) => <SecretRow key={secret.service} secret={secret} onSaved={saved} readOnly={!canManageServer} />)}</div>
       {secrets.length > visibleSecrets.length || showAll ? <button type="button" className="system-text-button" onClick={() => setShowAll((all) => !all)}>{showAll ? "Show fewer providers" : `Show all ${secrets.length} providers`}</button> : null}
       <div className="settings-secret settings-readonly">
         <div className="settings-secret-main">
@@ -159,19 +169,22 @@ export function SettingsView() {
       </ol>
       <div className="settings-toggle">
         <div><strong>Remote Control{!settings && loading ? " · checking…" : remoteBusy ? " · saving…" : ""}</strong><small>Lets Claude Code’s Remote Control connect from inside sandboxes. Applies to sessions started after the change.</small></div>
-        <button type="button" role="switch" aria-checked={!!settings?.claudeRemoteControl} className={`settings-switch${settings?.claudeRemoteControl ? " on" : ""}`} disabled={!settings || remoteBusy || !!settings.sandboxError} onClick={() => void toggleRemoteControl()}><span /></button>
+        <button type="button" role="switch" aria-checked={!!settings?.claudeRemoteControl} className={`settings-switch${settings?.claudeRemoteControl ? " on" : ""}`} disabled={!settings || remoteBusy || !!settings.sandboxError || !canManageServer} onClick={() => void toggleRemoteControl()}><span /></button>
       </div>
       {settings?.sandboxError && <p className="inline-error" role="alert">{settings.sandboxError}</p>}
     </section>
 
     <WorkspaceTemplatesPanel />
 
+    {user?.role === "admin" && <UsersPanel user={user} />}
+    {user?.role === "admin" && <SignInProvidersPanel />}
+
     <section className="system-panel" aria-labelledby="mcp-title">
       <div className="system-panel-heading"><h2 id="mcp-title">Use Anvil from Claude Code</h2></div>
       <p className="system-note">Anvil is an MCP server. Claude Code can then list repositories, start and stop sessions, message their agents, and create tasks and schedules. Run this once on your Mac:</p>
       <div className="settings-command"><code>{mcpCommand}</code><button type="button" onClick={() => { void navigator.clipboard.writeText(mcpCommand).then(() => { setCopied(true); window.setTimeout(() => setCopied(false), 1600); }); }}>{copied ? "Copied" : "Copy"}</button></div>
       <p className="system-note">On your phone, start Claude Code on your Mac with <code>/remote-control</code> and open that session in the Claude app; it can use the same Anvil tools. The phone can’t reach this address directly unless your network is reachable from it (for example through Tailscale).</p>
-      <p className="system-note">{settings?.mcpTokenRequired ? "Requests need the token from ANVIL_MCP_TOKEN." : "Anvil’s API has no login, so anyone on this network can use these tools. Set ANVIL_MCP_TOKEN in anvil.env to require a token for MCP."}</p>
+      <p className="system-note">{settings?.accountsEnabled ? "Create an access token under Your account and set it as ANVIL_ACCESS_TOKEN. The tools then act as you and only see your workspaces." : settings?.mcpTokenRequired ? "Requests need the token from ANVIL_MCP_TOKEN." : "Anvil’s API has no login, so anyone on this network can use these tools. Set ANVIL_MCP_TOKEN in anvil.env to require a token for MCP."}</p>
     </section>
   </section>;
 }

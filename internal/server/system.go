@@ -36,6 +36,8 @@ type hostStats struct {
 type systemSandbox struct {
 	sandbox.InventoryEntry
 	SessionID    string `json:"sessionId,omitempty"`
+	OwnerName    string `json:"ownerName,omitempty"`
+	Mine         bool   `json:"mine"`
 	SessionTitle string `json:"sessionTitle,omitempty"`
 	SessionRepo  string `json:"sessionRepo,omitempty"`
 	TaskID       string `json:"taskId,omitempty"`
@@ -141,23 +143,43 @@ func (s *Server) getSystem(w http.ResponseWriter, r *http.Request) {
 	}
 	// Ownership can change independently of the cached CLI snapshot.
 	result := *s.systemCache
-	result.Sandboxes = append([]systemSandbox{}, result.Sandboxes...)
+	all := append([]systemSandbox{}, result.Sandboxes...)
+	result.Sandboxes = make([]systemSandbox, 0, len(all))
+	owners := s.userNames(r)
+	isAdmin := !s.authEnabled() || UserFrom(r.Context()).IsAdmin()
 	s.mu.RLock()
-	for i := range result.Sandboxes {
-		row := &result.Sandboxes[i]
-		row.SessionID, row.SessionTitle, row.SessionRepo, row.TaskID = "", "", "", ""
+	for _, row := range all {
+		row.SessionID, row.SessionTitle, row.SessionRepo, row.TaskID, row.OwnerName, row.Mine = "", "", "", "", "", false
+		owner, known := "", false
 		for _, session := range s.sessions {
 			if session.Sandbox != nil && session.Sandbox.Name == row.Name {
+				owner, known = session.OwnerID, true
 				row.SessionID, row.SessionTitle, row.SessionRepo = session.ID, session.Title, session.RepositoryURL
 				break
 			}
 		}
 		for _, task := range s.tasks {
 			if task.Sandbox != nil && task.Sandbox.Name == row.Name {
+				if !known {
+					owner, known = task.OwnerID, true
+				}
 				row.TaskID = task.ID
 				break
 			}
 		}
+		row.Mine = s.canSee(r, owner) && (owner != "" || !s.authEnabled())
+		if !row.Mine {
+			// Other people's sandboxes: admins see who and how much, never what.
+			if !isAdmin {
+				continue
+			}
+			row.SessionID, row.SessionTitle, row.SessionRepo, row.TaskID = "", "", "", ""
+			row.OwnerName = owners[owner]
+			if row.OwnerName == "" {
+				row.OwnerName = "Unknown"
+			}
+		}
+		result.Sandboxes = append(result.Sandboxes, row)
 	}
 	s.mu.RUnlock()
 	sort.Slice(result.Sandboxes, func(i, j int) bool { return result.Sandboxes[i].Name < result.Sandboxes[j].Name })
@@ -165,6 +187,9 @@ func (s *Server) getSystem(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) diagnoseSystem(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	if !s.diagnoseMu.TryLock() {
 		writeError(w, http.StatusTooManyRequests, "diagnostics already running")

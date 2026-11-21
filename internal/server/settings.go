@@ -71,6 +71,7 @@ type settingsResponse struct {
 	ForgejoURL          string         `json:"forgejoUrl,omitempty"`
 	MCPPath             string         `json:"mcpPath"`
 	MCPTokenRequired    bool           `json:"mcpTokenRequired"`
+	AccountsEnabled     bool           `json:"accountsEnabled"`
 	CollectedAt         time.Time      `json:"collectedAt"`
 }
 
@@ -169,7 +170,8 @@ func (s *Server) readSettings(ctx context.Context, requested time.Time) settings
 		ForgejoConfigured:   os.Getenv("ANVIL_FORGEJO_URL") != "" && os.Getenv("ANVIL_FORGEJO_TOKEN") != "",
 		ForgejoURL:          safeGrafanaURL(os.Getenv("ANVIL_FORGEJO_URL")),
 		MCPPath:             mcpPath,
-		MCPTokenRequired:    strings.TrimSpace(os.Getenv("ANVIL_MCP_TOKEN")) != "",
+		MCPTokenRequired:    strings.TrimSpace(os.Getenv("ANVIL_MCP_TOKEN")) != "" || s.authEnabled(),
+		AccountsEnabled:     s.authEnabled(),
 		CollectedAt:         time.Now().UTC(),
 	}
 	if secretsErr != nil {
@@ -229,6 +231,9 @@ func (s *Server) updateCachedSecret(service string, stored bool) {
 }
 
 func (s *Server) setSecret(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
 	var req struct {
 		Value string `json:"value"`
 	}
@@ -247,6 +252,9 @@ func (s *Server) setSecret(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) removeSecret(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
 	if err := s.secretManager().RemoveSecret(ctx, r.PathValue("service")); err != nil {
@@ -258,6 +266,9 @@ func (s *Server) removeSecret(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) updateSandboxSettings(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
 	var req struct {
 		ClaudeRemoteControl *bool `json:"claudeRemoteControl"`
 	}

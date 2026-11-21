@@ -390,6 +390,7 @@ func buildPushCommand(ctx context.Context, repositoryPath string, branch string)
 	cmd := exec.CommandContext(ctx, "git", "push", "origin", branch)
 	cmd.Dir = repositoryPath
 	cmd.Env = os.Environ()
+	applyCredentials(ctx, cmd)
 	return cmd
 }
 
@@ -485,6 +486,7 @@ func run(ctx context.Context, dir string, args ...string) error {
 func output(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
+	applyCredentials(ctx, cmd)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))

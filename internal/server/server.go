@@ -51,6 +51,12 @@ type Server struct {
 	scheduleStore          ScheduleStore
 	workspaceTemplateStore WorkspaceTemplateStore
 	secrets                SecretManager
+	auth                   *authState
+	connections            *connectionState
+	oauth                  *oauthState
+	sandboxConfigurator    SandboxConfigurator
+	brokerServers          sync.Map
+	mcpServers             sync.Map
 	settings               settingsCache
 	mcpHandler             http.Handler
 	gitClient              *gitpkg.Client
@@ -86,6 +92,7 @@ type Server struct {
 
 type Task struct {
 	ID         string    `json:"id"`
+	OwnerID    string    `json:"ownerId,omitempty"`
 	ExternalID string    `json:"externalId,omitempty"`
 	Status     string    `json:"status"`
 	Phase      string    `json:"phase,omitempty"`
@@ -136,6 +143,7 @@ type Sandbox struct {
 
 type Session struct {
 	ID                  string    `json:"id"`
+	OwnerID             string    `json:"ownerId,omitempty"`
 	Status              string    `json:"status"`
 	Error               string    `json:"error,omitempty"`
 	Mode                string    `json:"mode"`

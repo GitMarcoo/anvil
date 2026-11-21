@@ -14,6 +14,11 @@ export default defineConfig({
       "/terminal": { target: "http://localhost:8080", ws: true },
       "/config": "http://localhost:8080",
       "/workspace-templates": "http://localhost:8080",
+      "/settings": "http://localhost:8080",
+      "/auth": "http://localhost:8080",
+      "/me": "http://localhost:8080",
+      "/admin": "http://localhost:8080",
+      "/system": "http://localhost:8080",
       "/healthz": "http://localhost:8080",
       "/openapi.json": "http://localhost:8080"
     }

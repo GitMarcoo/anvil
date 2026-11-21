@@ -21,7 +21,7 @@ func (s *Server) getSessionBranches(w http.ResponseWriter, r *http.Request) {
 	}
 	s.gitOps.Lock()
 	defer s.gitOps.Unlock()
-	state, err := s.gitClient.Branches(r.Context(), session.WorkspacePath)
+	state, err := s.gitClient.Branches(s.gitContext(r.Context(), session.OwnerID, session.ID, session.RepositoryURL), session.WorkspacePath)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "list git branches: "+err.Error())
 		return
@@ -68,11 +68,11 @@ func (s *Server) createSessionBranch(w http.ResponseWriter, r *http.Request) {
 	}
 	s.gitOps.Lock()
 	defer s.gitOps.Unlock()
-	if err := s.gitClient.CreateBranch(r.Context(), session.WorkspacePath, req.Name); err != nil {
+	if err := s.gitClient.CreateBranch(s.gitContext(r.Context(), session.OwnerID, session.ID, session.RepositoryURL), session.WorkspacePath, req.Name); err != nil {
 		writeError(w, http.StatusConflict, "create branch: "+err.Error())
 		return
 	}
-	state, err := s.gitClient.Branches(r.Context(), session.WorkspacePath)
+	state, err := s.gitClient.Branches(s.gitContext(r.Context(), session.OwnerID, session.ID, session.RepositoryURL), session.WorkspacePath)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "list git branches: "+err.Error())
 		return
@@ -96,11 +96,11 @@ func (s *Server) switchSessionBranch(w http.ResponseWriter, r *http.Request) {
 	}
 	s.gitOps.Lock()
 	defer s.gitOps.Unlock()
-	if err := s.gitClient.SwitchBranch(r.Context(), session.WorkspacePath, req.Name); err != nil {
+	if err := s.gitClient.SwitchBranch(s.gitContext(r.Context(), session.OwnerID, session.ID, session.RepositoryURL), session.WorkspacePath, req.Name); err != nil {
 		writeError(w, http.StatusConflict, "switch branch: "+err.Error())
 		return
 	}
-	state, err := s.gitClient.Branches(r.Context(), session.WorkspacePath)
+	state, err := s.gitClient.Branches(s.gitContext(r.Context(), session.OwnerID, session.ID, session.RepositoryURL), session.WorkspacePath)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "list git branches: "+err.Error())
 		return
@@ -115,7 +115,7 @@ func (s *Server) pullSessionDefaultBranch(w http.ResponseWriter, r *http.Request
 	}
 	s.gitOps.Lock()
 	defer s.gitOps.Unlock()
-	state, output, err := s.gitClient.PullDefaultBranch(r.Context(), session.WorkspacePath)
+	state, output, err := s.gitClient.PullDefaultBranch(s.gitContext(r.Context(), session.OwnerID, session.ID, session.RepositoryURL), session.WorkspacePath)
 	if err != nil {
 		writeError(w, http.StatusConflict, "pull default branch: "+err.Error())
 		return
@@ -139,7 +139,7 @@ func (s *Server) commitAndPushSessionBranch(w http.ResponseWriter, r *http.Reque
 	}
 	s.gitOps.Lock()
 	defer s.gitOps.Unlock()
-	result, err := s.gitClient.CommitAndPush(r.Context(), session.WorkspacePath, req.Message)
+	result, err := s.gitClient.CommitAndPush(s.gitContext(r.Context(), session.OwnerID, session.ID, session.RepositoryURL), session.WorkspacePath, req.Message)
 	if err != nil {
 		writeError(w, http.StatusConflict, err.Error())
 		return

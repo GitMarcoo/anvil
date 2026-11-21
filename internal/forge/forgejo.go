@@ -185,7 +185,7 @@ func (c *ForgejoClient) do(req *http.Request, operation string) ([]byte, error) 
 		return nil, fmt.Errorf("%s: %w", operation, err)
 	}
 	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("%s: status %d: %s", operation, resp.StatusCode, strings.TrimSpace(string(respBody)))
 	}
@@ -219,4 +219,29 @@ type forgejoRepositoryResponse struct {
 	CloneURL string `json:"clone_url"`
 	SSHURL   string `json:"ssh_url"`
 	HTMLURL  string `json:"html_url"`
+}
+
+// API calls any Forgejo/Gitea API endpoint below /api/v1, for the agent tools
+// that don't need a dedicated method. body and out are JSON; either may be nil.
+func (c *ForgejoClient) API(ctx context.Context, method, endpointPath string, body any, out any) error {
+	var reader io.Reader
+	if body != nil {
+		payload, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		reader = bytes.NewReader(payload)
+	}
+	req, err := c.newRequest(ctx, method, c.baseURL+"/api/v1"+endpointPath, reader)
+	if err != nil {
+		return err
+	}
+	respBody, err := c.do(req, strings.ToLower(method)+" "+endpointPath)
+	if err != nil {
+		return err
+	}
+	if out == nil || len(respBody) == 0 {
+		return nil
+	}
+	return json.Unmarshal(respBody, out)
 }

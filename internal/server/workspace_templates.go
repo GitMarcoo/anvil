@@ -17,6 +17,7 @@ import (
 // workspace with slide tooling preinstalled.
 type WorkspaceTemplate struct {
 	ID          string    `json:"id"`
+	OwnerID     string    `json:"ownerId,omitempty"`
 	Name        string    `json:"name"`
 	Description string    `json:"description,omitempty"`
 	Image       string    `json:"image"`
@@ -103,7 +104,9 @@ func (s *Server) listWorkspaceTemplates(w http.ResponseWriter, r *http.Request) 
 	s.mu.RLock()
 	templates := make([]WorkspaceTemplate, 0, len(s.workspaceTemplates))
 	for _, template := range s.workspaceTemplates {
-		templates = append(templates, *template)
+		if s.canSee(r, template.OwnerID) {
+			templates = append(templates, *template)
+		}
 	}
 	s.mu.RUnlock()
 	slices.SortFunc(templates, func(a, b WorkspaceTemplate) int {
@@ -129,7 +132,7 @@ func (s *Server) createWorkspaceTemplate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	now := time.Now().UTC()
-	template := &WorkspaceTemplate{ID: "tmpl-" + id, CreatedAt: now}
+	template := &WorkspaceTemplate{ID: "tmpl-" + id, OwnerID: ownerOf(r), CreatedAt: now}
 	template.apply(req, now)
 	s.mu.Lock()
 	s.workspaceTemplates[template.ID] = template

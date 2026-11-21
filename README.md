@@ -2,6 +2,19 @@
 
 Anvil runs coding agents against Git repositories in isolated Docker Sandboxes. It clones a repository, creates an `agent/<task-id>` branch, runs agents through the `sbx` CLI, reports changes, and can validate, commit, push, and create a Forgejo pull request.
 
+## Accounts
+
+Anvil has its own user accounts, stored in its SQLite database. Each person only sees their own sessions, tasks, schedules and workspace templates; administrators manage users and invites but cannot open other people's work. See [docs/accounts-and-connections.md](docs/accounts-and-connections.md) for the design and what comes next.
+
+- **First start:** with no accounts yet, Anvil logs a setup code (`sudo journalctl -u anvil | grep setup_code`). Open the web UI, enter it and create the first administrator. Everything that existed before accounts moves to that account. Set `ANVIL_SETUP_CODE` to choose the code yourself.
+- **From the command line:** `anvil user create --admin --email you@example.com` (password on standard input), `anvil user reset-password --email …` and `anvil user list`. Use `--db-path` or `ANVIL_DB_PATH` when the database is not at the default path, and restart Anvil after creating the first account.
+- **More people:** an administrator creates an invite link under Settings → Users. Links expire after 7 days and work once.
+- **Scripts and MCP clients:** create a personal access token under Settings → Your account and send `Authorization: Bearer anv_…`. The existing `ANVIL_MCP_TOKEN` still works for `/anvil/mcp`, acting as the first administrator.
+- **Keys & connections:** each person connects their own git hosts, model keys, MCP servers and tool tokens under Settings → Keys & connections. Secrets are encrypted with the master key (`/etc/anvil/master.key`, created by `scripts/install-deploy-agent.sh`; or `ANVIL_MASTER_KEY` / `ANVIL_MASTER_KEY_FILE`). Members must connect their own git host; only administrators use the server's SSH access and Forgejo token.
+- **Sign in with Forgejo, Gitea, GitHub, GitLab or OpenID Connect:** an administrator adds the OAuth app under Settings → Sign-in options. Signing in with a git host can also connect it for agents.
+- **Agents push and open merge requests themselves:** each sandbox gets a session token. Its git sends fetches and pushes through Anvil (`/broker/git/…`), which refuses protected branches (`main`, `master` by default) and adds the owner's token, so the token never enters the sandbox. Agents get an `anvil` MCP server with `create_merge_request`, `merge_request_status`, `list_merge_request_comments`, issue tools and more (Forgejo and Gitea). Every push, refused push and merge request is listed under the connection's Activity.
+- **Upgrading an existing server:** follow [docs/upgrade-accounts.md](docs/upgrade-accounts.md).
+
 ## Not Included Yet
 
 - No automatic pull-request merging.
@@ -210,7 +223,12 @@ Configuration precedence is CLI flags, then environment variables, then defaults
 - `ANVIL_WORKSPACE_ROOT`: default workspace parent directory.
 - `ANVIL_SANDBOX_MEMORY`: optional memory cap per sandbox, such as `2560m`. Docker Sandboxes defaults to half of the host's memory per sandbox, so on a small host two sessions can exhaust RAM.
 - `ANVIL_SANDBOX_CPUS`: optional CPU count per sandbox. Docker Sandboxes defaults to all host CPUs.
-- `ANVIL_MCP_TOKEN`: optional bearer token required by the `/anvil/mcp` endpoint.
+- `ANVIL_MCP_TOKEN`: legacy shared bearer token for `/anvil/mcp`; with accounts it acts as the first administrator. Prefer personal access tokens.
+- `ANVIL_SETUP_CODE`: setup code for the first-administrator page. Without it Anvil generates one and logs it while there are no accounts.
+- `ANVIL_MASTER_KEY` / `ANVIL_MASTER_KEY_FILE`: key that encrypts stored keys (32 random bytes, base64). Default file `/etc/anvil/master.key`.
+- `ANVIL_STORE_CREDENTIALS`: set to `false` to turn off storing keys, connections and sign-in providers.
+- `ANVIL_PUBLIC_URL`: the address browsers use to reach Anvil, for sign-in callbacks behind a reverse proxy.
+- `ANVIL_SANDBOX_URL`: the address sandboxes use to reach Anvil. Default `http://host.docker.internal:<port>`.
 - `ANVIL_CACHE_DIR`: where Anvil keeps its host-wide code-server copy for the VS Code editor. Defaults to the service user's cache directory.
 - `ANVIL_DB_PATH`: SQLite database path for persistent Anvil state.
 - `ANVIL_AUTHOR_NAME`: default commit author name.
@@ -367,7 +385,9 @@ Anvil serves an MCP endpoint at `/anvil/mcp`. Add it to Claude Code on your Mac:
 claude mcp add --transport http anvil http://anvil.example.com:8080/anvil/mcp
 ```
 
-Claude Code can then list repositories; create, stop, restart and delete sessions; send messages to a session's OpenCode agent and read the replies; inspect a session's changes; and create, cancel and schedule tasks. From a phone, open a Mac Claude Code session through Remote Control: it uses the same tools. Set `ANVIL_MCP_TOKEN` to require `Authorization: Bearer <token>` (add `--header "Authorization: Bearer $ANVIL_MCP_TOKEN"` to the command). Without it, anyone who can reach Anvil can use these tools, like the rest of the API.
+Claude Code can then list repositories; create, stop, restart and delete sessions; send messages to a session's OpenCode agent and read the replies; inspect a session's changes; and create, cancel and schedule tasks. From a phone, open a Mac Claude Code session through Remote Control: it uses the same tools.
+
+The endpoint needs a personal access token (Settings → Your account → New access token). Add `--header "Authorization: Bearer $ANVIL_ACCESS_TOKEN"` to the command; the tools then act as you and only see your work. The older shared `ANVIL_MCP_TOKEN` is still accepted and acts as the first administrator.
 
 ## GoLand, IntelliJ, and Remote Debugging
 
@@ -410,6 +430,7 @@ Anvil's custom chat calls the headless OpenCode API through `/opencode/<session-
 - Network access remains enabled because package managers and model providers may need it.
 - Anvil invokes `sbx rm --force <sandbox>` after each run so sandbox state is removed.
 - Git push relies on host SSH configuration and does not modify remote URLs to include credentials.
+- Accounts separate people's sessions, but app previews are served from Anvil's own address. A preview page could therefore make requests as the person viewing it. Creating access tokens and changing passwords ask for the current password for that reason.
 
 ## Troubleshooting Docker Sandboxes Access
 

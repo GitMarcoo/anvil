@@ -27,7 +27,7 @@ func newRootCommand() *cobra.Command {
 		Use:   "anvil",
 		Short: "Run coding agents against Git repositories in isolated sandboxes",
 	}
-	cmd.AddCommand(newRunCommand(), newServeCommand())
+	cmd.AddCommand(newRunCommand(), newServeCommand(), newUserCommand())
 	return cmd
 }
 
@@ -76,6 +76,9 @@ func newServeCommand() *cobra.Command {
 			srv.SetTaskStore(sessionStore)
 			srv.SetScheduleStore(sessionStore)
 			srv.SetWorkspaceTemplateStore(sessionStore)
+			if err := enableAccounts(cmd.Context(), srv, sessionStore, logger); err != nil {
+				return err
+			}
 			srv.WarmSettings()
 			srv.SetTaskWebhook(os.Getenv("ANVIL_HERMES_WEBHOOK_URL"), os.Getenv("ANVIL_HERMES_WEBHOOK_SECRET"))
 			srv.SetUIDir(cfg.UIDir)

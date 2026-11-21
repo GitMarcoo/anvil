@@ -105,7 +105,7 @@ func (s *Server) proxyPreviewFromReferer(w http.ResponseWriter, r *http.Request,
 
 func (s *Server) proxyPreviewWithID(w http.ResponseWriter, r *http.Request, id string, port string, prefix string) {
 	session, ok := s.previewSession(id)
-	if !ok || session.Sandbox == nil {
+	if !ok || session.Sandbox == nil || !s.canAccessSession(r, id) {
 		writeError(w, http.StatusNotFound, "preview session not found")
 		return
 	}

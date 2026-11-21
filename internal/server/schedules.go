@@ -17,6 +17,7 @@ import (
 // Schedule runs a task on a recurring cron schedule.
 type Schedule struct {
 	ID         string            `json:"id"`
+	OwnerID    string            `json:"ownerId,omitempty"`
 	Name       string            `json:"name"`
 	Cron       string            `json:"cron"`
 	Timezone   string            `json:"timezone,omitempty"`
@@ -137,8 +138,10 @@ func (s *Server) runSchedule(id string, now time.Time, manual bool) (*Task, erro
 	schedule := s.schedules[id]
 	var req CreateTaskRequest
 	var lastTask *Task
+	var ownerID string
 	if schedule != nil {
 		req = schedule.Task
+		ownerID = schedule.OwnerID
 		lastTask = s.tasks[schedule.LastTaskID]
 	}
 	s.mu.RUnlock()
@@ -150,7 +153,7 @@ func (s *Server) runSchedule(id string, now time.Time, manual bool) (*Task, erro
 	if lastTask != nil && (lastTask.Status == "queued" || lastTask.Status == "running") {
 		runErr = fmt.Errorf("previous run %s is still %s", lastTask.ID, lastTask.Status)
 	} else {
-		task, _, runErr = s.submitTask(req, id)
+		task, _, runErr = s.submitTaskFor(req, id, ownerID)
 	}
 	s.updateSchedule(id, func(current *Schedule) {
 		if !manual {
@@ -205,7 +208,13 @@ func (s *Server) schedulesSnapshot() []Schedule {
 }
 
 func (s *Server) listSchedules(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"schedules": s.schedulesSnapshot()})
+	schedules := []Schedule{}
+	for _, schedule := range s.schedulesSnapshot() {
+		if s.canSee(r, schedule.OwnerID) {
+			schedules = append(schedules, schedule)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"schedules": schedules})
 }
 
 func (s *Server) getSchedule(w http.ResponseWriter, r *http.Request) {
@@ -240,6 +249,9 @@ func (s *Server) createSchedule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if !s.requireGitAccess(w, r, task.RepositoryURL) {
+		return
+	}
 	id, err := taskpkg.NewID()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "create schedule id")
@@ -247,6 +259,7 @@ func (s *Server) createSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	schedule := &Schedule{
 		ID:        "sched-" + id,
+		OwnerID:   ownerOf(r),
 		Name:      strings.TrimSpace(req.Name),
 		Cron:      strings.TrimSpace(req.Cron),
 		Timezone:  strings.TrimSpace(req.Timezone),

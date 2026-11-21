@@ -112,6 +112,8 @@ func createSession(ctx context.Context, req server.CreateSessionRequest, id stri
 		return failedSession(err)
 	}
 	logger.Info("docker sandbox created", "duration", time.Since(sandboxStarted))
+	// Configure the owner's git host, MCP servers and keys before the agent starts.
+	server.SandboxReady(ctx, repositoryPath)
 	if mode == "opencode-web" {
 		openCodeStarted := time.Now()
 		if err := sbx.StartOpenCodeServerWithDebug(ctx, id, repositoryPath, model, defaultSessionSmallModel(), "4096", req.DebugEnabled); err != nil {
@@ -552,6 +554,7 @@ func restoreTerminalSession(ctx context.Context, srv *server.Server, session *se
 		}
 		return
 	}
+	server.SandboxReady(ctx, session.WorkspacePath)
 	deleted := false
 	srv.UpdateSession(session.ID, func(current *server.Session) {
 		if current.Status == "deleted" {
@@ -624,6 +627,7 @@ func restoreOpenCodeWebRuntime(ctx context.Context, sbx *sandbox.SBX, session *s
 	if hostPort == "" {
 		return "", fmt.Errorf("published port: no published port")
 	}
+	server.SandboxReady(ctx, session.WorkspacePath)
 	if err := sbx.StartOpenCodeServerWithDebug(ctx, session.ID, session.WorkspacePath, defaultSessionModel(session.Model), defaultSessionSmallModel(), "4096", session.DebugEnabled); err != nil {
 		return "", err
 	}

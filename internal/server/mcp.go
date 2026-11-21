@@ -23,7 +23,9 @@ const mcpPath = "/anvil/mcp"
 // mcpEndpoint authenticates MCP requests when ANVIL_MCP_TOKEN is set and then
 // hands them to the streamable HTTP handler.
 func (s *Server) mcpEndpoint(w http.ResponseWriter, r *http.Request) {
-	if token := strings.TrimSpace(os.Getenv("ANVIL_MCP_TOKEN")); token != "" {
+	// With accounts on, the request was already authenticated as a user (an
+	// access token, or the legacy shared token as the first admin).
+	if token := strings.TrimSpace(os.Getenv("ANVIL_MCP_TOKEN")); token != "" && !s.authEnabled() {
 		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="anvil"`)
@@ -34,17 +36,37 @@ func (s *Server) mcpEndpoint(w http.ResponseWriter, r *http.Request) {
 	s.mcpHandler.ServeHTTP(w, r)
 }
 
+const mcpInstructions = "Anvil runs coding agents in isolated sandboxes against Git repositories. Sessions are interactive workspaces (OpenCode chat or a Claude Code terminal); tasks are autonomous runs that validate changes and can open a pull request; schedules run tasks on a cron schedule. Repository URLs come from list_repositories."
+
 func (s *Server) newMCPHandler(api http.Handler) http.Handler {
-	server := mcp.NewServer(&mcp.Implementation{Name: "anvil", Title: "Anvil", Version: "1"}, &mcp.ServerOptions{
-		Instructions: "Anvil runs coding agents in isolated sandboxes against Git repositories. Sessions are interactive workspaces (OpenCode chat or a Claude Code terminal); tasks are autonomous runs that validate changes and can open a pull request; schedules run tasks on a cron schedule. Repository URLs come from list_repositories.",
-	})
+	server := mcp.NewServer(&mcp.Implementation{Name: "anvil", Title: "Anvil", Version: "1"}, &mcp.ServerOptions{Instructions: mcpInstructions})
 	tools := &mcpTools{api: api}
 	tools.register(server)
-	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
+	if !s.authEnabled() {
+		return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
+	}
+	// Each account gets its own MCP server whose tools act as that account.
+	// Tool handlers may run outside the HTTP request, so the user is bound
+	// into the tools rather than read from the request context.
+	return mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
+		user := UserFrom(r.Context())
+		if user == nil {
+			return nil
+		}
+		if existing, ok := s.mcpServers.Load(user.ID); ok {
+			return existing.(*mcp.Server)
+		}
+		userServer := mcp.NewServer(&mcp.Implementation{Name: "anvil", Title: "Anvil", Version: "1"}, &mcp.ServerOptions{Instructions: mcpInstructions})
+		userTools := &mcpTools{api: api, user: user}
+		userTools.register(userServer)
+		actual, _ := s.mcpServers.LoadOrStore(user.ID, userServer)
+		return actual.(*mcp.Server)
+	}, nil)
 }
 
 type mcpTools struct {
-	api http.Handler
+	api  http.Handler
+	user *User
 }
 
 // call runs a request against Anvil's own HTTP API, so tools share its validation.
@@ -58,6 +80,9 @@ func (t *mcpTools) call(ctx context.Context, method, path string, body any) (int
 		reader = bytes.NewReader(encoded)
 	} else {
 		reader = bytes.NewReader(nil)
+	}
+	if t.user != nil {
+		ctx = withUser(ctx, t.user)
 	}
 	req := httptest.NewRequestWithContext(ctx, method, path, reader)
 	req.Header.Set("Content-Type", "application/json")

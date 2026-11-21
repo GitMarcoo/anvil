@@ -13,7 +13,13 @@ import (
 )
 
 func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"tasks": s.tasksSnapshot()})
+	tasks := []*Task{}
+	for _, task := range s.tasksSnapshot() {
+		if s.canSee(r, task.OwnerID) {
+			tasks = append(tasks, task)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tasks": tasks})
 }
 
 func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
@@ -22,7 +28,10 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	task, status, err := s.submitTask(req, "")
+	if !s.requireGitAccess(w, r, req.RepositoryURL) {
+		return
+	}
+	task, status, err := s.submitTaskFor(req, "", ownerOf(r))
 	if err != nil {
 		writeError(w, status, err.Error())
 		return
@@ -64,16 +73,26 @@ func taskRunConfig(req CreateTaskRequest) (config.RunConfig, error) {
 // submitTask queues a task and starts it in the background. It returns the
 // accepted task, or an HTTP status and error when the request is invalid.
 func (s *Server) submitTask(req CreateTaskRequest, scheduleID string) (*Task, int, error) {
+	return s.submitTaskFor(req, scheduleID, "")
+}
+
+// submitTaskFor is submitTask for a given owner; schedules run as theirs.
+func (s *Server) submitTaskFor(req CreateTaskRequest, scheduleID string, ownerID string) (*Task, int, error) {
 	cfg, err := taskRunConfig(req)
 	if err != nil {
 		return nil, http.StatusBadRequest, err
+	}
+	if s.mustUseOwnGit(context.Background(), ownerID) {
+		if connection, err := s.gitConnectionFor(context.Background(), ownerID, "", cfg.RepositoryURL); err != nil || connection == nil {
+			return nil, http.StatusForbidden, fmt.Errorf("the task's owner has no git host connection for this repository; connect it under Settings → Keys & connections")
+		}
 	}
 	id, err := taskpkg.NewID()
 	if err != nil {
 		return nil, http.StatusInternalServerError, fmt.Errorf("create task id")
 	}
 	cfg.TaskID = id
-	task := &Task{ID: id, ExternalID: strings.TrimSpace(req.ExternalID), Status: "queued", Phase: "queued", Mode: cfg.ExecutionMode, CreatedAt: time.Now().UTC(), TaskDetails: TaskDetails{
+	task := &Task{ID: id, OwnerID: ownerID, ExternalID: strings.TrimSpace(req.ExternalID), Status: "queued", Phase: "queued", Mode: cfg.ExecutionMode, CreatedAt: time.Now().UTC(), TaskDetails: TaskDetails{
 		Repo:       cfg.RepositoryURL,
 		Prompt:     cfg.Task,
 		BaseBranch: cfg.BaseBranch,
@@ -86,7 +105,16 @@ func (s *Server) submitTask(req CreateTaskRequest, scheduleID string) (*Task, in
 	accepted := cloneTask(task)
 	s.setTask(task)
 	s.emitTaskEvent(id, "task.queued", "queued", "queued", "Task accepted", nil)
-	taskCtx, cancel := context.WithCancel(context.Background())
+	if ownerID != "" {
+		// Tasks use their owner's git host connection, for cloning and for
+		// opening the pull request.
+		if connection, err := s.gitConnectionFor(context.Background(), ownerID, "", cfg.RepositoryURL); err == nil && connection != nil && (connection.Provider == "forgejo" || connection.Provider == "gitea") && strings.TrimSpace(req.ForgejoToken) == "" {
+			if token, err := s.connectionSecret(context.Background(), connection); err == nil {
+				cfg.ForgejoURL, cfg.ForgejoToken = connection.BaseURL, token
+			}
+		}
+	}
+	taskCtx, cancel := context.WithCancel(s.gitContext(context.Background(), ownerID, "", cfg.RepositoryURL))
 	s.mu.Lock()
 	s.taskCancels[id] = cancel
 	s.mu.Unlock()

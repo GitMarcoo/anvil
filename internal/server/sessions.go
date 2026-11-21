@@ -42,7 +42,7 @@ func (s *Server) publishSession(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.gitOps.Lock()
-	result, err := s.publisher(r.Context(), session, req, s.logger.With("session_id", id))
+	result, err := s.publisher(s.gitContext(r.Context(), session.OwnerID, id, session.RepositoryURL), session, req, s.logger.With("session_id", id))
 	s.gitOps.Unlock()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -89,6 +89,7 @@ func (s *Server) stopSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.revokeSessionTokens(id)
 	endedAt := time.Now().UTC()
 	s.updateSession(id, func(session *Session) {
 		if session.Status == "deleted" {
@@ -122,7 +123,7 @@ func (s *Server) restartSession(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), sessionRestoreTimeout)
 		defer cancel()
-		s.restarter(ctx, restore, s.logger.With("session_id", id))
+		s.restarter(s.sessionContext(ctx, id), restore, s.logger.With("session_id", id))
 	}()
 	response := *restore
 	response.Status = "restoring"
@@ -140,7 +141,7 @@ func (s *Server) RestartSessionAndWait(ctx context.Context, id string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, sessionRestoreTimeout)
 	defer cancel()
-	s.restarter(ctx, restore, s.logger.With("session_id", id))
+	s.restarter(s.sessionContext(ctx, id), restore, s.logger.With("session_id", id))
 	return nil
 }
 
@@ -212,7 +213,7 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	sessions := make([]*Session, 0, len(s.sessions))
 	for _, session := range s.sessions {
-		if session.Status != "deleted" {
+		if session.Status != "deleted" && s.canSee(r, session.OwnerID) {
 			sessions = append(sessions, cloneSession(session))
 		}
 	}
@@ -235,6 +236,9 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
+	if !s.requireGitAccess(w, r, req.RepositoryURL) {
+		return
+	}
 	id, err := taskpkg.NewID()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "create session id")
@@ -246,7 +250,7 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		autoStart = *req.AutoStart
 	}
 	// Leave the title empty until OpenCode has enough activity to generate a useful one.
-	session := &Session{ID: id, Status: "creating", Mode: sessionMode(req.Mode), Agent: req.Agent, Model: req.Model, Template: strings.TrimSpace(req.Template), DebugEnabled: req.DebugEnabled, IsMain: req.IsMain, AutoStart: autoStart, RepositoryURL: req.RepositoryURL, CreatedAt: time.Now().UTC(), Sandbox: sandboxInfo(id, req.PublishPorts)}
+	session := &Session{ID: id, OwnerID: ownerOf(r), Status: "creating", Mode: sessionMode(req.Mode), Agent: req.Agent, Model: req.Model, Template: strings.TrimSpace(req.Template), DebugEnabled: req.DebugEnabled, IsMain: req.IsMain, AutoStart: autoStart, RepositoryURL: req.RepositoryURL, CreatedAt: time.Now().UTC(), Sandbox: sandboxInfo(id, req.PublishPorts)}
 	accepted := cloneSession(session)
 	s.setSession(session)
 	go s.runSessionCreate(id, req)
@@ -318,6 +322,7 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 	session.Status = "deleted"
 	session.EndedAt = endedAt
 	s.closeSessionTerminals(id)
+	s.revokeSessionTokens(id)
 	if s.remover != nil {
 		sessionCopy := *session
 		go func() {
@@ -385,7 +390,7 @@ func (s *Server) runSessionCreate(id string, req CreateSessionRequest) {
 	}
 	defer func() { <-s.runs }()
 
-	session, err := s.creator(ctx, req, id, s.logger.With("session_id", id))
+	session, err := s.creator(s.sessionContext(ctx, id), req, id, s.logger.With("session_id", id))
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		err = fmt.Errorf("session creation timed out after %s: %w", sessionCreateTimeout, ctx.Err())
 	}
@@ -446,7 +451,8 @@ func (s *Server) unmarkOtherMainSessionsLocked(session *Session) {
 		return
 	}
 	for _, existing := range s.sessions {
-		if existing.ID == session.ID || !existing.IsMain || strings.TrimSpace(existing.RepositoryURL) != strings.TrimSpace(session.RepositoryURL) {
+		// One Main sandbox per repository per person.
+		if existing.ID == session.ID || !existing.IsMain || existing.OwnerID != session.OwnerID || strings.TrimSpace(existing.RepositoryURL) != strings.TrimSpace(session.RepositoryURL) {
 			continue
 		}
 		existing.IsMain = false
@@ -462,7 +468,7 @@ func (s *Server) setSessionMain(id string, isMain bool) *Session {
 		return nil
 	}
 	if isMain {
-		s.unmarkOtherMainSessionsLocked(&Session{ID: session.ID, RepositoryURL: session.RepositoryURL, IsMain: true})
+		s.unmarkOtherMainSessionsLocked(&Session{ID: session.ID, OwnerID: session.OwnerID, RepositoryURL: session.RepositoryURL, IsMain: true})
 		// A newly pinned Main sandbox starts with Anvil, like a new one.
 		if !session.IsMain {
 			session.AutoStart = true

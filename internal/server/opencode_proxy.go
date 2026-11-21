@@ -349,6 +349,9 @@ func (s *Server) scheduleOpenCodeTitleRefresh(session *Session) {
 
 func (s *Server) proxyOpenCodeWithID(w http.ResponseWriter, r *http.Request, id string, prefix string) {
 	session := s.sessionSnapshot(id)
+	if session != nil && !s.canAccessSession(r, id) {
+		session = nil
+	}
 	if session == nil || session.Sandbox == nil || session.Sandbox.WebURL == "" {
 		if prefix == "" {
 			clearOpenCodeSessionCookie(w)
