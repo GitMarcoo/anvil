@@ -23,6 +23,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /workspace-templates", s.createWorkspaceTemplate)
 	mux.HandleFunc("PUT /workspace-templates/{id}", s.updateWorkspaceTemplate)
 	mux.HandleFunc("DELETE /workspace-templates/{id}", s.deleteWorkspaceTemplate)
+	mux.HandleFunc("POST /workspace-templates/{id}/build", s.buildEnvironment)
+	mux.HandleFunc("GET /workspace-templates/{id}/build", s.environmentBuildLog)
+	mux.HandleFunc("GET /environments/catalog", s.environmentCatalog)
+	mux.HandleFunc("POST /environments/preview", s.previewDockerfile)
+	mux.HandleFunc("POST /sessions/{id}/environment-capture", s.captureEnvironment)
 	mux.HandleFunc("GET /settings", s.getSettings)
 	mux.HandleFunc("PUT /settings/secrets/{service}", s.setSecret)
 	mux.HandleFunc("DELETE /settings/secrets/{service}", s.removeSecret)
@@ -47,6 +52,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /sessions/{id}/publish", s.publishSession)
 	mux.HandleFunc("POST /sessions/{id}/stop", s.stopSession)
 	mux.HandleFunc("POST /sessions/{id}/restart", s.restartSession)
+	mux.HandleFunc("POST /sessions/{id}/keep-awake", s.keepAwake)
+	mux.HandleFunc("GET /sessions/{id}/threads", s.listThreads)
+	mux.HandleFunc("POST /sessions/{id}/threads", s.createThread)
+	mux.HandleFunc("DELETE /sessions/{id}/threads/{thread}", s.deleteThread)
+	mux.HandleFunc("POST /sessions/{id}/threads/{thread}/merge", s.mergeThread)
+	mux.HandleFunc("POST /sessions/{id}/threads/{thread}/publish", s.publishThread)
+	mux.HandleFunc("GET /sessions/{id}/threads/{thread}/diff", s.threadDiff)
+	mux.HandleFunc("POST /sessions/{id}/sleep", s.sleepNow)
 	mux.HandleFunc("POST /sessions/{id}/ide-access", s.grantSessionIDEAccess)
 	mux.HandleFunc("DELETE /sessions/{id}/ide-access", s.revokeSessionIDEAccess)
 	mux.HandleFunc("GET /sessions/{id}/opencode/debug", s.debugOpenCodeSession)
@@ -111,7 +124,7 @@ func (s *Server) Handler() http.Handler {
 	}
 	// Every request, including the MCP tools' internal API calls, passes the
 	// account check before reaching a handler or proxy.
-	handler := s.authenticate(s.routeProxyRequests(mux))
+	handler := s.authenticate(s.trackActivity(s.routeProxyRequests(mux)))
 	s.mcpHandler = s.newMCPHandler(handler)
 	return handler
 }

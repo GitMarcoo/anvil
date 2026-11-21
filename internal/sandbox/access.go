@@ -118,3 +118,48 @@ func AccessScript(access Access) string {
 	b.WriteString("fi\n")
 	return b.String()
 }
+
+// Packages lists what is installed in a running sandbox.
+type Packages struct {
+	Apt []string
+	Npm []string
+	Pip []string
+}
+
+// InspectPackages lists manually installed apt packages, global npm packages
+// and pip packages in a sandbox, for saving it as an environment.
+func InspectPackages(ctx context.Context, sandboxName string) (Packages, error) {
+	script := `apt-mark showmanual 2>/dev/null; echo ANVIL_SPLIT; npm ls -g --depth=0 --parseable 2>/dev/null; echo ANVIL_SPLIT; (pip list --format=freeze --not-required 2>/dev/null || pip3 list --format=freeze --not-required 2>/dev/null)`
+	output, err := RunCLI(ctx, "exec", sandboxName, "--", "sh", "-c", script)
+	if err != nil {
+		return Packages{}, fmt.Errorf("read installed packages: %w: %s", err, cliMessage(output))
+	}
+	return parsePackages(string(output)), nil
+}
+
+func parsePackages(output string) Packages {
+	parts := strings.SplitN(output, "ANVIL_SPLIT", 3)
+	for len(parts) < 3 {
+		parts = append(parts, "")
+	}
+	var result Packages
+	for _, line := range strings.Split(parts[0], "\n") {
+		if name := strings.TrimSpace(line); name != "" && !strings.ContainsAny(name, " \t") {
+			result.Apt = append(result.Apt, name)
+		}
+	}
+	for _, line := range strings.Split(parts[1], "\n") {
+		line = strings.TrimSpace(line)
+		if i := strings.Index(line, "/node_modules/"); i >= 0 {
+			if name := line[i+len("/node_modules/"):]; name != "" && name != "npm" && name != "corepack" {
+				result.Npm = append(result.Npm, name)
+			}
+		}
+	}
+	for _, line := range strings.Split(parts[2], "\n") {
+		if name, _, ok := strings.Cut(strings.TrimSpace(line), "=="); ok && name != "" && name != "pip" && name != "setuptools" && name != "wheel" {
+			result.Pip = append(result.Pip, name)
+		}
+	}
+	return result
+}

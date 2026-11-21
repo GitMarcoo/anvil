@@ -45,7 +45,7 @@ func taskRunConfig(req CreateTaskRequest) (config.RunConfig, error) {
 	if err != nil {
 		return config.RunConfig{}, err
 	}
-	return config.LoadRunConfig(config.RunFlags{
+	cfg, err := config.LoadRunConfig(config.RunFlags{
 		RepositoryURL:      req.RepositoryURL,
 		Task:               req.Task,
 		TaskID:             "",
@@ -68,6 +68,12 @@ func taskRunConfig(req CreateTaskRequest) (config.RunConfig, error) {
 		AuthorName:         req.AuthorName,
 		AuthorEmail:        req.AuthorEmail,
 	})
+	if err != nil {
+		return cfg, err
+	}
+	cfg.ContinueBranch = strings.TrimSpace(req.ContinueBranch)
+	cfg.ExistingPullRequestURL = strings.TrimSpace(req.PullRequestURL)
+	return cfg, nil
 }
 
 // submitTask queues a task and starts it in the background. It returns the

@@ -85,6 +85,11 @@ type RunConfig struct {
 	PRReviewers        []string
 	AuthorName         string
 	AuthorEmail        string
+	// ContinueBranch makes a task work on an existing branch instead of a new
+	// one; ExistingPullRequestURL is that branch's open pull request, which
+	// the push then updates (schedule follow-ups).
+	ContinueBranch         string
+	ExistingPullRequestURL string
 }
 
 func LoadRunConfig(flags RunFlags) (RunConfig, error) {

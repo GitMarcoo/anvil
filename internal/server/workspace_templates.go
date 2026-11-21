@@ -27,6 +27,16 @@ type WorkspaceTemplate struct {
 	BaseBranch  string    `json:"baseBranch,omitempty"`
 	CreatedAt   time.Time `json:"createdAt"`
 	UpdatedAt   time.Time `json:"updatedAt"`
+	// Environments: "image" uses Image as given; "recipe" is built by Anvil.
+	Kind        string            `json:"kind,omitempty"`
+	Recipe      *EnvRecipe        `json:"recipe,omitempty"`
+	Guide       string            `json:"guide,omitempty"`
+	Version     int               `json:"version,omitempty"`
+	BuildStatus string            `json:"buildStatus,omitempty"`
+	BuildError  string            `json:"buildError,omitempty"`
+	BuildLog    string            `json:"buildLog,omitempty"`
+	BuiltAt     time.Time         `json:"builtAt,omitempty"`
+	Installed   map[string]string `json:"installed,omitempty"`
 }
 
 type WorkspaceTemplateStore interface {
@@ -36,13 +46,16 @@ type WorkspaceTemplateStore interface {
 }
 
 type workspaceTemplateRequest struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Image       string `json:"image"`
-	Mode        string `json:"mode"`
-	Agent       string `json:"agent"`
-	Repo        string `json:"repo"`
-	BaseBranch  string `json:"baseBranch"`
+	Name        string     `json:"name"`
+	Description string     `json:"description"`
+	Image       string     `json:"image"`
+	Mode        string     `json:"mode"`
+	Agent       string     `json:"agent"`
+	Repo        string     `json:"repo"`
+	BaseBranch  string     `json:"baseBranch"`
+	Kind        string     `json:"kind"`
+	Recipe      *EnvRecipe `json:"recipe"`
+	Guide       string     `json:"guide"`
 }
 
 var workspaceTemplateAgents = []string{"opencode", "claude", "gemini"}
@@ -69,7 +82,29 @@ func (req workspaceTemplateRequest) normalize() (workspaceTemplateRequest, error
 	if len([]rune(req.Name)) > 80 {
 		return req, fmt.Errorf("name must be at most 80 characters")
 	}
-	if req.Image == "" || strings.ContainsAny(req.Image, " \t\n") {
+	req.Kind = strings.TrimSpace(req.Kind)
+	if req.Recipe != nil {
+		req.Kind = "recipe"
+	}
+	if req.Kind == "" {
+		req.Kind = "image"
+	}
+	if req.Kind != "image" && req.Kind != "recipe" {
+		return req, fmt.Errorf("kind must be image or recipe")
+	}
+	if len(req.Guide) > 20000 {
+		return req, fmt.Errorf("the agent guide is too long")
+	}
+	if req.Kind == "recipe" {
+		recipe, err := normalizeRecipe(req.Recipe, req.Agent)
+		if err != nil {
+			return req, err
+		}
+		if recipe == nil {
+			return req, fmt.Errorf("a recipe is required")
+		}
+		req.Recipe = recipe
+	} else if req.Image == "" || strings.ContainsAny(req.Image, " \t\n") {
 		return req, fmt.Errorf("image must be a Docker image reference")
 	}
 	if req.Mode != "opencode-web" && req.Mode != "terminal" {
@@ -105,7 +140,9 @@ func (s *Server) listWorkspaceTemplates(w http.ResponseWriter, r *http.Request) 
 	templates := make([]WorkspaceTemplate, 0, len(s.workspaceTemplates))
 	for _, template := range s.workspaceTemplates {
 		if s.canSee(r, template.OwnerID) {
-			templates = append(templates, *template)
+			copy := *template
+			copy.BuildLog = "" // served by GET /workspace-templates/{id}/build
+			templates = append(templates, copy)
 		}
 	}
 	s.mu.RUnlock()
@@ -198,9 +235,16 @@ func (s *Server) deleteWorkspaceTemplate(w http.ResponseWriter, r *http.Request)
 }
 
 func (template *WorkspaceTemplate) apply(req workspaceTemplateRequest, now time.Time) {
-	template.Name, template.Description, template.Image = req.Name, req.Description, req.Image
+	template.Name, template.Description = req.Name, req.Description
 	template.Mode, template.Agent = req.Mode, req.Agent
 	template.Repo, template.BaseBranch = req.Repo, req.BaseBranch
+	template.Kind, template.Guide = req.Kind, req.Guide
+	if req.Kind == "recipe" {
+		// The image comes from the last successful build.
+		template.Recipe = req.Recipe
+	} else {
+		template.Recipe, template.Image = nil, req.Image
+	}
 	template.UpdatedAt = now
 }
 

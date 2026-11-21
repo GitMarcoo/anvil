@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"anvil/internal/config"
 	"anvil/internal/sandbox"
@@ -47,6 +48,7 @@ type terminalProcess struct {
 	scrollback []byte
 	clients    map[*terminalClient]struct{}
 	exited     bool
+	lastOutput time.Time
 	done       chan struct{}
 }
 
@@ -86,7 +88,18 @@ func (s *Server) terminal(ws *websocket.Conn) {
 		return
 	}
 	shell := ws.Request().URL.Query().Get("shell") == "true"
-	process, err := s.attachTerminalProcess(session, id, shell)
+	var thread *Thread
+	if threadID := ws.Request().URL.Query().Get("thread"); threadID != "" {
+		if validThreadID(threadID) != nil {
+			_ = websocket.Message.Send(ws, "terminal session not found")
+			return
+		}
+		if _, thread = s.findThread(id, threadID); thread == nil {
+			_ = websocket.Message.Send(ws, "this session was closed")
+			return
+		}
+	}
+	process, err := s.attachTerminalProcess(session, id, shell, thread)
 	if err != nil {
 		_ = websocket.Message.Send(ws, "start terminal: "+err.Error())
 		return
@@ -133,8 +146,11 @@ func (s *Server) terminal(ws *websocket.Conn) {
 
 // attachTerminalProcess returns the session's running terminal, starting it
 // if there is none or the previous one has exited.
-func (s *Server) attachTerminalProcess(session *Session, id string, shell bool) (*terminalProcess, error) {
+func (s *Server) attachTerminalProcess(session *Session, id string, shell bool, thread *Thread) (*terminalProcess, error) {
 	key := terminalKey(id, shell)
+	if thread != nil {
+		key = threadTerminalKey(id, shell, thread.ID)
+	}
 	s.terminalsMu.Lock()
 	defer s.terminalsMu.Unlock()
 	if s.terminals == nil {
@@ -144,6 +160,9 @@ func (s *Server) attachTerminalProcess(session *Session, id string, shell bool) 
 		return existing, nil
 	}
 	command := terminalCommand(session, id, shell)
+	if thread != nil {
+		command = threadTerminalCommand(session, id, shell, thread)
+	}
 	terminal, err := pty.StartWithSize(command, &pty.Winsize{Cols: 120, Rows: 32})
 	if err != nil {
 		return nil, err
@@ -252,8 +271,18 @@ func terminalStartCommand(session *Session, agent string, shell bool) string {
 // Claude Code versions without the flag would refuse to start, so it is only
 // passed when supported.
 func claudeStartCommand(instructionsPath string) string {
+	return claudeStartCommandWithPrompt(instructionsPath, "")
+}
+
+// claudeStartCommandWithPrompt is claudeStartCommand that gives a new
+// conversation its first instruction (sessions started with a task).
+func claudeStartCommandWithPrompt(instructionsPath string, prompt string) string {
+	first := "set --"
+	if strings.TrimSpace(prompt) != "" {
+		first = "set -- " + terminalShellQuote(prompt)
+	}
 	return `anvil_claude_projects="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$(pwd | sed 's/[^A-Za-z0-9]/-/g')"; ` +
-		`if ls "$anvil_claude_projects"/*.jsonl >/dev/null 2>&1; then set -- --continue; else set --; fi; ` +
+		`if ls "$anvil_claude_projects"/*.jsonl >/dev/null 2>&1; then set -- --continue; else ` + first + `; fi; ` +
 		`if claude --help 2>/dev/null | grep -q -- --remote-control; then set -- "$@" --remote-control; fi; ` +
 		`exec claude "$@" --append-system-prompt "$(cat ` + terminalShellQuote(instructionsPath) + ` 2>/dev/null)"`
 }
@@ -266,6 +295,8 @@ func (s *Server) pumpTerminal(process *terminalProcess) {
 		if n > 0 {
 			if data := noise.filter(string(buffer[:n])); data != "" {
 				process.broadcast(data)
+				// Output means the agent or a command is working.
+				s.touchSession(strings.SplitN(process.key, ":", 2)[0])
 			}
 		}
 		if err != nil {
@@ -306,6 +337,7 @@ func (p *terminalProcess) broadcast(data string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.scrollback = appendScrollback(p.scrollback, data)
+	p.lastOutput = time.Now()
 	for client := range p.clients {
 		if !client.send(data) {
 			// A client that cannot keep up is dropped; it reconnects and replays.
@@ -409,8 +441,9 @@ func appendScrollback(buffer []byte, data string) []byte {
 func (s *Server) closeSessionTerminals(id string) {
 	s.terminalsMu.Lock()
 	var processes []*terminalProcess
-	for _, key := range []string{terminalKey(id, false), terminalKey(id, true)} {
-		if process := s.terminals[key]; process != nil {
+	for key, process := range s.terminals {
+		// The workspace's own terminals and those of its sessions.
+		if key == terminalKey(id, false) || key == terminalKey(id, true) || strings.HasPrefix(key, terminalKey(id, false)+":") || strings.HasPrefix(key, terminalKey(id, true)+":") {
 			processes = append(processes, process)
 			delete(s.terminals, key)
 		}

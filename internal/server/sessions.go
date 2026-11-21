@@ -97,6 +97,7 @@ func (s *Server) stopSession(w http.ResponseWriter, r *http.Request) {
 		}
 		session.Status = "stopped"
 		session.Error = ""
+		session.SleepReason = ""
 		session.EndedAt = endedAt
 		if session.Sandbox != nil {
 			session.Sandbox.WebURL = ""
@@ -174,6 +175,7 @@ func (s *Server) beginSessionRestart(id string) (*Session, int, error) {
 		}
 		session.Status = "restoring"
 		session.Error = ""
+		session.SleepReason = ""
 		started = true
 	})
 	if !started {
@@ -214,7 +216,9 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	sessions := make([]*Session, 0, len(s.sessions))
 	for _, session := range s.sessions {
 		if session.Status != "deleted" && s.canSee(r, session.OwnerID) {
-			sessions = append(sessions, cloneSession(session))
+			copy := cloneSession(session)
+			s.decorateSleep(copy)
+			sessions = append(sessions, copy)
 		}
 	}
 	s.mu.RUnlock()
@@ -265,6 +269,7 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	populateSessionUsage(r.Context(), []*Session{session})
+	s.decorateSleep(session)
 	writeJSON(w, http.StatusOK, session)
 }
 

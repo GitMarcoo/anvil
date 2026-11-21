@@ -94,6 +94,7 @@ func newServeCommand() *cobra.Command {
 				warmUpAndCleanUp(ctx, deletedSessions, logger)
 			}()
 			go srv.RunScheduler(cmd.Context())
+			go srv.RunSleeper(cmd.Context())
 			logger.Info("starting api server", "address", cfg.Address)
 			return server.ListenAndServe(cmd.Context(), cfg.Address, srv.Handler())
 		},

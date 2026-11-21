@@ -1148,3 +1148,46 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
 .setup-footer .action-button { margin-left: auto; }
 @media (max-width: 640px) { .setup-modal { padding: 22px 16px; } .setup-step { padding: 12px; } }
 .setup-step-body .token-form > .settings-hint, .setup-step-body .token-form > .inline-error { flex-basis: 100%; margin-top: 2px; }
+
+/* ── Workspace sessions and sleep ───────────────────────────────────────── */
+.workspace-sessions { flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px; margin: 0 0 8px; }
+.workspace-sessions-row { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.workspace-sessions-row::-webkit-scrollbar { display: none; }
+.ws-chip { flex: 0 0 auto; min-height: 32px; display: inline-flex; align-items: center; gap: 7px; padding: 0 12px; border: 1px solid #2a2e33; border-radius: 999px; background: #17191c; color: #c9cdd2; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.ws-chip .status-dot { margin: 0; }
+.ws-chip small { color: #9ba1a8; font-size: 11px; }
+.ws-chip.active { border-color: rgba(242, 153, 74, .6); background: #241a10; color: #ecedee; font-weight: 600; }
+.ws-chip-add { border-style: dashed; color: #9ba1a8; }
+.ws-chip:disabled { opacity: .5; cursor: not-allowed; }
+.ws-new { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; border: 1px solid #24272c; border-radius: 10px; background: #131417; }
+.ws-new input, .ws-new select { min-height: 34px; padding: 0 10px; border: 1px solid #2a2e33; border-radius: 8px; background: #1b1d21; color: #ecedee; font-size: 13px; outline: none; }
+.ws-new input { flex: 1 1 160px; }
+.ws-new .ws-new-instruction { flex: 3 1 260px; }
+.ws-new button, .ws-thread-bar button { min-height: 34px; padding: 0 12px; border: 1px solid #2a2e33; border-radius: 8px; background: #1b1d21; color: #e6e7e9; font-size: 13px; cursor: pointer; }
+.ws-new button.primary { border-color: transparent; background: var(--accent); color: var(--accent-ink); font-weight: 650; }
+.ws-thread-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid #24272c; border-radius: 10px; background: #131417; color: #9ba1a8; font-size: 12px; }
+.ws-thread-bar span { margin-right: auto; }
+.ws-thread-bar code { font-family: var(--mono); color: #c9cdd2; }
+.ws-thread-bar a { color: var(--accent-strong); font-size: 13px; }
+.ws-thread-bar button.danger { border-color: #5a2a2a; background: #2a1616; color: var(--danger); }
+.ws-thread-bar button:disabled, .ws-new button:disabled { opacity: .5; cursor: not-allowed; }
+.sleep-badge { height: 24px; display: inline-flex; align-items: center; padding: 0 10px; border: 1px solid #2a2e33; border-radius: 999px; color: #9ba1a8; font-size: 12px; white-space: nowrap; }
+@media (max-width: 760px) { .sleep-badge { display: none; } .ws-thread-bar span { flex-basis: 100%; } }
+
+/* ── Environments ───────────────────────────────────────────────────────── */
+.env-builder textarea, .env-builder pre { font-family: var(--mono); font-size: 12px; }
+.env-builder textarea { min-height: 60px; padding: 10px; border: 1px solid #2a2e33; border-radius: 8px; background: #0b0c0e; color: #e1e2e4; resize: vertical; outline: none; }
+.env-builder-row { display: flex; flex-wrap: wrap; gap: 10px; }
+.env-builder-row .account-field { flex: 1 1 180px; }
+.env-tools { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px; margin: 0; padding: 0; border: 0; }
+.env-tools legend { margin-bottom: 6px; padding: 0; color: #b0b3b9; font-size: 13px; font-weight: 600; }
+.env-guide small { color: #9ba1a8; font-weight: 400; }
+.env-advanced summary { cursor: pointer; color: #c9cdd2; font-size: 13px; }
+.env-advanced { display: flex; flex-direction: column; gap: 8px; }
+.env-dockerfile { max-height: 320px; overflow: auto; margin: 8px 0 0; padding: 10px; border: 1px solid #24272c; border-radius: 8px; background: #0b0c0e; color: #c9cdd2; white-space: pre-wrap; }
+.env-installed { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.env-installed code { padding: 1px 6px; border-radius: 5px; background: #1f2226; color: #c9cdd2; font-family: var(--mono); font-size: 11px; }
+.env-log { margin-top: 8px; border: 1px solid #24272c; border-radius: 10px; background: #0b0c0e; overflow: hidden; }
+.env-log-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid #1e2024; color: #c9cdd2; font-size: 13px; }
+.env-log pre { max-height: 260px; overflow: auto; margin: 0; padding: 10px 12px; color: #9ba1a8; font: 12px/1.5 var(--mono); white-space: pre-wrap; }
+.env-actions { display: flex; flex-wrap: wrap; gap: 14px; }

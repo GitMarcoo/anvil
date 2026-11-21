@@ -56,6 +56,12 @@ type Server struct {
 	oauth                  *oauthState
 	sandboxConfigurator    SandboxConfigurator
 	brokerServers          sync.Map
+	activityOnce           sync.Once
+	activityLog            *activityTracker
+	envBuilder             EnvironmentBuilder
+	envProber              EnvironmentProber
+	envBuilds              sync.Map
+	sandboxInspector       SandboxInspector
 	mcpServers             sync.Map
 	settings               settingsCache
 	mcpHandler             http.Handler
@@ -118,6 +124,8 @@ type TaskDetails struct {
 	Commit         string `json:"commit,omitempty"`
 	PullRequestURL string `json:"pullRequestUrl,omitempty"`
 	ChangedFiles   int    `json:"changedFiles,omitempty"`
+	// FollowUpOf is the earlier task whose open pull request this run continued.
+	FollowUpOf string `json:"followUpOf,omitempty"`
 }
 
 type TaskEvent struct {
@@ -164,6 +172,14 @@ type Session struct {
 	Usage               *Usage    `json:"usage,omitempty"`
 	CreatedAt           time.Time `json:"createdAt"`
 	EndedAt             time.Time `json:"endedAt,omitempty"`
+	// SleepReason is "idle" when Anvil stopped the sandbox because nothing used it.
+	SleepReason string `json:"sleepReason,omitempty"`
+	// Threads are the workspace's extra sessions, each on its own worktree.
+	Threads        []Thread  `json:"threads,omitempty"`
+	KeepAwakeUntil time.Time `json:"keepAwakeUntil,omitempty"`
+	// Computed for responses.
+	LastActivityAt time.Time `json:"lastActivityAt,omitempty"`
+	SleepsAt       time.Time `json:"sleepsAt,omitempty"`
 }
 
 type Usage struct {
@@ -245,6 +261,9 @@ type CreateTaskRequest struct {
 	PRReviewers        []string `json:"prReviewers,omitempty"`
 	AuthorName         string   `json:"authorName,omitempty"`
 	AuthorEmail        string   `json:"authorEmail,omitempty"`
+	// Set by schedule follow-ups: continue this branch and update its pull request.
+	ContinueBranch string `json:"continueBranch,omitempty"`
+	PullRequestURL string `json:"pullRequestUrl,omitempty"`
 }
 
 type PublishSessionRequest struct {
@@ -278,6 +297,7 @@ type PublicConfig struct {
 	IDEAccessEnabled     bool   `json:"ideAccessEnabled"`
 	ForgejoConfigured    bool   `json:"forgejoConfigured"`
 	ForgejoURL           string `json:"forgejoUrl,omitempty"`
+	IdleTimeoutMinutes   int    `json:"idleTimeoutMinutes"`
 }
 
 type PublicRepository struct {
@@ -384,6 +404,7 @@ func cloneSession(session *Session) *Session {
 		sandbox := *session.Sandbox
 		copy.Sandbox = &sandbox
 	}
+	copy.Threads = append([]Thread(nil), session.Threads...)
 	return &copy
 }
 
@@ -481,6 +502,7 @@ func (s *Server) getConfig(w http.ResponseWriter, r *http.Request) {
 		IDEAccessEnabled:     ideAccessUser != "" && s.ideAccessManager != nil,
 		ForgejoConfigured:    os.Getenv("ANVIL_FORGEJO_URL") != "" && os.Getenv("ANVIL_FORGEJO_TOKEN") != "",
 		ForgejoURL:           strings.TrimSpace(os.Getenv("ANVIL_FORGEJO_URL")),
+		IdleTimeoutMinutes:   int(idleTimeout() / time.Minute),
 	})
 }
 

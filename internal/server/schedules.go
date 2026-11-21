@@ -29,6 +29,10 @@ type Schedule struct {
 	LastRunAt  time.Time         `json:"lastRunAt,omitempty"`
 	LastTaskID string            `json:"lastTaskId,omitempty"`
 	LastError  string            `json:"lastError,omitempty"`
+	// FollowUp says what happens while the previous run's pull request is
+	// still open: follow-up (default) continues it, skip waits, fresh opens a new one.
+	FollowUp    string `json:"followUp,omitempty"`
+	LastSkipped string `json:"lastSkipped,omitempty"`
 }
 
 type ScheduleStore interface {
@@ -43,6 +47,7 @@ type scheduleRequest struct {
 	Timezone string            `json:"timezone"`
 	Enabled  *bool             `json:"enabled"`
 	Task     CreateTaskRequest `json:"task"`
+	FollowUp *string           `json:"followUp"`
 }
 
 var cronParser = cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
@@ -150,10 +155,22 @@ func (s *Server) runSchedule(id string, now time.Time, manual bool) (*Task, erro
 	}
 	var runErr error
 	var task *Task
+	skipped := ""
 	if lastTask != nil && (lastTask.Status == "queued" || lastTask.Status == "running") {
 		runErr = fmt.Errorf("previous run %s is still %s", lastTask.ID, lastTask.Status)
 	} else {
-		task, _, runErr = s.submitTaskFor(req, id, ownerID)
+		scheduleCopy := *schedule
+		scheduleCopy.OwnerID = ownerID
+		prepared, followUpOf, skip := s.prepareScheduledRun(context.Background(), &scheduleCopy, req, lastTask)
+		if skip {
+			skipped = "Skipped: the merge request from the last run is still open (" + lastTask.PullRequestURL + ")"
+		} else {
+			task, _, runErr = s.submitTaskFor(prepared, id, ownerID)
+			if runErr == nil && followUpOf != "" {
+				s.updateTask(task.ID, func(current *Task) { current.FollowUpOf = followUpOf })
+				task.FollowUpOf = followUpOf
+			}
+		}
 	}
 	s.updateSchedule(id, func(current *Schedule) {
 		if !manual {
@@ -166,8 +183,11 @@ func (s *Server) runSchedule(id string, now time.Time, manual bool) (*Task, erro
 			return
 		}
 		current.LastError = ""
+		current.LastSkipped = skipped
 		current.LastRunAt = now
-		current.LastTaskID = task.ID
+		if task != nil {
+			current.LastTaskID = task.ID
+		}
 	})
 	if runErr != nil {
 		s.logger.Warn("scheduled task not started", "schedule_id", id, "error", runErr)
@@ -257,9 +277,19 @@ func (s *Server) createSchedule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "create schedule id")
 		return
 	}
+	followUp := ""
+	if req.FollowUp != nil {
+		followUp = *req.FollowUp
+	}
+	followUp, err = normalizeFollowUp(followUp)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	schedule := &Schedule{
 		ID:        "sched-" + id,
 		OwnerID:   ownerOf(r),
+		FollowUp:  followUp,
 		Name:      strings.TrimSpace(req.Name),
 		Cron:      strings.TrimSpace(req.Cron),
 		Timezone:  strings.TrimSpace(req.Timezone),
@@ -288,6 +318,7 @@ func (s *Server) updateScheduleHandler(w http.ResponseWriter, r *http.Request) {
 		Timezone *string            `json:"timezone"`
 		Enabled  *bool              `json:"enabled"`
 		Task     *CreateTaskRequest `json:"task"`
+		FollowUp *string            `json:"followUp"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -316,6 +347,14 @@ func (s *Server) updateScheduleHandler(w http.ResponseWriter, r *http.Request) {
 	if req.Enabled != nil {
 		candidate.Enabled = *req.Enabled
 	}
+	if req.FollowUp != nil {
+		mode, err := normalizeFollowUp(*req.FollowUp)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		candidate.FollowUp = mode
+	}
 	if req.Task != nil {
 		task, err := normalizeScheduledTask(*req.Task)
 		if err != nil {
@@ -332,6 +371,7 @@ func (s *Server) updateScheduleHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	updated := s.updateSchedule(id, func(current *Schedule) {
 		current.Name, current.Cron, current.Timezone, current.Enabled, current.Task = candidate.Name, candidate.Cron, candidate.Timezone, candidate.Enabled, candidate.Task
+		current.FollowUp = candidate.FollowUp
 		current.NextRunAt = next
 		current.UpdatedAt = now
 	})
@@ -370,6 +410,11 @@ func (s *Server) runScheduleNow(w http.ResponseWriter, r *http.Request) {
 			status = http.StatusNotFound
 		}
 		writeError(w, status, err.Error())
+		return
+	}
+	if task == nil {
+		schedule := s.updateSchedule(r.PathValue("id"), func(*Schedule) {})
+		writeJSON(w, http.StatusOK, map[string]any{"skipped": true, "message": schedule.LastSkipped})
 		return
 	}
 	writeJSON(w, http.StatusAccepted, task)

@@ -45,7 +45,11 @@ type Schedule = {
   lastRunAt?: string;
   lastTaskId?: string;
   lastError?: string;
+  followUp?: "follow-up" | "skip" | "fresh";
+  lastSkipped?: string;
 };
+
+const followUpLabels = { "follow-up": "Follow up on it", skip: "Skip runs while it's open", fresh: "Open a new one each time" } as const;
 
 type ModelGroup = { providerId: string; providerName: string; options: { value: string; label: string }[] };
 type Repository = { fullName: string; cloneUrl: string };
@@ -147,6 +151,7 @@ export function TasksView({ tasks, repositories, repoName, modelGroups, defaultM
   const [weekday, setWeekday] = useState(1);
   const [customCron, setCustomCron] = useState("0 8 * * 1-5");
   const [scheduleName, setScheduleName] = useState("");
+  const [followUp, setFollowUp] = useState<keyof typeof followUpLabels>("follow-up");
   const [schedules, setSchedules] = useState<Schedule[]>([]);
   const [schedulesLoaded, setSchedulesLoaded] = useState(false);
   const [pendingId, setPendingId] = useState<string | null>(null);
@@ -199,7 +204,7 @@ export function TasksView({ tasks, repositories, repoName, modelGroups, defaultM
         await onTasksChanged();
       } else {
         const cron = cronFor(frequency, time, weekday, customCron);
-        await apiRequest("/schedules", { method: "POST", body: JSON.stringify({ name: scheduleName.trim(), cron, timezone, task: taskRequest() }) });
+        await apiRequest("/schedules", { method: "POST", body: JSON.stringify({ name: scheduleName.trim(), cron, timezone, task: taskRequest(), followUp }) });
         setNotice(`Schedule created: ${describeCron(cron)} (${timezone}).`);
         setScheduleName("");
         await loadSchedules();
@@ -218,8 +223,8 @@ export function TasksView({ tasks, repositories, repoName, modelGroups, defaultM
     setPendingId(`${schedule.id}:${action}`);
     try {
       if (action === "run") {
-        await apiRequest(`/schedules/${encodeURIComponent(schedule.id)}/run`, { method: "POST" });
-        setNotice(`Started “${schedule.name}”.`);
+        const result = await apiRequest<{ skipped?: boolean; message?: string; followUpOf?: string }>(`/schedules/${encodeURIComponent(schedule.id)}/run`, { method: "POST" });
+        setNotice(result?.skipped ? result.message || "Skipped." : result?.followUpOf ? `Started a follow-up of “${schedule.name}” on its open pull request.` : `Started “${schedule.name}”.`);
         await onTasksChanged();
       } else if (action === "toggle") {
         await apiRequest(`/schedules/${encodeURIComponent(schedule.id)}`, { method: "PUT", body: JSON.stringify({ enabled: !schedule.enabled }) });
@@ -301,6 +306,13 @@ export function TasksView({ tasks, repositories, repoName, modelGroups, defaultM
           <small className="task-base-branch-help">{describeCron(cronFor(frequency, time, weekday, customCron))}, {timezone} time. A run is skipped while the previous one is still going.</small>
           <label htmlFor="schedule-name">Schedule name (optional)</label>
           <input id="schedule-name" value={scheduleName} onChange={(event) => setScheduleName(event.target.value)} placeholder="Defaults to the first line of the task" />
+          {createPR && <>
+            <label htmlFor="schedule-follow-up">If the last run’s pull request is still open</label>
+            <select id="schedule-follow-up" value={followUp} onChange={(event) => setFollowUp(event.target.value as keyof typeof followUpLabels)}>
+              {Object.entries(followUpLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+            <small className="task-base-branch-help">{followUp === "follow-up" ? "The next run continues that branch: the agent first reads the review comments and CI results, fixes what was wrong, and pushes to the same pull request." : followUp === "skip" ? "Nothing runs until the pull request is merged or closed." : "Every run opens its own pull request."}</small>
+          </>}
         </>}
         <div className="task-composer-footer">
           <span>{createPR ? "Validates, then opens a pull request when changes pass." : "Validates and pushes a branch; no pull request."}</span>
@@ -320,6 +332,8 @@ export function TasksView({ tasks, repositories, repoName, modelGroups, defaultM
               <strong className="task-title">{schedule.name}</strong>
               <small>{repoName(schedule.task.repo)} · {describeCron(schedule.cron)}{schedule.timezone ? ` (${schedule.timezone})` : ""}</small>
               <small>{schedule.enabled ? `Next run ${relative(schedule.nextRunAt) || "soon"}` : "Paused"}{schedule.lastRunAt && relative(schedule.lastRunAt) ? ` · last run ${relative(schedule.lastRunAt)}${last ? `, ${last.status}` : ""}` : ""}{last?.pullRequestUrl ? <> · <a href={last.pullRequestUrl} target="_blank" rel="noreferrer">pull request ↗</a></> : null}</small>
+              <small>{followUpLabels[schedule.followUp || "follow-up"]} while a pull request is open</small>
+              {schedule.lastSkipped && <small>{schedule.lastSkipped}</small>}
               {schedule.lastError && <p className="inline-error">{schedule.lastError}</p>}
             </div>
             <div className="task-card-actions">

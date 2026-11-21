@@ -30,6 +30,9 @@ func executeRun(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) 
 		}
 	}
 	workingBranch := taskpkg.WorkingBranch(taskID)
+	if cfg.ContinueBranch != "" {
+		workingBranch = cfg.ContinueBranch
+	}
 
 	workspacePath, err := workspaceManager.Create(taskID)
 	if err != nil {
@@ -63,7 +66,12 @@ func executeRun(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) 
 	if err := gitClient.Checkout(ctx, repositoryPath, baseBranch); err != nil {
 		return fmt.Errorf("checkout base branch %q: %w", baseBranch, err)
 	}
-	if err := gitClient.CreateBranch(ctx, repositoryPath, workingBranch); err != nil {
+	if cfg.ContinueBranch != "" {
+		// A follow-up continues the branch of an open pull request.
+		if err := gitClient.Checkout(ctx, repositoryPath, workingBranch); err != nil {
+			return fmt.Errorf("check out branch %q to follow up: %w", workingBranch, err)
+		}
+	} else if err := gitClient.CreateBranch(ctx, repositoryPath, workingBranch); err != nil {
 		return fmt.Errorf("create branch %q: %w", workingBranch, err)
 	}
 
@@ -104,7 +112,7 @@ func executeRun(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) 
 		logger.Warn("coding agent exited with an error after changing the repository; continuing with validation and publish", "error", agentErr)
 		fmt.Fprintf(os.Stderr, "Coding agent exited with an error after changing the repository; continuing with validation and publish: %v\n", agentErr)
 	}
-	result, err := handleRepositoryChanges(ctx, cfg, gitClient, repositoryPath, t, changeSummary, &cleanupWorkspace, "")
+	result, err := handleRepositoryChanges(ctx, cfg, gitClient, repositoryPath, t, changeSummary, &cleanupWorkspace, cfg.ExistingPullRequestURL)
 	server.ReportTaskResult(ctx, server.TaskResult{Status: result.Status, Branch: result.Branch, Commit: result.Commit, PullRequestURL: result.PullRequestURL, ChangedFiles: result.ChangedFiles})
 	if err != nil {
 		return err

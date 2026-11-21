@@ -118,6 +118,12 @@ func (s *Server) sandboxReadyHook(sessionID string) func(context.Context, string
 				}
 			})
 		}
+		if session := s.sessionSnapshot(sessionID); session != nil && session.WorkspacePath != "" {
+			name, guide := s.environmentGuideFor(session)
+			if err := writeInstructionBlock(session.WorkspacePath, "environment", environmentBlock(name, guide)); err != nil {
+				s.logger.Warn("write environment guide", "session_id", sessionID, "error", err)
+			}
+		}
 		if err := s.PrepareSandbox(ctx, sessionID); err != nil {
 			s.logger.Warn("configure sandbox connections", "session_id", sessionID, "error", err)
 		}
@@ -207,19 +213,35 @@ func gitInstructions(connection *Connection) string {
 	return strings.Join(lines, "\n")
 }
 
-var connectionBlock = regexp.MustCompile(`(?s)\n?<!-- anvil:connections -->.*<!-- /anvil:connections -->\n?`)
-
 // writeConnectionInstructions adds a "Connections" section to the agent
 // instructions in .git, so agents know what they can use.
 func writeConnectionInstructions(workspacePath string, lines []string) error {
+	body := ""
+	if len(lines) > 0 {
+		body = "## Connections\n\n" + strings.Join(lines, "\n")
+	}
+	return writeInstructionBlock(workspacePath, "connections", body)
+}
+
+func environmentBlock(name, guide string) string {
+	if strings.TrimSpace(guide) == "" {
+		return ""
+	}
+	return "## Environment: " + name + "\n\n" + strings.TrimSpace(guide)
+}
+
+// writeInstructionBlock replaces one marked section of the agent instructions
+// in .git (layers: Anvil's rules, environment guide, connections).
+func writeInstructionBlock(workspacePath, name, body string) error {
 	path := filepath.Join(workspacePath, ".git", workspace.AgentInstructionsFilename)
 	current, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	text := connectionBlock.ReplaceAllString(string(current), "\n")
-	if len(lines) > 0 {
-		text = strings.TrimRight(text, "\n") + "\n\n<!-- anvil:connections -->\n## Connections\n\n" + strings.Join(lines, "\n") + "\n<!-- /anvil:connections -->\n"
+	pattern := regexp.MustCompile(`(?s)\n?<!-- anvil:` + name + ` -->.*<!-- /anvil:` + name + ` -->\n?`)
+	text := pattern.ReplaceAllString(string(current), "\n")
+	if strings.TrimSpace(body) != "" {
+		text = strings.TrimRight(text, "\n") + "\n\n<!-- anvil:" + name + " -->\n" + body + "\n<!-- /anvil:" + name + " -->\n"
 	}
 	return os.WriteFile(path, []byte(text), 0o644)
 }
@@ -280,6 +302,7 @@ func (s *Server) brokerCallerFor(r *http.Request) (*brokerCaller, error) {
 	if err != nil || user.Disabled {
 		return nil, errors.New("the session's owner can't use connections")
 	}
+	s.touchSession(session.ID)
 	return &brokerCaller{session: session, user: user}, nil
 }
 

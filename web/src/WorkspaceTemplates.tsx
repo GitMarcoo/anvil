@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 
+export type EnvRecipe = { base?: string; tools?: string[]; apt?: string[]; npm?: string[]; pip?: string[]; setup?: string; dockerfile?: string };
+
 export type WorkspaceTemplate = {
   id: string;
   name: string;
@@ -9,11 +11,19 @@ export type WorkspaceTemplate = {
   agent: string;
   repo?: string;
   baseBranch?: string;
+  kind?: "image" | "recipe";
+  recipe?: EnvRecipe;
+  guide?: string;
+  version?: number;
+  buildStatus?: "building" | "ready" | "failed" | "";
+  buildError?: string;
+  builtAt?: string;
+  installed?: Record<string, string>;
 };
 
-type Draft = Omit<WorkspaceTemplate, "id">;
+export type Draft = Omit<WorkspaceTemplate, "id">;
 
-const emptyDraft: Draft = { name: "", description: "", image: "", mode: "terminal", agent: "claude", repo: "", baseBranch: "" };
+export const emptyDraft: Draft = { name: "", description: "", image: "", mode: "terminal", agent: "claude", repo: "", baseBranch: "" };
 
 // The "Start with" choices, matching the new-workspace dialog.
 export const startChoices = [
@@ -27,7 +37,7 @@ export function startChoiceFor(mode: string, agent: string) {
   return startChoices.find((choice) => mode === "opencode-web" ? choice.mode === "opencode-web" : choice.mode === "terminal" && choice.agent === agent) || startChoices[0];
 }
 
-async function templatesRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function templatesRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body) headers.set("Content-Type", "application/json");
   const response = await fetch(path, { ...init, headers, signal: AbortSignal.timeout(30000) });
@@ -45,7 +55,7 @@ export async function loadWorkspaceTemplates(): Promise<WorkspaceTemplate[]> {
   return result.templates || [];
 }
 
-function TemplateForm({ initial, busy, onSave, onCancel }: { initial: Draft; busy: boolean; onSave: (draft: Draft) => void; onCancel: () => void }) {
+export function TemplateForm({ initial, busy, onSave, onCancel }: { initial: Draft; busy: boolean; onSave: (draft: Draft) => void; onCancel: () => void }) {
   const [draft, setDraft] = useState<Draft>(initial);
   const choice = startChoiceFor(draft.mode, draft.agent);
   const set = (patch: Partial<Draft>) => setDraft((current) => ({ ...current, ...patch }));

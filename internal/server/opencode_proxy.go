@@ -352,6 +352,9 @@ func (s *Server) proxyOpenCodeWithID(w http.ResponseWriter, r *http.Request, id 
 	if session != nil && !s.canAccessSession(r, id) {
 		session = nil
 	}
+	if session != nil {
+		s.touchSession(id)
+	}
 	if session == nil || session.Sandbox == nil || session.Sandbox.WebURL == "" {
 		if prefix == "" {
 			clearOpenCodeSessionCookie(w)

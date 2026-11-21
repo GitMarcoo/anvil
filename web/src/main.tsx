@@ -10,6 +10,8 @@ import { SettingsView } from "./SettingsView";
 import { TasksView, type Task } from "./TasksView";
 import { AuthGate, type User } from "./Auth";
 import { SetupChecklist } from "./Onboarding";
+import { WorkspaceSessions, sleepLabel } from "./WorkspaceSessions";
+import { environmentPrefillKey } from "./Environments";
 import { loadWorkspaceTemplates, startChoiceFor, type WorkspaceTemplate } from "./WorkspaceTemplates";
 import { memorableName, sessionDisplayName } from "./sessionNames";
 import "./styles.css";
@@ -42,6 +44,9 @@ type Session = {
   lastPublishedCommit?: string;
   usage?: Usage;
   createdAt?: string;
+  sleepReason?: string;
+  keepAwakeUntil?: string;
+  sleepsAt?: string;
 };
 
 type Usage = {
@@ -141,7 +146,7 @@ function writeBrowserCache<T>(key: string, value: T) {
   }
 }
 
-function TerminalSurface({ session, shell }: { session: Session; shell: boolean }) {
+function TerminalSurface({ session, shell, thread }: { session: Session; shell: boolean; thread?: string }) {
   const elementRef = useRef<HTMLDivElement | null>(null);
   const terminalRef = useRef<Terminal | null>(null);
   // Starting a shell in the sandbox takes several seconds; show that instead of a blank screen.
@@ -173,7 +178,10 @@ function TerminalSurface({ session, shell }: { session: Session; shell: boolean 
     terminalRef.current = terminal;
 
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const query = shell ? "?shell=true" : "";
+    const params = new URLSearchParams();
+    if (shell) params.set("shell", "true");
+    if (thread) params.set("thread", thread);
+    const query = params.toString() ? `?${params}` : "";
     // The sandbox process keeps running when this socket closes. Reconnecting
     // replays its recent output, so a refresh or network blip resumes it.
     const exitedMarker = "\x1b]777;anvil-exited\x07";
@@ -277,6 +285,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
     const cached = readBrowserCache<Session[]>("sessions");
     return cached?.find((session) => session.status === "running")?.id || cached?.[0]?.id || null;
   });
+  const [activeThread, setActiveThread] = useState("");
   const [view, setView] = useState<View>(() => new URLSearchParams(window.location.search).get("view") === "settings" ? "settings" : "workspace");
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("preview");
   const pageVisible = usePageVisible();
@@ -561,7 +570,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
     const loadDiff = async () => {
       setReviewLoading(true);
       try {
-        const result = await request<ReviewData>(`/sessions/${encodeURIComponent(sessionId)}/diff`);
+        const result = await request<ReviewData>(activeThread ? `/sessions/${encodeURIComponent(sessionId)}/threads/${encodeURIComponent(activeThread)}/diff` : `/sessions/${encodeURIComponent(sessionId)}/diff`);
         if (!cancelled) { setReviewData(result); setReviewError(""); }
       } catch (error) {
         if (!cancelled) setReviewError(error instanceof Error ? error.message : String(error));
@@ -572,7 +581,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
     void loadDiff();
     const timer = window.setInterval(() => void loadDiff(), diffPollMs);
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [activeSession?.id, activeSession?.workspacePath, activeSession?.status, pageVisible, workspaceTab === "review"]);
+  }, [activeSession?.id, activeSession?.workspacePath, activeSession?.status, pageVisible, workspaceTab === "review", activeThread]);
 
   useEffect(() => {
     if (!activeSession || activeSession.mode !== "opencode-web" || activeSession.status !== "running" || !activeSession.sandbox?.webURL || !pageVisible) return;
@@ -933,7 +942,25 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
     }
   }
 
+  // saveAsEnvironment reads what was installed in the sandbox and opens the
+  // environment builder in Settings with it filled in.
+  async function saveAsEnvironment(session: Session) {
+    try {
+      setMessage("Reading what is installed in the sandbox…");
+      const result = await request<{ captured: { apt?: string[]; npm?: string[]; pip?: string[] }; agent: string }>(`/sessions/${encodeURIComponent(session.id)}/environment-capture`, { method: "POST" });
+      const prefill = { name: `${sessionDisplayName(session)} environment`, agent: result.agent || session.agent || "claude", apt: (result.captured.apt || []).join(" "), npm: (result.captured.npm || []).join(" "), pip: (result.captured.pip || []).join(" ") };
+      window.sessionStorage.setItem(environmentPrefillKey, JSON.stringify(prefill));
+      setMessage("Review what to keep, then save and build.");
+      setView("settings");
+    } catch (error) {
+      setMessage(error instanceof Error ? `Could not read the sandbox: ${error.message}` : String(error));
+    }
+  }
+
   function selectSession(session: Session) {
+    if (session.id !== activeSessionId) setActiveThread("");
+    // Opening a sleeping workspace wakes it.
+    if (session.status === "stopped" && session.sleepReason === "idle" && canRestart(session)) void restartSession(session.id);
     setActiveSessionId(session.id);
     setView("workspace");
     setMobileWorkspacePane("chat");
@@ -1049,14 +1076,14 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
           <span className={`status-dot ${session.status}`} />
           <span className="session-link-copy">
             <strong>{name}</strong>
-            <small>{main && <i className="session-main-tag">MAIN</i>}{main ? " " : ""}{repositoryName(session.repo) || session.mode} · {session.status === "running" ? "running" : session.status === "restoring" ? "starting…" : formatRelativeDate(session.createdAt)}</small>
+            <small>{main && <i className="session-main-tag">MAIN</i>}{main ? " " : ""}{repositoryName(session.repo) || session.mode} · {session.status === "running" ? (sleepLabel(session.sleepsAt) ? `running · ${sleepLabel(session.sleepsAt).toLowerCase()}` : "running") : session.status === "restoring" ? "starting…" : session.sleepReason === "idle" ? "sleeping · opens on click" : formatRelativeDate(session.createdAt)}</small>
           </span>
           {session.autoStart && <svg className="session-auto-start" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" role="img" aria-label="Starts when Anvil starts"><title>Starts when Anvil starts</title><path d="M13 2 4 14h7l-1 8 9-12h-7z" /></svg>}
         </button>
         {session.status === "running" ? (
           <button className="session-quick-action stop" type="button" disabled={busy} aria-label={`Stop ${name}`} title="Stop" onClick={() => void stopSession(session.id)}><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" /></svg></button>
         ) : canRestart(session) ? (
-          <button className="session-quick-action start" type="button" disabled={busy} aria-label={`Start ${name}`} title="Start" onClick={() => void restartSession(session.id)}><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg></button>
+          <button className="session-quick-action start" type="button" disabled={busy} aria-label={`${session.sleepReason === "idle" ? "Wake" : "Start"} ${name}`} title={session.sleepReason === "idle" ? "Wake" : "Start"} onClick={() => void restartSession(session.id)}><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg></button>
         ) : null}
       </div>
     );
@@ -1123,7 +1150,8 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
             ) : (
               <button type="button" className="session-title-button" title="Rename session" onClick={() => { setRenameValue(activeSession.title || ""); renameActiveRef.current = true; setRenamingSession(true); }}><strong>{sessionDisplayName(activeSession)}</strong><span aria-hidden="true">✎</span></button>
             )) : <strong>{view === "system" ? "System health" : view === "tasks" ? "Automated tasks" : view === "settings" ? "Settings" : "Your coding workspace"}</strong>}
-            {activeSession && view === "workspace" && <span className={`topbar-status ${activeSession.status}`}><i />{activeSession.status === "restoring" ? "starting" : activeSession.status}</span>}
+            {activeSession && view === "workspace" && <span className={`topbar-status ${activeSession.status}`}><i />{activeSession.status === "restoring" ? "starting" : activeSession.status === "stopped" && activeSession.sleepReason === "idle" ? "sleeping" : activeSession.status}</span>}
+            {activeSession && view === "workspace" && sleepLabel(activeSession.sleepsAt) && <span className="sleep-badge" title="Sandboxes stop after a while without use; files and history are kept">{sleepLabel(activeSession.sleepsAt)}</span>}
             {activeSession && view === "workspace" && activeSession.mode === "terminal" && <span className="agent-badge">{activeSession.agent === "claude" ? "Claude Code · Remote Control" : activeSession.agent === "gemini" ? "Gemini CLI" : "OpenCode terminal"}</span>}
             {activeSession?.model && view === "workspace" && <span className="model-badge" title="Model used by this session">{activeSession.model}</span>}
             {activeSession?.debugEnabled && view === "workspace" && <span className="debug-badge" title="Session commands have ANVIL_JDWP=1">JDWP enabled</span>}
@@ -1132,11 +1160,13 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
             {activeSession && view === "workspace" && (
               <>
                 {activeSession.mode === "opencode-web" && <span className="usage-summary">{activeSession.usage ? `${formatCost(activeSession.usage.cost)} used` : activeSession.status !== "running" ? "Cost unavailable" : usageUnavailableFor === activeSession.id ? "No cost yet" : "Cost loading…"}</span>}
+                {activeSession.status === "running" && <button className="toolbar-button" type="button" title="Save what you installed in this sandbox as an environment" onClick={() => void saveAsEnvironment(activeSession)}>Save as environment</button>}
                 {activeSession.workspacePath && <button className="toolbar-button ide-connect-button" type="button" onClick={() => { setIDEAccessError(""); setIdeDialogSessionId(activeSession.id); }}>Connect IDE</button>}
                 {activeSession.pullRequestUrl && <a className="toolbar-button pull-request-link" href={activeSession.pullRequestUrl} target="_blank" rel="noreferrer" aria-label="Open pull request" title="Open pull request">Open PR ↗</a>}
                 {["opencode-web", "terminal"].includes(activeSession.mode) && <button className={`toolbar-button auto-start-button${activeSession.autoStart ? " on" : ""}`} type="button" aria-pressed={!!activeSession.autoStart} title="Start this sandbox again automatically when Anvil restarts while it was running" onClick={() => void toggleAutoStart(activeSession)}>{activeSession.autoStart ? "Auto-start on" : "Auto-start off"}</button>}
                 {activeSession.status === "running" && <button className="toolbar-button stop-button quick-dup" disabled={busy} type="button" onClick={() => void stopSession(activeSession.id)}>{pendingAction === "stop" ? "Stopping…" : "Stop"}</button>}
-                {canRestart(activeSession) && <button className="toolbar-button quick-dup" disabled={busy} type="button" onClick={() => void restartSession(activeSession.id)}>{pendingAction === "restart" ? "Restarting…" : "Restart"}</button>}
+                {canRestart(activeSession) && <button className="toolbar-button quick-dup" disabled={busy} type="button" onClick={() => void restartSession(activeSession.id)}>{pendingAction === "restart" ? "Restarting…" : activeSession.sleepReason === "idle" ? "Wake" : "Restart"}</button>}
+                {activeSession.status === "running" && sleepLabel(activeSession.sleepsAt) && <button className="toolbar-button" type="button" title="Keep the sandbox running for two hours" onClick={() => void request(`/sessions/${encodeURIComponent(activeSession.id)}/keep-awake`, { method: "POST", body: JSON.stringify({ hours: 2 }) }).then(() => { setMessage("Kept awake for 2 hours."); return refresh(); }).catch((error) => setMessage(error instanceof Error ? error.message : String(error)))}>Keep awake 2 h</button>}
                 <button className="toolbar-button primary-toolbar-button quick-dup" disabled={busy || !canPublish(activeSession)} type="button" onClick={() => void publishSession(activeSession.id)}>{pendingAction === "publish" ? "Publishing…" : "Publish changes"}</button>
                 <button className="icon-button delete-icon" disabled={busy} type="button" title={pendingAction === "delete" ? "Deleting…" : "Delete session"} aria-label={pendingAction === "delete" ? "Deleting session" : "Delete session"} aria-busy={pendingAction === "delete"} onClick={() => void deleteSession(activeSession)}>{pendingAction === "delete" ? <span className="loader small" /> : "⌫"}</button>
               </>
@@ -1215,26 +1245,27 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
               {previewPort ? <a className="mobile-preview-link" href={previewUrl(activeSession, previewPort)} target="_blank" rel="noreferrer" aria-label={`Open app preview on port ${previewPort} in a new tab`}>Preview ↗</a> : <button type="button" aria-pressed={mobileWorkspacePane === "tools" && workspaceTab === "preview"} onClick={() => { setMobileWorkspacePane("tools"); setWorkspaceTab("preview"); }}>Preview</button>}
               <a className="mobile-preview-link" href={`/sessions/${encodeURIComponent(activeSession.id)}/editor/open`} target="_blank" rel="noreferrer">Editor ↗</a>
             </div>
+            {(activeSession.mode === "terminal" || activeSession.mode === "opencode-web") && activeSession.workspacePath && <WorkspaceSessions workspaceId={activeSession.id} running={activeSession.status === "running"} mainBranch={branchState?.current} active={activeThread} onSelect={(id) => { setActiveThread(id); setMobileWorkspacePane("chat"); }} onNotice={setMessage} />}
             <div className="workspace-grid" style={{ "--chat-width": `${chatWidth}fr`, "--inspector-width": `${100 - chatWidth}fr` } as React.CSSProperties}>
               <section className={`chat-panel${mobileWorkspacePane === "tools" ? " mobile-pane-hidden" : ""}`}>
                 {activeSession.status === "creating" || (activeSession.mode === "terminal" && activeSession.status === "restoring") ? (
                   <div className="chat-content">
                     <div className="workspace-placeholder"><span className="loader" /><strong>{activeSession.status === "creating" ? "Preparing your sandbox" : "Waking up your sandbox"}</strong><p>Cloning the repository and starting the workspace…</p></div>
                   </div>
-                ) : activeSession.status === "running" && activeSession.mode === "terminal" ? (
+                ) : activeSession.status === "running" && (activeSession.mode === "terminal" || activeThread) ? (
                   <>
                     <div className="panel-toolbar chat-toolbar">
-                      <div className="panel-heading"><span className="panel-icon chat-icon">›_</span><div><strong>{activeSession.agent === "claude" ? "Claude Code" : "Agent terminal"}</strong><small>{activeSession.agent === "claude" ? <>Remote Control starts automatically; continue in the Claude app</> : `Interactive ${activeSession.agent || "agent"} session`}</small></div></div>
+                      <div className="panel-heading"><span className="panel-icon chat-icon">›_</span><div><strong>{activeThread ? `Session · ${activeThread}` : activeSession.agent === "claude" ? "Claude Code" : "Agent terminal"}</strong><small>{activeSession.agent === "claude" ? <>Remote Control starts automatically; continue in the Claude app</> : `Interactive ${activeSession.agent || "agent"} session`}</small></div></div>
                     </div>
                     <div className="chat-content">
-                    <TerminalSurface key={`${activeSession.id}-agent`} session={activeSession} shell={false} />
+                    <TerminalSurface key={`${activeSession.id}-agent-${activeThread}`} session={activeSession} shell={false} thread={activeThread || undefined} />
                     </div>
                   </>
                 ) : activeSession.mode === "opencode-web" ? (
                   <OpenCodeChat key={activeSession.id} session={activeSession} model={selectedModel} models={modelOptions} onModelChange={setModel} onModelsChange={setModelOptions} readOnly={activeSession.status !== "running" || !activeSession.sandbox?.webURL} onRestart={canRestart(activeSession) ? () => void restartSession(activeSession.id) : undefined} />
                 ) : (
                   <div className="chat-content">
-                    <div className="workspace-placeholder"><span className="placeholder-icon">⌁</span><strong>{activeSession.status === "running" ? "Chat is not available for this session" : `Sandbox ${activeSession.status}`}</strong><p>{activeSession.error || "Restart this session to bring its workspace back online."}</p>{canRestart(activeSession) && <button className="action-button compact" type="button" onClick={() => void restartSession(activeSession.id)}>Restart session</button>}</div>
+                    <div className="workspace-placeholder"><span className="placeholder-icon">⌁</span><strong>{activeSession.status === "running" ? "Chat is not available for this session" : activeSession.sleepReason === "idle" ? "This workspace is sleeping" : `Sandbox ${activeSession.status}`}</strong><p>{activeSession.error || (activeSession.sleepReason === "idle" ? "Its sandbox stopped after a while without use. Files, branches and agent history are kept; waking takes a few seconds." : "Restart this session to bring its workspace back online.")}</p>{canRestart(activeSession) && <button className="action-button compact" type="button" onClick={() => void restartSession(activeSession.id)}>{activeSession.sleepReason === "idle" ? "Wake" : "Restart session"}</button>}</div>
                   </div>
                 )}
               </section>
@@ -1264,7 +1295,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
                 </div>
                 <div className={`inspector-content terminal-content${workspaceTab === "terminal" ? " is-active" : ""}`} aria-hidden={workspaceTab !== "terminal"}>
                   <div className="terminal-toolbar"><div><span className="terminal-live-dot" /><strong>Sandbox shell</strong><small>{repositoryName(activeSession.repo) || activeSession.workspacePath || "Workspace"}</small></div><span className="terminal-tools-label">bash</span></div>
-                  {activeSession.status === "running" ? (openedTools[`${activeSession.id}:terminal`] ? <TerminalSurface key={`${activeSession.id}-shell`} session={activeSession} shell /> : null) : <div className="terminal-unavailable">Start or restart the sandbox to open a shell.</div>}
+                  {activeSession.status === "running" ? (openedTools[`${activeSession.id}:terminal`] ? <TerminalSurface key={`${activeSession.id}-shell-${activeThread}`} session={activeSession} shell thread={activeThread || undefined} /> : null) : <div className="terminal-unavailable">Start or restart the sandbox to open a shell.</div>}
                 </div>
                 <div className={`inspector-content api-content${workspaceTab === "api" ? " is-active" : ""}`} aria-hidden={workspaceTab !== "api"}>
                   {openedTools[`${activeSession.id}:api`] && <ApiClient key={activeSession.id} sessionId={activeSession.id} ports={previewPorts} port={previewPort} onPortChange={setPreviewPort} />}
@@ -1349,7 +1380,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
                   else setSessionMode("opencode-web");
                 }}><strong>{choice.name}</strong><small>{choice.sub}</small></button>;
               })}
-              {workspaceTemplates.map((template) => <button key={template.id} type="button" className={`start-card template${selectedTemplateId === template.id ? " selected" : ""}`} aria-pressed={selectedTemplateId === template.id} title={template.image} onClick={() => chooseWorkspaceTemplate(template.id)}><strong>{template.name}</strong><small>{template.description || startChoiceFor(template.mode, template.agent).label}</small></button>)}
+              {workspaceTemplates.filter((template) => template.image).map((template) => <button key={template.id} type="button" className={`start-card template${selectedTemplateId === template.id ? " selected" : ""}`} aria-pressed={selectedTemplateId === template.id} title={template.image} onClick={() => chooseWorkspaceTemplate(template.id)}><strong>{template.name}</strong><small>{template.description || startChoiceFor(template.mode, template.agent).label}</small></button>)}
             </div>
             <small className="model-help">{workspaceTemplates.length > 0 ? "Your own templates are managed in Settings." : "Add your own sandbox images as templates in Settings."}</small>
           </fieldset>

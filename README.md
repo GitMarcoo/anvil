@@ -15,6 +15,14 @@ Anvil has its own user accounts, stored in its SQLite database. Each person only
 - **Agents push and open merge requests themselves:** each sandbox gets a session token. Its git sends fetches and pushes through Anvil (`/broker/git/…`), which refuses protected branches (`main`, `master` by default) and adds the owner's token, so the token never enters the sandbox. Agents get an `anvil` MCP server with `create_merge_request`, `merge_request_status`, `list_merge_request_comments`, issue tools and more (Forgejo and Gitea). Every push, refused push and merge request is listed under the connection's Activity.
 - **Upgrading an existing server:** follow [docs/upgrade-accounts.md](docs/upgrade-accounts.md).
 
+## Workspaces, sleep, schedules and environments
+
+- **Sandboxes sleep on their own** after `ANVIL_IDLE_TIMEOUT` (30 minutes) without use; files and history stay, and opening the workspace wakes it. The header shows "Sleeps in …" and **Keep awake 2 h**.
+- **Several sessions per workspace:** "+ New session" above the panels starts another agent on its own branch and git worktree in the same sandbox. Each can be merged into Main or get its own pull request.
+- **Schedules follow up:** while a schedule's last pull request is open, the next run continues that branch, reads the review comments and CI results first, and pushes to the same pull request. It can also skip, or always start fresh.
+- **Environments** (Settings → Environments): pick an agent and tools; Anvil generates a Dockerfile, builds it with the host's Docker, versions it, and adds the environment's agent guide to the agent's instructions. **Save as environment** on a running workspace captures what was installed there.
+- Design and status: [docs/workspaces.md](docs/workspaces.md); desktop layout handoff: [docs/design/desktop-layout.md](docs/design/desktop-layout.md).
+
 ## Not Included Yet
 
 - No automatic pull-request merging.
@@ -229,6 +237,8 @@ Configuration precedence is CLI flags, then environment variables, then defaults
 - `ANVIL_STORE_CREDENTIALS`: set to `false` to turn off storing keys, connections and sign-in providers.
 - `ANVIL_PUBLIC_URL`: the address browsers use to reach Anvil, for sign-in callbacks behind a reverse proxy.
 - `ANVIL_SANDBOX_URL`: the address sandboxes use to reach Anvil. Default `http://host.docker.internal:<port>`.
+- `ANVIL_IDLE_TIMEOUT`: how long a sandbox may sit unused before it sleeps, such as `30m` (default) or `2h`; `off` turns sleep off.
+- `ANVIL_ENV_REGISTRY`: registry prefix to push built environment images to (for example `registry.example.com/anvil`), when Docker Sandboxes can't start images built locally.
 - `ANVIL_CACHE_DIR`: where Anvil keeps its host-wide code-server copy for the VS Code editor. Defaults to the service user's cache directory.
 - `ANVIL_DB_PATH`: SQLite database path for persistent Anvil state.
 - `ANVIL_AUTHOR_NAME`: default commit author name.

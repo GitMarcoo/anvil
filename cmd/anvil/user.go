@@ -38,6 +38,7 @@ func enableAccounts(ctx context.Context, srv *server.Server, db *store.SQLite, l
 	}
 	srv.SetAuthStore(db, code)
 	enableConnections(srv, db, logger)
+	enableEnvironments(srv)
 	// An admin created with the CLI takes over work from before accounts.
 	return srv.ClaimUnownedFor(ctx)
 }

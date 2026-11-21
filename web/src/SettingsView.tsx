@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { WorkspaceTemplatesPanel } from "./WorkspaceTemplates";
+import { EnvironmentsPanel } from "./Environments";
 import { AccountPanel, UsersPanel } from "./AccountSettings";
 import { ConnectionsPanel, SignInProvidersPanel } from "./Connections";
 import type { User } from "./Auth";
@@ -174,7 +174,7 @@ export function SettingsView({ user, onSignOut }: { user?: User | null; onSignOu
       {settings?.sandboxError && <p className="inline-error" role="alert">{settings.sandboxError}</p>}
     </section>
 
-    <WorkspaceTemplatesPanel />
+    <EnvironmentsPanel />
 
     {user?.role === "admin" && <UsersPanel user={user} />}
     {user?.role === "admin" && <SignInProvidersPanel />}

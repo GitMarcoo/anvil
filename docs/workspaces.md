@@ -1,8 +1,45 @@
 # Workspaces, sessions, environments and schedules
 
-Status: proposal (design). Nothing here is implemented yet. Accounts, keys
-and the agent's access to git hosts and tools are in
-[accounts-and-connections.md](accounts-and-connections.md).
+Status: mostly built. Accounts, keys and the agent's access to git hosts and
+tools are in [accounts-and-connections.md](accounts-and-connections.md). The
+desktop layout is a handoff in [design/desktop-layout.md](design/desktop-layout.md).
+
+| Part | State |
+| --- | --- |
+| Auto-sleep: idle timeout, keep awake, wake on open | Built |
+| Several sessions per workspace, each on its own worktree and branch; merge into Main; pull request per session | Built |
+| Schedules that follow up on their open pull request (follow-up, skip, fresh) | Built |
+| Environments: recipe builder, Docker build on the host, versions, installed tools, agent guide, save from a workspace | Built |
+| Desktop layout from the mockups | Handoff only |
+
+### How the build differs from the design below
+
+- **Workspaces are still the existing sessions.** A "session" in the API
+  (`/sessions/{id}`) is the workspace; its extra sessions are
+  `/sessions/{id}/threads`, each with a git worktree under
+  `.git/anvil-sessions/<name>` (inside the folder the sandbox already mounts,
+  and invisible to the Main checkout). The workspace's own checkout is Main.
+  Main sandboxes and tasks are not merged into one list yet.
+- **Extra sessions run terminal agents** (Claude Code, OpenCode or Gemini
+  CLI), also in agent-chat workspaces. The preview ports are shared by the
+  whole workspace; there is no separate `PORT` per session yet.
+- **Limits:** at most 8 extra sessions per workspace. Instructions aren't
+  queued and there is no cap on how many sessions work at once.
+- **Sleep** uses `ANVIL_IDLE_TIMEOUT` (default 30 minutes; `off` turns it off).
+  Anything that touches a workspace counts as use: an open terminal, terminal
+  output (an agent working), and requests to its preview, chat, editor and
+  API routes, or the broker. The session list itself does not. A sleeping
+  workspace wakes when you open it. Auto-start on boot still exists alongside
+  sleep.
+- **Archiving**, the sandbox limit and the queue described below are not
+  built.
+- **Environments** extend workspace templates: an environment has
+  `kind: recipe` (built by Anvil) or `kind: image` (from a registry). Builds
+  need the Docker CLI on the Anvil host. Images are tagged
+  `anvil-env/<name>:v<N>`, or pushed to `ANVIL_ENV_REGISTRY` when Docker
+  Sandboxes must pull from a registry. "Snapshot as-is" is not built; "Save
+  as environment" reads apt, npm and pip packages from the running sandbox
+  and opens the builder with them.
 
 Anvil today has four overlapping ideas: Main sandboxes, disposable sessions,
 automated tasks and schedules. They all come down to the same thing: a copy of

@@ -109,6 +109,7 @@ func (s *Server) proxyPreviewWithID(w http.ResponseWriter, r *http.Request, id s
 		writeError(w, http.StatusNotFound, "preview session not found")
 		return
 	}
+	s.touchSession(id)
 	sandboxPort, err := strconv.Atoi(port)
 	if err != nil || sandboxPort < 1 || sandboxPort > 65535 || !hasPublishedSandboxPort(session.Sandbox.PublishedPorts, sandboxPort) {
 		writeError(w, http.StatusNotFound, "preview port is not published for this session")

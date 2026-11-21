@@ -106,6 +106,9 @@ func (s *SQLite) migrate(ctx context.Context) error {
 		{name: "last_published_commit", def: "TEXT NOT NULL DEFAULT ''"},
 		{name: "template", def: "TEXT NOT NULL DEFAULT ''"},
 		{name: "owner_id", def: "TEXT NOT NULL DEFAULT ''"},
+		{name: "sleep_reason", def: "TEXT NOT NULL DEFAULT ''"},
+		{name: "keep_awake_until", def: "TEXT NOT NULL DEFAULT ''"},
+		{name: "threads_json", def: "TEXT NOT NULL DEFAULT ''"},
 	} {
 		if _, err := s.addColumnIfMissing(ctx, "sessions", column.name, column.def); err != nil {
 			return err
@@ -252,7 +255,7 @@ func (s *SQLite) addColumnIfMissing(ctx context.Context, table string, name stri
 }
 
 func (s *SQLite) LoadSessions(ctx context.Context) ([]*server.Session, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, owner_id, status, error, mode, agent, title, model, template, debug_enabled, ide_access_user, is_main, auto_start, repo, workspace_path, sandbox_name, ssh_host, attach_command, shell_command, web_url, open_code_session_id, published_ports, publish_branch, pull_request_url, last_published_commit, created_at, ended_at FROM sessions WHERE status != 'deleted' ORDER BY created_at`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, owner_id, sleep_reason, keep_awake_until, threads_json, status, error, mode, agent, title, model, template, debug_enabled, ide_access_user, is_main, auto_start, repo, workspace_path, sandbox_name, ssh_host, attach_command, shell_command, web_url, open_code_session_id, published_ports, publish_branch, pull_request_url, last_published_commit, created_at, ended_at FROM sessions WHERE status != 'deleted' ORDER BY created_at`)
 	if err != nil {
 		return nil, err
 	}
@@ -268,8 +271,19 @@ func (s *SQLite) LoadSessions(ctx context.Context) ([]*server.Session, error) {
 		var autoStart int
 		var createdAt string
 		var endedAt string
-		if err := rows.Scan(&session.ID, &session.OwnerID, &session.Status, &session.Error, &session.Mode, &session.Agent, &session.Title, &session.Model, &session.Template, &debugEnabled, &session.IDEAccessUser, &isMain, &autoStart, &session.RepositoryURL, &session.WorkspacePath, &sandbox.Name, &sandbox.SSHHost, &sandbox.AttachCommand, &sandbox.ShellCommand, &sandbox.WebURL, &sandbox.OpenCodeSessionID, &portsJSON, &session.PublishBranch, &session.PullRequestURL, &session.LastPublishedCommit, &createdAt, &endedAt); err != nil {
+		var keepAwake, threadsJSON string
+		if err := rows.Scan(&session.ID, &session.OwnerID, &session.SleepReason, &keepAwake, &threadsJSON, &session.Status, &session.Error, &session.Mode, &session.Agent, &session.Title, &session.Model, &session.Template, &debugEnabled, &session.IDEAccessUser, &isMain, &autoStart, &session.RepositoryURL, &session.WorkspacePath, &sandbox.Name, &sandbox.SSHHost, &sandbox.AttachCommand, &sandbox.ShellCommand, &sandbox.WebURL, &sandbox.OpenCodeSessionID, &portsJSON, &session.PublishBranch, &session.PullRequestURL, &session.LastPublishedCommit, &createdAt, &endedAt); err != nil {
 			return nil, err
+		}
+		if threadsJSON != "" {
+			if err := json.Unmarshal([]byte(threadsJSON), &session.Threads); err != nil {
+				return nil, fmt.Errorf("decode sessions of workspace %s: %w", session.ID, err)
+			}
+		}
+		if keepAwake != "" {
+			if parsed, err := parseTime(keepAwake); err == nil {
+				session.KeepAwakeUntil = parsed
+			}
 		}
 		session.DebugEnabled = debugEnabled != 0
 		session.IsMain = isMain != 0
@@ -424,10 +438,18 @@ func (s *SQLite) SaveSession(ctx context.Context, session *server.Session) error
 	if session.AutoStart {
 		autoStart = 1
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO sessions (id, owner_id, status, error, mode, agent, title, model, template, debug_enabled, ide_access_user, is_main, auto_start, repo, workspace_path, sandbox_name, ssh_host, attach_command, shell_command, web_url, open_code_session_id, published_ports, publish_branch, pull_request_url, last_published_commit, created_at, ended_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET owner_id=excluded.owner_id, status=excluded.status, error=excluded.error, mode=excluded.mode, agent=excluded.agent, title=excluded.title, model=excluded.model, template=excluded.template, debug_enabled=excluded.debug_enabled, ide_access_user=excluded.ide_access_user, is_main=excluded.is_main, auto_start=excluded.auto_start, repo=excluded.repo, workspace_path=excluded.workspace_path, sandbox_name=excluded.sandbox_name, ssh_host=excluded.ssh_host, attach_command=excluded.attach_command, shell_command=excluded.shell_command, web_url=excluded.web_url, open_code_session_id=excluded.open_code_session_id, published_ports=excluded.published_ports, publish_branch=excluded.publish_branch, pull_request_url=excluded.pull_request_url, last_published_commit=excluded.last_published_commit, created_at=excluded.created_at, ended_at=excluded.ended_at`,
-		session.ID, session.OwnerID, session.Status, session.Error, session.Mode, session.Agent, session.Title, session.Model, session.Template, debugEnabled, session.IDEAccessUser, isMain, autoStart, session.RepositoryURL, session.WorkspacePath, sandbox.Name, sandbox.SSHHost, sandbox.AttachCommand, sandbox.ShellCommand, sandbox.WebURL, sandbox.OpenCodeSessionID, string(portsJSON), session.PublishBranch, session.PullRequestURL, session.LastPublishedCommit, formatTime(session.CreatedAt), formatTime(session.EndedAt))
+	threadsJSON := ""
+	if len(session.Threads) > 0 {
+		encoded, err := json.Marshal(session.Threads)
+		if err != nil {
+			return err
+		}
+		threadsJSON = string(encoded)
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO sessions (id, owner_id, sleep_reason, keep_awake_until, threads_json, status, error, mode, agent, title, model, template, debug_enabled, ide_access_user, is_main, auto_start, repo, workspace_path, sandbox_name, ssh_host, attach_command, shell_command, web_url, open_code_session_id, published_ports, publish_branch, pull_request_url, last_published_commit, created_at, ended_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET owner_id=excluded.owner_id, sleep_reason=excluded.sleep_reason, keep_awake_until=excluded.keep_awake_until, threads_json=excluded.threads_json, status=excluded.status, error=excluded.error, mode=excluded.mode, agent=excluded.agent, title=excluded.title, model=excluded.model, template=excluded.template, debug_enabled=excluded.debug_enabled, ide_access_user=excluded.ide_access_user, is_main=excluded.is_main, auto_start=excluded.auto_start, repo=excluded.repo, workspace_path=excluded.workspace_path, sandbox_name=excluded.sandbox_name, ssh_host=excluded.ssh_host, attach_command=excluded.attach_command, shell_command=excluded.shell_command, web_url=excluded.web_url, open_code_session_id=excluded.open_code_session_id, published_ports=excluded.published_ports, publish_branch=excluded.publish_branch, pull_request_url=excluded.pull_request_url, last_published_commit=excluded.last_published_commit, created_at=excluded.created_at, ended_at=excluded.ended_at`,
+		session.ID, session.OwnerID, session.SleepReason, formatTime(session.KeepAwakeUntil), threadsJSON, session.Status, session.Error, session.Mode, session.Agent, session.Title, session.Model, session.Template, debugEnabled, session.IDEAccessUser, isMain, autoStart, session.RepositoryURL, session.WorkspacePath, sandbox.Name, sandbox.SSHHost, sandbox.AttachCommand, sandbox.ShellCommand, sandbox.WebURL, sandbox.OpenCodeSessionID, string(portsJSON), session.PublishBranch, session.PullRequestURL, session.LastPublishedCommit, formatTime(session.CreatedAt), formatTime(session.EndedAt))
 	if err != nil {
 		return fmt.Errorf("save session %s: %w", session.ID, err)
 	}
