@@ -110,7 +110,9 @@ function BuildLog({ envId, onDone }: { envId: string; onDone: () => void }) {
   </div>;
 }
 
-export function EnvironmentsPanel() {
+// EnvironmentsPanel lists environments with their builder. As a page (the
+// sidebar's Environments) it shows a card grid and opens the builder full width.
+export function EnvironmentsPanel({ page = false }: { page?: boolean }) {
   const [envs, setEnvs] = useState<WorkspaceTemplate[]>([]);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -145,6 +147,58 @@ export function EnvironmentsPanel() {
     try { await templatesRequest(`/workspace-templates/${env.id}`, { method: "DELETE" }); await load(); } catch (removeError) { setError(message(removeError)); }
   }
   const status = (env: WorkspaceTemplate) => env.kind !== "recipe" ? "Registry image" : env.buildStatus === "building" ? "Building…" : env.buildStatus === "failed" ? `Build failed${env.version ? ` · v${env.version} still usable` : ""}` : env.version ? `Ready · v${env.version}` : "Not built yet";
+  const statusClass = (env: WorkspaceTemplate) => env.kind !== "recipe" ? "image" : env.buildStatus === "building" ? "building" : env.buildStatus === "failed" ? "failed" : env.version ? "ready" : "draft";
+  const toolName = (id: string) => catalog?.tools.find((tool) => tool.id === id)?.name || id;
+  const editingEnv = envs.find((env) => env.id === editing);
+
+  if (page) {
+    const onSavedRecipe = async (saved: WorkspaceTemplate, build: boolean) => { setEditing(null); setPrefill(undefined); await load(); if (build) await startBuild(saved); else setNotice(`Saved “${saved.name}”.${saved.version ? " Build it to use the changes." : ""}`); };
+    return <section className="environments-page">
+      <div className="schedules-header">
+        <div><h1>{editing ? (editingEnv ? `Edit ${editingEnv.name}` : editing === "new-image" ? "Use a registry image" : "New environment") : "Environments"}</h1></div>
+        <div className="schedules-header-actions">
+          {editing ? <button type="button" onClick={() => { setEditing(null); setPrefill(undefined); }}>← All environments</button> : <>
+            <button type="button" onClick={() => setEditing("new-image")}>Use a registry image</button>
+            <button type="button" className="primary" onClick={() => setEditing("new-recipe")}>＋ New environment</button>
+          </>}
+        </div>
+      </div>
+      {notice && <p className="task-notice" role="status">{notice}</p>}
+      {error && <p className="inline-error" role="alert">{error}</p>}
+      {editing ? <div className="env-builder-page">
+        {editing === "new-recipe" ? (catalog ? <EnvironmentBuilder initial={prefill} catalog={catalog} onCancel={() => { setEditing(null); setPrefill(undefined); }} onSaved={onSavedRecipe} /> : <p className="system-note loading-note"><span className="loader small" /> Loading tools…</p>)
+          : editing === "new-image" ? <div className="settings-secret"><TemplateForm initial={emptyDraft} busy={false} onSave={(draft) => void saveImage(null, draft)} onCancel={() => setEditing(null)} /></div>
+          : editingEnv?.kind === "recipe" && catalog ? <EnvironmentBuilder key={editingEnv.id} env={editingEnv} catalog={catalog} onCancel={() => setEditing(null)} onSaved={onSavedRecipe} />
+          : editingEnv ? <div className="settings-secret"><TemplateForm initial={editingEnv} busy={false} onSave={(draft) => void saveImage(editingEnv.id, draft)} onCancel={() => setEditing(null)} /></div>
+          : null}
+      </div> : <>
+        <p className="system-note">Pick an agent and the tools a kind of work needs; Anvil builds the image on this host and adds the environment’s agent guide to the agent’s instructions. You can also save a running workspace as an environment from its header.</p>
+        <div className="env-grid">
+          {envs.map((env) => <article className={`env-card${showLog === env.id ? " with-log" : ""}`} key={env.id}>
+            <div className="env-card-head">
+              <span className={`connection-mark kind-${env.kind === "recipe" ? "git" : "env"}`} aria-hidden="true">{env.name.slice(0, 1).toUpperCase()}</span>
+              <div><strong>{env.name}</strong><small>{agentLabels[env.agent] || env.agent}</small></div>
+              <span className={`env-status ${statusClass(env)}`}>{status(env)}</span>
+            </div>
+            {env.description && <p className="env-card-description">{env.description}</p>}
+            {(env.recipe?.tools?.length || (env.installed && Object.keys(env.installed).length)) ? <div className="env-installed">
+              {env.installed && Object.keys(env.installed).length > 0
+                ? Object.entries(env.installed).map(([name, version]) => <code key={name}>{name} {version.replace(/^[^0-9v]*/, "").split(" ")[0]}</code>)
+                : env.recipe?.tools?.map((tool) => <code key={tool}>{toolName(tool)}</code>)}
+            </div> : env.image ? <code className="env-card-image">{env.image}</code> : null}
+            <div className="env-card-actions">
+              {env.kind === "recipe" && <button type="button" disabled={env.buildStatus === "building" || !catalog?.buildsEnabled} onClick={() => void startBuild(env)}>{env.version ? "Rebuild" : "Build"}</button>}
+              {env.kind === "recipe" && (env.buildStatus || env.version) ? <button type="button" onClick={() => setShowLog(showLog === env.id ? "" : env.id)}>{showLog === env.id ? "Hide log" : "Log"}</button> : null}
+              <button type="button" onClick={() => setEditing(env.id)}>Edit</button>
+              <button type="button" className="danger" onClick={() => void remove(env)}>Delete</button>
+            </div>
+            {showLog === env.id && <BuildLog envId={env.id} onDone={() => void load()} />}
+          </article>)}
+          <button type="button" className="env-card env-card-new" onClick={() => setEditing("new-recipe")}><span aria-hidden="true">＋</span><strong>New environment</strong><small>Choose an agent and tools; Anvil builds the image.</small></button>
+        </div>
+      </>}
+    </section>;
+  }
 
   return <section className="system-panel" aria-labelledby="environments-title">
     <div className="system-panel-heading"><h2 id="environments-title">Environments</h2><span>Prepared setups your workspaces start from</span></div>

@@ -179,7 +179,9 @@ type Session struct {
 	KeepAwakeUntil time.Time `json:"keepAwakeUntil,omitempty"`
 	// Computed for responses.
 	LastActivityAt time.Time `json:"lastActivityAt,omitempty"`
-	SleepsAt       time.Time `json:"sleepsAt,omitempty"`
+	// AgentState is the Main agent terminal's state: working, idle or not-started.
+	AgentState string    `json:"agentState,omitempty"`
+	SleepsAt   time.Time `json:"sleepsAt,omitempty"`
 }
 
 type Usage struct {

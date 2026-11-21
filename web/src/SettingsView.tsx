@@ -81,7 +81,7 @@ function SecretRow({ secret, onSaved, readOnly }: { secret: SecretStatus; onSave
   </div>;
 }
 
-export function SettingsView({ user, onSignOut }: { user?: User | null; onSignOut?: () => void }) {
+export function SettingsView({ user, onSignOut, onOpenEnvironments }: { user?: User | null; onSignOut?: () => void; onOpenEnvironments?: () => void }) {
   // With accounts on, server-wide keys and switches are for administrators.
   const canManageServer = !user || user.role === "admin";
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -174,7 +174,11 @@ export function SettingsView({ user, onSignOut }: { user?: User | null; onSignOu
       {settings?.sandboxError && <p className="inline-error" role="alert">{settings.sandboxError}</p>}
     </section>
 
-    <EnvironmentsPanel />
+    {onOpenEnvironments ? <section className="system-panel" aria-labelledby="environments-title">
+      <div className="system-panel-heading"><h2 id="environments-title">Environments</h2><span>Prepared setups your workspaces start from</span></div>
+      <p className="system-note">Environments have their own page now.</p>
+      <div className="env-actions"><button type="button" className="system-text-button" onClick={onOpenEnvironments}>Open Environments →</button></div>
+    </section> : <EnvironmentsPanel />}
 
     {user?.role === "admin" && <UsersPanel user={user} />}
     {user?.role === "admin" && <SignInProvidersPanel />}
