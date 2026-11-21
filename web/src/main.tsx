@@ -9,6 +9,7 @@ import { SystemView } from "./SystemView";
 import { SettingsView } from "./SettingsView";
 import { TasksView, type Task } from "./TasksView";
 import { AuthGate, type User } from "./Auth";
+import { SetupChecklist } from "./Onboarding";
 import { loadWorkspaceTemplates, startChoiceFor, type WorkspaceTemplate } from "./WorkspaceTemplates";
 import { memorableName, sessionDisplayName } from "./sessionNames";
 import "./styles.css";
@@ -80,6 +81,7 @@ type PublicConfig = {
   ideAccessUser?: string;
   ideAccessEnabled?: boolean;
   forgejoConfigured: boolean;
+  forgejoUrl?: string;
 };
 
 type RepositoryOption = {
@@ -1089,6 +1091,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
         </nav>
 
         <div className="sidebar-bottom">
+          {user && <SetupChecklist user={user} forgejoUrl={config?.forgejoUrl} onOpenSettings={() => { setView("settings"); setMobileSessionsOpen(false); }} />}
           <button className={`sidebar-nav-button${view === "system" ? " selected" : ""}`} type="button" onClick={() => { setView("system"); setMobileSessionsOpen(false); }}>
             <span aria-hidden="true">▥</span> System
           </button>

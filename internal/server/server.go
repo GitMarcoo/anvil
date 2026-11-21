@@ -277,6 +277,7 @@ type PublicConfig struct {
 	IDEAccessUser        string `json:"ideAccessUser,omitempty"`
 	IDEAccessEnabled     bool   `json:"ideAccessEnabled"`
 	ForgejoConfigured    bool   `json:"forgejoConfigured"`
+	ForgejoURL           string `json:"forgejoUrl,omitempty"`
 }
 
 type PublicRepository struct {
@@ -479,6 +480,7 @@ func (s *Server) getConfig(w http.ResponseWriter, r *http.Request) {
 		IDEAccessUser:        ideAccessUser,
 		IDEAccessEnabled:     ideAccessUser != "" && s.ideAccessManager != nil,
 		ForgejoConfigured:    os.Getenv("ANVIL_FORGEJO_URL") != "" && os.Getenv("ANVIL_FORGEJO_TOKEN") != "",
+		ForgejoURL:           strings.TrimSpace(os.Getenv("ANVIL_FORGEJO_URL")),
 	})
 }
 

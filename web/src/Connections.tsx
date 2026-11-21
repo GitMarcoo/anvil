@@ -7,7 +7,7 @@ type Connection = {
   username?: string; envName?: string; last4?: string; scope?: string[]; permissions?: GitPermissions; detail?: string;
   createdAt: string; lastUsedAt?: string; tokenExpiresAt?: string;
 };
-type ConnectionList = { connections: Connection[]; storageReady: boolean; storageError?: string; modelProviders: string[] };
+export type ConnectionList = { connections: Connection[]; storageReady: boolean; storageError?: string; modelProviders: string[] };
 type Discovered = { provider?: string; version?: string; tokenUrl?: string; scopes?: string; reachable: boolean; message?: string };
 type AuditEvent = { id: number; action: string; detail?: string; sessionId?: string; createdAt: string };
 
@@ -101,10 +101,10 @@ function ConnectionRow({ connection, onChanged, onError }: { connection: Connect
   </div>;
 }
 
-type AddKind = "" | "git" | "model" | "mcp" | "env";
+export type AddKind = "" | "git" | "model" | "mcp" | "env";
 
-function AddConnection({ kind, providers, onDone, onCancel }: { kind: Exclude<AddKind, "">; providers: string[]; onDone: (notice: string) => Promise<void>; onCancel: () => void }) {
-  const [form, setForm] = useState({ baseUrl: "", token: "", provider: kind === "model" ? "anthropic" : "", name: "", envName: "" });
+export function AddConnection({ kind, providers, onDone, onCancel, initialBaseUrl = "" }: { kind: Exclude<AddKind, "">; providers: string[]; onDone: (notice: string) => Promise<void>; onCancel: () => void; initialBaseUrl?: string }) {
+  const [form, setForm] = useState({ baseUrl: initialBaseUrl, token: "", provider: kind === "model" ? "anthropic" : "", name: "", envName: "" });
   const [discovered, setDiscovered] = useState<Discovered | null>(null);
   const [permissions, setPermissions] = useState<GitPermissions>({ push: true, mergeRequests: true, comments: true, merge: false, tags: false, protectedBranches: ["main", "master"] });
   const [busy, setBusy] = useState(false);

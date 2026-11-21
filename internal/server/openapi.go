@@ -154,7 +154,8 @@ const openAPISpec = `{
           "defaultWorkspaceRoot": {"type": "string"},
           "ideAccessUser": {"type": "string", "description": "Host user allowed to access an explicitly shared session workspace."},
           "ideAccessEnabled": {"type": "boolean", "description": "Whether authenticated per-session IDE access grants are configured."},
-          "forgejoConfigured": {"type": "boolean"}
+          "forgejoConfigured": {"type": "boolean"},
+          "forgejoUrl": {"type": "string", "description": "The server's Forgejo address, suggested when people connect their git host."}
         }
       }
     }
