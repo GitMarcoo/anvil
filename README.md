@@ -13,7 +13,7 @@ sudo ./install.sh --install-deps
 sudo -u anvil -H sbx login
 ```
 
-`--install-deps` installs git, Docker Engine and Docker Sandboxes (`sbx`) when they're missing. The installer creates the `anvil` account, `/etc/anvil/anvil.env`, the master key and both services, starts Anvil and prints the address and the first-admin setup code. Administrators get new releases from **Settings → Updates** (one click, or automatically every day); running a newer bundle's `install.sh` also upgrades. Either way Anvil rolls back if the new version fails its health check. Details, headless `sbx` sign-in and uninstalling: [packaging/INSTALL.md](packaging/INSTALL.md).
+`--install-deps` installs git, Docker Engine and Docker Sandboxes (`sbx`) when they're missing. The installer creates the `anvil` account, `/etc/anvil/anvil.env`, the master key and both services, starts Anvil and prints the address and the first-admin setup code. Administrators get new releases from **Settings → Updates** (one click, or automatically every day); running a newer bundle's `install.sh` also upgrades. Either way Anvil rolls back if the new version fails its health check. Step by step on a new VM (nested virtualization, HTTPS, backups): [docs/install-on-a-vm.md](docs/install-on-a-vm.md). Details, headless `sbx` sign-in and uninstalling: [packaging/INSTALL.md](packaging/INSTALL.md).
 
 **Making a release:** push a tag, for example `git tag v0.1.0 && git push origin v0.1.0`. CI builds `anvil-v0.1.0-linux-amd64.tar.gz`, `…-arm64.tar.gz` and a checksum file and attaches them to a Forgejo release. To build locally: `./scripts/build-release.sh v0.1.0` (output in `dist/`).
 

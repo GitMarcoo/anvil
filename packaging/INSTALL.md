@@ -3,6 +3,9 @@
 This bundle has everything Anvil needs: the `anvil` binary, the web UI, systemd
 units and an installer.
 
+Setting up a new VM from scratch (nested virtualization, HTTPS, backups)?
+Follow `docs/install-on-a-vm.md` in the Anvil repository.
+
 ## Requirements
 
 - 64-bit Linux with systemd. Ubuntu 24.04 or later is the tested path, because
