@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { authRequest } from "./Auth";
 
-type GitPermissions = { push: boolean; mergeRequests: boolean; comments: boolean; merge: boolean; tags: boolean; protectedBranches: string[] };
+type GitPermissions = { push: boolean; mergeRequests: boolean; comments: boolean; merge: boolean; tags: boolean; protectedBranches: string[] | null };
 type Connection = {
   id: string; kind: "model" | "git" | "mcp" | "env"; provider: string; name: string; baseUrl?: string; authType: string;
   username?: string; envName?: string; last4?: string; scope?: string[]; permissions?: GitPermissions; detail?: string;
@@ -41,7 +41,7 @@ function PermissionsEditor({ value, onChange }: { value: GitPermissions; onChang
     {toggle("comments", "Comment on merge requests and issues", "")}
     {toggle("merge", "Merge merge requests", "off by default")}
     {toggle("tags", "Push tags", "off by default")}
-    <label className="account-field">Never allow pushing to<input value={value.protectedBranches.join(", ")} onChange={(event) => onChange({ ...value, protectedBranches: event.target.value.split(",").map((item) => item.trim()).filter(Boolean) })} placeholder="main, master, release/*" /></label>
+    <label className="account-field">Never allow pushing to<input value={(value.protectedBranches ?? []).join(", ")} onChange={(event) => onChange({ ...value, protectedBranches: event.target.value.split(",").map((item) => item.trim()).filter(Boolean) })} placeholder="main, master, release/*" /></label>
   </div>;
 }
 
@@ -73,7 +73,7 @@ function ConnectionRow({ connection, onChanged, onError }: { connection: Connect
     connection.lastUsedAt && !connection.lastUsedAt.startsWith("0001") ? `used ${when(connection.lastUsedAt)}` : "not used yet"
   ].filter(Boolean).join(" · ");
   const rules = connection.kind === "git" && connection.permissions
-    ? [connection.permissions.push && "push branches", connection.permissions.mergeRequests && "open merge requests", connection.permissions.merge && "merge"].filter(Boolean).join(", ") + (connection.permissions.protectedBranches.length ? ` · never ${connection.permissions.protectedBranches.join(", ")}` : "")
+    ? [connection.permissions.push && "push branches", connection.permissions.mergeRequests && "open merge requests", connection.permissions.merge && "merge"].filter(Boolean).join(", ") + (connection.permissions.protectedBranches?.length ? ` · never ${connection.permissions.protectedBranches.join(", ")}` : "")
     : connection.kind === "env" ? "Set as an environment variable inside the sandbox" : connection.kind === "model" ? "Added to requests by the sandbox proxy; never inside the sandbox" : "Reached through Anvil; the token stays in Anvil";
 
   return <div className="settings-secret">

@@ -155,7 +155,8 @@ func normalizePermissions(p *GitPermissions) *GitPermissions {
 		return defaultGitPermissions()
 	}
 	out := *p
-	out.ProtectedBranches = nil
+	// Empty, not nil: an empty list means every branch may be pushed, and clients expect an array.
+	out.ProtectedBranches = []string{}
 	for _, branch := range p.ProtectedBranches {
 		branch = strings.TrimPrefix(strings.TrimSpace(branch), "refs/heads/")
 		if branch != "" && !slices.Contains(out.ProtectedBranches, branch) {

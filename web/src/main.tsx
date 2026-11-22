@@ -804,8 +804,11 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
           model: agent === "opencode" ? selectedModel : ""
         })
       });
+      // Show the new workspace right away instead of waiting for the list refresh.
+      setSessions((current) => current.some((session) => session.id === created.id) ? current : [created, ...current]);
       setActiveSessionId(created.id);
       setView("workspace");
+      setMobileSessionsOpen(false);
       // Not the Terminal tab: opening it starts a shell process in the sandbox.
       setWorkspaceTab(workspaceLayout === "split" ? "preview" : "agent");
       setMobileWorkspacePane("chat");

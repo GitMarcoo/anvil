@@ -93,7 +93,7 @@ kbd { margin-left: auto; padding: 3px 5px; border: 1px solid rgba(246, 223, 202,
 .icon-button { width: 31px; height: 31px; display: grid; place-items: center; padding: 0; border: 1px solid var(--line); border-radius: 7px; background: transparent; color: #848992; font-size: 16px; cursor: pointer; }
 .icon-button:hover { color: #f2b0a2; border-color: rgba(215, 121, 104, .28); }
 .forgejo-indicator { display: inline-flex; align-items: center; gap: 6px; margin-left: 6px; color: #989ca4; font-size: 12px; }
-.toast { z-index: 5; position: absolute; top: 72px; left: 50%; max-width: min(600px, calc(100vw - 30px)); transform: translateX(-50%); display: flex; align-items: center; gap: 16px; padding: 9px 12px; border: 1px solid rgba(237, 178, 127, .22); border-radius: 8px; background: #212225; color: #f5dac2; box-shadow: 0 12px 36px rgba(0, 0, 0, .32); font-size: 14px; }
+.toast { z-index: 40; position: fixed; right: 20px; bottom: 20px; max-width: min(440px, calc(100vw - 32px)); display: flex; align-items: center; gap: 16px; padding: 9px 12px; border: 1px solid rgba(237, 178, 127, .22); border-radius: 8px; background: #212225; color: #f5dac2; box-shadow: 0 12px 36px rgba(0, 0, 0, .32); font-size: 14px; }
 .toast button { padding: 0 3px; border: 0; background: transparent; color: #9a9ea6; font-size: 17px; cursor: pointer; }
 
 .workspace-area { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 13px 15px 0; }
@@ -1033,6 +1033,8 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
 
 .mobile-nav { display: none; }
 @media (max-width: 760px) {
+  /* Clear the bottom navigation bar. */
+  .toast { right: 16px; bottom: calc(74px + env(safe-area-inset-bottom)); }
   .mobile-nav.visible { flex: 0 0 auto; display: flex; height: calc(62px + env(safe-area-inset-bottom)); padding: 0 6px env(safe-area-inset-bottom); border-top: 1px solid #24272c; background: #131417; position: relative; z-index: 32; }
   .mobile-nav button { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; border: 0; background: transparent; color: #9ba1a8; font-size: 12px; cursor: pointer; }
   .mobile-nav button.active { color: #ecedee; font-weight: 600; }
