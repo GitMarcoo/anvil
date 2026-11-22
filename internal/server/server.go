@@ -69,6 +69,8 @@ type Server struct {
 	taskWebhookURL         string
 	taskWebhookSecret      string
 	logger                 *slog.Logger
+	version                string
+	updates                updateState
 	uiDir                  string
 	systemMu               sync.Mutex
 	diagnoseMu             sync.Mutex

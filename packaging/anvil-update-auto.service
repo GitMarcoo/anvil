@@ -1,0 +1,8 @@
+[Unit]
+Description=Install the latest Anvil release when automatic updates are on
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/anvil-update auto

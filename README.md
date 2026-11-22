@@ -2,6 +2,21 @@
 
 Anvil runs coding agents against Git repositories in isolated Docker Sandboxes. It clones a repository, creates an `agent/<task-id>` branch, runs agents through the `sbx` CLI, reports changes, and can validate, commit, push, and create a Forgejo pull request.
 
+## Install on your own machine
+
+Each release has a bundle per architecture with everything Anvil needs: the binary, the web UI, systemd units and an installer. On a 64-bit Linux machine or VM with KVM (Ubuntu 24.04 or later is the tested path):
+
+```bash
+tar -xzf anvil-<version>-linux-amd64.tar.gz
+cd anvil-<version>-linux-amd64
+sudo ./install.sh --install-deps
+sudo -u anvil -H sbx login
+```
+
+`--install-deps` installs git, Docker Engine and Docker Sandboxes (`sbx`) when they're missing. The installer creates the `anvil` account, `/etc/anvil/anvil.env`, the master key and both services, starts Anvil and prints the address and the first-admin setup code. Administrators get new releases from **Settings → Updates** (one click, or automatically every day); running a newer bundle's `install.sh` also upgrades. Either way Anvil rolls back if the new version fails its health check. Details, headless `sbx` sign-in and uninstalling: [packaging/INSTALL.md](packaging/INSTALL.md).
+
+**Making a release:** push a tag, for example `git tag v0.1.0 && git push origin v0.1.0`. CI builds `anvil-v0.1.0-linux-amd64.tar.gz`, `…-arm64.tar.gz` and a checksum file and attaches them to a Forgejo release. To build locally: `./scripts/build-release.sh v0.1.0` (output in `dist/`).
+
 ## Accounts
 
 Anvil has its own user accounts, stored in its SQLite database. Each person only sees their own sessions, tasks, schedules and workspace templates; administrators manage users and invites but cannot open other people's work. See [docs/accounts-and-connections.md](docs/accounts-and-connections.md) for the design and what comes next.
@@ -238,7 +253,7 @@ Configuration precedence is CLI flags, then environment variables, then defaults
 - `ANVIL_PUBLIC_URL`: the address browsers use to reach Anvil, for sign-in callbacks behind a reverse proxy.
 - `ANVIL_SANDBOX_URL`: the address sandboxes use to reach Anvil. Default `http://host.docker.internal:<port>`.
 - `ANVIL_IDLE_TIMEOUT`: how long a sandbox may sit unused before it sleeps, such as `30m` (default) or `2h`; `off` turns sleep off.
-- `ANVIL_ENV_REGISTRY`: registry prefix to push built environment images to (for example `registry.example.com/anvil`), when Docker Sandboxes can't start images built locally.
+- `ANVIL_ENV_REGISTRY`: registry prefix to push built environment images to (for example `registry.example.com/anvil`). Without it, Anvil loads each built image into Docker Sandboxes' own image store with `sbx template load`. Building needs the `anvil` account in the `docker` group.
 - `ANVIL_CACHE_DIR`: where Anvil keeps its host-wide code-server copy for the VS Code editor. Defaults to the service user's cache directory.
 - `ANVIL_DB_PATH`: SQLite database path for persistent Anvil state.
 - `ANVIL_AUTHOR_NAME`: default commit author name.

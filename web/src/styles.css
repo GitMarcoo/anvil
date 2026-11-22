@@ -580,7 +580,7 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
   .inspector-content { inset: 0; }
   .mobile-session-toggle, .mobile-topbar-toggle, .mobile-branch-toggle { display: inline-flex; align-items: center; justify-content: center; }
   .mobile-session-toggle { position: absolute; z-index: 1; top: 12px; right: 116px; min-height: 34px; padding: 0 9px; border: 1px solid var(--line-strong); border-radius: 7px; background: rgba(255, 255, 255, .025); color: #bcbec3; font-size: 13px; }
-  .mobile-sessions-collapsed .session-search, .mobile-sessions-collapsed .sidebar-label, .mobile-sessions-collapsed .session-list, .mobile-sessions-collapsed .sidebar-bottom { display: none; }
+  .mobile-sessions-collapsed .session-search, .mobile-sessions-collapsed .sidebar-label, .mobile-sessions-collapsed .session-list, .mobile-sessions-collapsed .sidebar-bottom, .mobile-sessions-collapsed .sidebar-update { display: none; }
   .mobile-sessions-collapsed.sidebar { padding-bottom: 8px; }
   /* Above the panels so the actions menu covers terminal controls. */
   .topbar { position: relative; z-index: 6; overflow: visible; }
@@ -1211,6 +1211,8 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
    the compact header, chips and bottom bar. */
 .sidebar-nav, .sidebar-capacity, .ws-hint, .workspace-list-add { display: none; }
 .workspace-list-label { gap: 8px; }
+.sidebar-update { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; padding: 8px 10px; border: 1px solid rgba(242, 153, 74, .35); border-radius: 8px; background: #2e2010; color: #ffc08a; font-size: 13px; text-align: left; cursor: pointer; }
+.sidebar-update:hover { border-color: var(--accent); }
 .workspace-list-count { margin-left: auto; }
 @media (max-width: 1050px) {
   .sidebar > .sidebar-user { display: none; }

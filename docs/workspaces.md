@@ -36,8 +36,8 @@ desktop layout is a handoff in [design/desktop-layout.md](design/desktop-layout.
 - **Environments** extend workspace templates: an environment has
   `kind: recipe` (built by Anvil) or `kind: image` (from a registry). Builds
   need the Docker CLI on the Anvil host. Images are tagged
-  `anvil-env/<name>:v<N>`, or pushed to `ANVIL_ENV_REGISTRY` when Docker
-  Sandboxes must pull from a registry. "Snapshot as-is" is not built; "Save
+  `anvil-env/<name>:v<N>` and loaded into Docker Sandboxes with
+  `sbx template load`, or pushed to `ANVIL_ENV_REGISTRY` instead. "Snapshot as-is" is not built; "Save
   as environment" reads apt, npm and pip packages from the running sandbox
   and opens the builder with them.
 
@@ -379,9 +379,9 @@ POST           /schedules/{id}/run-now
   archived? Proposal: 7 days.
 - Do we need a limit on how many sandboxes run at once, queueing runs beyond
   it? Proposal: yes, default 4, shown in System.
-- Can Docker Sandboxes start from an image that was built locally on the
-  Anvil host, or does it have to be pushed to a registry first? If it does,
-  Anvil needs a small local registry. This needs checking before building
-  environments.
+- ~~Can Docker Sandboxes start from an image that was built locally on the
+  Anvil host?~~ Not directly: its daemon keeps its own image store. Anvil
+  saves each built image with `docker image save` and imports it with
+  `sbx template load`, so no registry is needed.
 - Is snapshotting supported (`sbx` saving a sandbox as an image, or
   `docker commit` on its container)? If not, ship "Capture as a recipe" only.

@@ -8,3 +8,4 @@
 # Frontend outputs
 web/node_modules/
 web/dist/
+/dist/

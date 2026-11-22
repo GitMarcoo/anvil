@@ -16,6 +16,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// version is set at build time: go build -ldflags "-X main.version=v1.2.3".
+var version = "dev"
+
 func main() {
 	if err := newRootCommand().Execute(); err != nil {
 		os.Exit(1)
@@ -24,8 +27,9 @@ func main() {
 
 func newRootCommand() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "anvil",
-		Short: "Run coding agents against Git repositories in isolated sandboxes",
+		Use:     "anvil",
+		Short:   "Run coding agents against Git repositories in isolated sandboxes",
+		Version: version,
 	}
 	cmd.AddCommand(newRunCommand(), newServeCommand(), newUserCommand())
 	return cmd
@@ -51,6 +55,7 @@ func newServeCommand() *cobra.Command {
 			defer sessionStore.Close()
 			srv := server.NewWithSessionPublisher(executeRun, createSession, removeSession, publishSession, logger)
 			srv.SetGitClient(gitpkg.NewClient())
+			srv.SetVersion(version)
 			srv.SetSessionRestarter(func(ctx context.Context, session *server.Session, logger *slog.Logger) {
 				if session.Mode == "terminal" {
 					restoreTerminalSession(ctx, srv, session, logger)

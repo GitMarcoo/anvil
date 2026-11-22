@@ -1,0 +1,23 @@
+[Unit]
+Description=Anvil coding agent server
+Documentation=https://git.example.com/marco/Anvil
+After=network-online.target docker.service anvil-sbx-daemon.service
+Wants=network-online.target anvil-sbx-daemon.service
+
+[Service]
+Type=simple
+User=anvil
+Group=anvil
+# sbx keeps its state and login under the service user's home.
+Environment=HOME=/var/lib/anvil
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+EnvironmentFile=-/etc/anvil/anvil.env
+WorkingDirectory=/var/lib/anvil
+# A flag, because an ANVIL_UI_DIR in anvil.env would override Environment= and
+# keep serving a UI that doesn't match the binary.
+ExecStart=/opt/anvil/current/anvil serve --ui-dir /opt/anvil/current/ui
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

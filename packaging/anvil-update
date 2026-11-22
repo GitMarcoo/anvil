@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# Installs Anvil releases. Runs as root, started by systemd:
+#   anvil-update.path   when Anvil (an administrator in the dashboard) writes a request
+#   anvil-update.timer  daily, installing the latest release if ANVIL_AUTO_UPDATE=true
+# Or by hand:
+#   sudo anvil-update check            show the installed and latest versions
+#   sudo anvil-update apply [vX.Y.Z]   install a release (default: the latest)
+#
+# Releases come only from ANVIL_UPDATE_REPO in /etc/anvil/update.conf, which
+# Anvil can't change; the request only picks a version or the auto setting.
+set -euo pipefail
+
+readonly conf=/etc/anvil/update.conf
+readonly request=/var/lib/anvil/update/request
+readonly state=/var/lib/anvil-update
+readonly tag_pattern='^v[0-9]+\.[0-9]+\.[0-9]+([.+-][0-9A-Za-z.-]+)?$'
+
+[[ "$(id -u)" -eq 0 ]] || { echo "run as root" >&2; exit 1; }
+[[ -f "$conf" ]] || { echo "missing $conf; install Anvil with install.sh" >&2; exit 1; }
+ANVIL_UPDATE_REPO="$(sed -n 's/^ANVIL_UPDATE_REPO=//p' "$conf" | tail -1)"
+ANVIL_AUTO_UPDATE="$(sed -n 's/^ANVIL_AUTO_UPDATE=//p' "$conf" | tail -1)"
+repo="${ANVIL_UPDATE_REPO%/}"
+[[ "$repo" =~ ^https?://[^/]+/.+/[^/]+$ ]] || { echo "ANVIL_UPDATE_REPO in $conf must be a repository URL" >&2; exit 1; }
+# https://host[/prefix]/owner/name → https://host[/prefix]/api/v1/repos/owner/name
+name="${repo##*/}"; rest="${repo%/*}"; owner="${rest##*/}"; base="${rest%/*}"
+api="$base/api/v1/repos/$owner/$name"
+
+install -d -m 0755 "$state"
+exec 9>/run/lock/anvil-update.lock
+flock -n 9 || { echo "another update is running" >&2; exit 1; }
+
+json_string() { local s="${1//\\/\\\\}"; s="${s//\"/\\\"}"; printf '"%s"' "${s//$'\n'/ }"; }
+status() {
+  printf '{"state":%s,"version":%s,"message":%s,"at":"%s"}\n' "$(json_string "$1")" "$(json_string "$2")" "$(json_string "$3")" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$state/status.json.tmp"
+  mv -f "$state/status.json.tmp" "$state/status.json"
+}
+
+installed_version() { cat /opt/anvil/current/VERSION 2>/dev/null || echo unknown; }
+
+latest_tag() {
+  local json
+  json="$(curl -fsSL --max-time 30 "$api/releases/latest")" || return 1
+  [[ "$json" =~ \"tag_name\":\"([^\"]*)\" ]] || return 1
+  printf '%s\n' "${BASH_REMATCH[1]}"
+}
+
+apply() {
+  local version="${1:-latest}"
+  if [[ "$version" == latest ]]; then
+    version="$(latest_tag)" || { status failed "" "Could not read the latest release from $repo"; return 1; }
+  fi
+  [[ "$version" =~ $tag_pattern ]] || { status failed "" "Not a release tag: $version"; return 1; }
+  local current; current="$(installed_version)"
+  if [[ "$version" == "$current" ]]; then
+    status up-to-date "$version" "Anvil $version is already installed."
+    echo "Anvil $version is already installed."
+    return 0
+  fi
+
+  local arch
+  case "$(uname -m)" in x86_64|amd64) arch=amd64 ;; aarch64|arm64) arch=arm64 ;; *) arch="$(uname -m)" ;; esac
+  local bundle="anvil-$version-linux-$arch" sums="anvil-$version-SHA256SUMS"
+  local tmp; tmp="$(mktemp -d /var/tmp/anvil-update.XXXXXX)"
+  trap 'rm -rf -- "$tmp"' RETURN
+
+  status downloading "$version" "Downloading Anvil $version"
+  echo "Downloading $bundle"
+  if ! curl -fsSL --max-time 600 -o "$tmp/$bundle.tar.gz" "$repo/releases/download/$version/$bundle.tar.gz" \
+    || ! curl -fsSL --max-time 60 -o "$tmp/$sums" "$repo/releases/download/$version/$sums"; then
+    status failed "$version" "Could not download $bundle.tar.gz from $repo"
+    return 1
+  fi
+  if ! (cd "$tmp" && grep "  $bundle.tar.gz\$" "$sums" | sha256sum --check --status); then
+    status failed "$version" "The checksum of $bundle.tar.gz doesn't match; nothing was changed."
+    return 1
+  fi
+  local listing
+  listing="$(tar -tzf "$tmp/$bundle.tar.gz")" || { status failed "$version" "$bundle.tar.gz is not a valid archive"; return 1; }
+  if grep -v "^$bundle/" <<<"$listing" >/dev/null; then
+    status failed "$version" "Unexpected files in $bundle.tar.gz; nothing was changed."
+    return 1
+  fi
+  tar -xzf "$tmp/$bundle.tar.gz" -C "$tmp" --no-same-owner
+
+  status installing "$version" "Installing Anvil $version; Anvil restarts"
+  if "$tmp/$bundle/install.sh" > "$state/update.log" 2>&1; then
+    status succeeded "$version" "Updated from $current to $version."
+    echo "Updated Anvil from $current to $version."
+  else
+    status failed "$version" "Installing $version failed; Anvil stays on $(installed_version). See $state/update.log"
+    cat "$state/update.log" >&2
+    return 1
+  fi
+}
+
+set_auto() {
+  sed -i "s/^ANVIL_AUTO_UPDATE=.*/ANVIL_AUTO_UPDATE=$1/" "$conf"
+  grep -q '^ANVIL_AUTO_UPDATE=' "$conf" || echo "ANVIL_AUTO_UPDATE=$1" >> "$conf"
+  status "auto-$([[ $1 == true ]] && echo on || echo off)" "$(installed_version)" "Automatic updates turned $([[ $1 == true ]] && echo on || echo off)."
+}
+
+case "${1:-}" in
+  check)
+    echo "installed: $(installed_version)"
+    echo "latest:    $(latest_tag || echo unavailable)"
+    echo "automatic updates: ${ANVIL_AUTO_UPDATE:-false}"
+    ;;
+  apply) apply "${2:-latest}" ;;
+  auto)
+    if [[ "${ANVIL_AUTO_UPDATE:-false}" == true ]]; then apply latest; fi
+    ;;
+  request)
+    # The request file is written by the anvil account: read one short line,
+    # accept only the known forms and never echo what it contained.
+    [[ -f "$request" && ! -L "$request" ]] || exit 0
+    line=""
+    IFS= read -r -n 64 line < "$request" || true
+    rm -f -- "$request"
+    case "$line" in
+      "update latest") apply latest ;;
+      "update "*) [[ "${line#update }" =~ $tag_pattern ]] && apply "${line#update }" || status failed "" "Ignored an invalid update request." ;;
+      "auto on") set_auto true ;;
+      "auto off") set_auto false ;;
+      *) status failed "" "Ignored an invalid update request." ;;
+    esac
+    ;;
+  *)
+    sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+    exit 2
+    ;;
+esac

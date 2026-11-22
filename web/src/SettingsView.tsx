@@ -3,6 +3,7 @@ import { EnvironmentsPanel } from "./Environments";
 import { AccountPanel, UsersPanel } from "./AccountSettings";
 import { ConnectionsPanel, SignInProvidersPanel } from "./Connections";
 import type { User } from "./Auth";
+import { UpdatesPanel } from "./UpdatesPanel";
 
 type SecretStatus = { service: string; label: string; configured: boolean; source?: "sandbox" | "environment" };
 type Settings = {
@@ -182,6 +183,7 @@ export function SettingsView({ user, onSignOut, onOpenEnvironments }: { user?: U
 
     {user?.role === "admin" && <UsersPanel user={user} />}
     {user?.role === "admin" && <SignInProvidersPanel />}
+    {canManageServer && <UpdatesPanel />}
 
     <section className="system-panel" aria-labelledby="mcp-title">
       <div className="system-panel-heading"><h2 id="mcp-title">Use Anvil from Claude Code</h2></div>

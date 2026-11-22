@@ -7,6 +7,7 @@ import { groupModelOptions, type ModelOption } from "./modelOptions";
 import { OpenCodeChat } from "./OpenCodeChat";
 import { SystemView } from "./SystemView";
 import { SettingsView } from "./SettingsView";
+import { updateRequest } from "./UpdatesPanel";
 import { TasksView, type Task } from "./TasksView";
 import { AuthGate, type User } from "./Auth";
 import { SetupChecklist } from "./Onboarding";
@@ -380,6 +381,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
     }
   });
   const [showNewSession, setShowNewSession] = useState(false);
+  const [updateAvailable, setUpdateAvailable] = useState("");
   const [ideDialogSessionId, setIdeDialogSessionId] = useState<string | null>(null);
   const [ideHost, setIDEHost] = useState(() => window.localStorage.getItem("anvil.ideHost") || window.location.hostname);
   const [ideAccessBusy, setIDEAccessBusy] = useState(false);
@@ -438,6 +440,14 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
   useEffect(() => {
     if (!model && config?.defaultModel) setModel(config.defaultModel);
   }, [config?.defaultModel, model]);
+
+  // Administrators see a new release in the sidebar. Anvil caches the check for hours,
+  // so asking again after leaving Settings (where it can be installed) is cheap.
+  const canManageServer = !user || user.role === "admin";
+  useEffect(() => {
+    if (!canManageServer) return;
+    updateRequest("/system/update").then((info) => setUpdateAvailable(info.configured && info.available && info.latest ? info.latest.tag : "")).catch(() => setUpdateAvailable(""));
+  }, [canManageServer, view === "settings"]);
 
   useEffect(() => {
     if (!showNewSession) return;
@@ -1229,6 +1239,8 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
           {sidebarSessions.map((session) => renderSessionRow(session))}
           {sidebarSessions.length === 0 && <p className="sidebar-empty">{!sessionsLoaded ? "Loading workspaces…" : normalizedSessionSearch ? "No workspace matches." : "No workspaces yet."}</p>}
         </nav>
+
+        {updateAvailable && <button className="sidebar-update" type="button" onClick={() => openView("settings")}><span aria-hidden="true">↑</span> Anvil {updateAvailable} is available</button>}
 
         <div className="sidebar-capacity">
           <div><span>Sandboxes running</span><strong>{runningCount} <small>of {sessions.length}</small></strong></div>

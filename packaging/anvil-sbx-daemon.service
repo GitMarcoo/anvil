@@ -1,0 +1,17 @@
+[Unit]
+Description=Docker Sandboxes daemon for Anvil
+After=network-online.target docker.service containerd.service
+Wants=network-online.target
+
+# Its own service, so restarting or upgrading Anvil doesn't stop running sandboxes.
+[Service]
+Type=simple
+User=anvil
+Group=anvil
+Environment=HOME=/var/lib/anvil
+ExecStart=@SBX@ daemon start
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

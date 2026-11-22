@@ -1,0 +1,9 @@
+[Unit]
+Description=Install Anvil updates requested from the dashboard
+
+[Path]
+PathExists=/var/lib/anvil/update/request
+Unit=anvil-update.service
+
+[Install]
+WantedBy=multi-user.target
