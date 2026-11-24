@@ -250,8 +250,28 @@ if (( start )); then
     die "upgrade failed; see: sudo journalctl -u anvil -n 50"
   fi
   (( healthy )) || die "Anvil did not start; see: sudo journalctl -u anvil -n 50"
+fi
+
+# sbx calls get no terminal and a time limit: an sbx that isn't signed in to
+# Docker waits for a login nobody can see, which used to hang the installer.
+sbx_quiet() { local secs="$1"; shift; as_anvil timeout "$secs" "$sbx_bin" "$@" </dev/null; }
+say "Checking the sbx sign-in"
+sbx_signed_in=0
+if sbx_out="$(sbx_quiet 90 ls --json 2>&1)" && ! grep -qi "not authenticated" <<<"$sbx_out"; then
+  sbx_signed_in=1
+fi
+if (( start && sbx_signed_in )); then
   # Sandboxes call Anvil for git pushes and its MCP tools.
-  as_anvil "$sbx_bin" policy allow network "localhost:$port" >/dev/null 2>&1 || true
+  say "Allowing sandboxes to reach Anvil"
+  if ! policy_out="$(sbx_quiet 90 policy allow network "localhost:$port" 2>&1)"; then
+    # A fresh sbx has no global network policy yet and refuses rules until it has one.
+    if grep -qi "not been initialized" <<<"$policy_out"; then
+      say "Setting the sbx network policy to balanced"
+      sbx_quiet 90 policy init balanced >/dev/null 2>&1 || true
+      policy_out="$(sbx_quiet 90 policy allow network "localhost:$port" 2>&1)" && policy_out=""
+    fi
+    [[ -z "$policy_out" ]] || warn "could not set the sbx network policy ($policy_out); run: sudo -u anvil -H sbx policy init balanced && sudo -u anvil -H sbx policy allow network localhost:$port"
+  fi
 fi
 
 # --- Next steps -------------------------------------------------------------
@@ -267,12 +287,13 @@ fi
 if [[ -n "${created_key:-}" ]]; then
   echo "    Back up /etc/anvil/master.key with your database backups (/var/lib/anvil/anvil.db)."
 fi
-if as_anvil "$sbx_bin" ls --json 2>&1 | grep -i "not authenticated" >/dev/null; then
+if (( ! sbx_signed_in )); then
   echo
   echo "    sbx is not signed in to Docker yet. Sign in as the anvil account:"
   echo "      sudo -u anvil -H sbx login"
   echo "    or, without a browser, with a Docker personal access token:"
   echo "      echo \"\$DOCKER_PAT\" | sudo -u anvil -H sbx login --username <docker-id> --password-stdin"
-  echo "    then: sudo -u anvil -H sbx policy allow network localhost:$port"
+  echo "    then: sudo -u anvil -H sbx policy init balanced"
+  echo "    and:  sudo -u anvil -H sbx policy allow network localhost:$port"
 fi
 echo "    Settings: /etc/anvil/anvil.env  ·  Logs: sudo journalctl -u anvil -f"

@@ -104,11 +104,17 @@ https://app.docker.com/settings/personal-access-tokens, then:
 ```bash
 read -rs DOCKER_PAT                 # paste the token, then Enter
 echo "$DOCKER_PAT" | sudo -u anvil -H sbx login --username <your-docker-id> --password-stdin
+```
+
+Then, however you signed in, let sandboxes reach Anvil. Agents need this to
+push and to use Anvil's tools. Use your port if you chose another one:
+
+```bash
+sudo -u anvil -H sbx policy init balanced     # first time only: picks the base network policy
 sudo -u anvil -H sbx policy allow network localhost:8080
 ```
 
-The last line lets sandboxes reach Anvil, which agents use to push and for
-Anvil's tools. Use your port if you chose another one.
+The installer does both for you if `sbx` was already signed in when it ran.
 
 ## 6. Create the first administrator
 

@@ -51,10 +51,17 @@ from https://app.docker.com/settings/personal-access-tokens):
 
 ```bash
 echo "$DOCKER_PAT" | sudo -u anvil -H sbx login --username <docker-id> --password-stdin
+```
+
+Then, however you signed in, let sandboxes reach Anvil (agents need this to
+push and to use Anvil's tools; use your port if you chose another one):
+
+```bash
+sudo -u anvil -H sbx policy init balanced     # first time only: picks the base network policy
 sudo -u anvil -H sbx policy allow network localhost:8080
 ```
 
-Or let the installer do it: `DOCKER_PAT=… sudo -E ./install.sh --docker-user <docker-id>`.
+Or let the installer do all of this: `DOCKER_PAT=… sudo -E ./install.sh --docker-user <docker-id>`.
 
 ## First sign-in
 
