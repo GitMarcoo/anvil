@@ -30,6 +30,7 @@ type RepositoryInfo struct {
 	FullName string
 	CloneURL string
 	SSHURL   string
+	HTTPSURL string
 	HTMLURL  string
 }
 

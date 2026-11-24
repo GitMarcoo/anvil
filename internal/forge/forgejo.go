@@ -61,7 +61,7 @@ func (c *ForgejoClient) ListRepositories(ctx context.Context) ([]RepositoryInfo,
 		if repo.FullName == "" || cloneURL == "" {
 			continue
 		}
-		repos = append(repos, RepositoryInfo{FullName: repo.FullName, CloneURL: cloneURL, SSHURL: repo.SSHURL, HTMLURL: repo.HTMLURL})
+		repos = append(repos, RepositoryInfo{FullName: repo.FullName, CloneURL: cloneURL, SSHURL: repo.SSHURL, HTTPSURL: repo.CloneURL, HTMLURL: repo.HTMLURL})
 	}
 	return repos, nil
 }

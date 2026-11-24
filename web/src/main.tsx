@@ -591,9 +591,12 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
     return () => sources.forEach((source) => source.close());
   }, [activeTaskIDs]);
 
+  // Repositories come from each user's git connections (Forgejo, Gitea, GitHub,
+  // GitLab) as well as the server's own Forgejo, so load them either way.
+  const configLoaded = Boolean(config);
   useEffect(() => {
-    if (config?.forgejoConfigured) void refreshRepositories();
-  }, [config?.forgejoConfigured]);
+    if (configLoaded) void refreshRepositories();
+  }, [configLoaded]);
 
   useEffect(() => {
     if (!activeSession || activeSession.status !== "running") {
@@ -650,11 +653,16 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
       setBranchError("");
       return;
     }
+    // The server only answers once the workspace is ready (see canPublishSession);
+    // asking while it is still starting leaves a stale "workspace is not available".
+    if (!["running", "stopped", "stale"].includes(activeSession.status)) return;
     if (!pageVisible) return;
     let cancelled = false;
     const loadBranches = () => {
       void request<GitBranchState>(`/sessions/${sessionId}/branches`).then((state) => {
-        if (!cancelled) setBranchState(state);
+        if (cancelled) return;
+        setBranchState(state);
+        setBranchError("");
       }).catch((error) => {
         if (!cancelled) setBranchError(error instanceof Error ? error.message : String(error));
       });
@@ -662,7 +670,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
     loadBranches();
     const timer = window.setInterval(loadBranches, 30000);
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [activeSession?.id, activeSession?.workspacePath, pageVisible]);
+  }, [activeSession?.id, activeSession?.workspacePath, activeSession?.status, pageVisible]);
 
   useEffect(() => {
     const sessionId = activeSession?.id;
@@ -788,11 +796,13 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
     }
   }
 
-  async function refreshRepositories() {
+  async function refreshRepositories(keepSelection = false) {
     try {
       const repoData = await request<{ repositories: RepositoryOption[] }>("/repositories");
       setRepositories(repoData.repositories);
-      setRepo((current) => repoData.repositories.some((repository) => repository.cloneUrl === current) ? current : repoData.repositories[0]?.cloneUrl || current);
+      const first = repoData.repositories[0]?.cloneUrl;
+      if (keepSelection) setRepo((current) => current || first || current);
+      else setRepo((current) => repoData.repositories.some((repository) => repository.cloneUrl === current) ? current : first || current);
     } catch (error) {
       setMessage(error instanceof Error ? `Load repositories failed: ${error.message}` : `Load repositories failed: ${String(error)}`);
     }
@@ -805,6 +815,8 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
     setCreateAsMain(options.isMain ?? true);
     setShowNewSession(true);
     setMessage("");
+    // Picks up git hosts connected since the page loaded.
+    void refreshRepositories(true);
   }
 
   function openTaskFromMain() {

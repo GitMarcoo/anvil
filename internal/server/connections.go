@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"anvil/internal/forge"
@@ -98,7 +99,20 @@ type connectionState struct {
 	box        *secretbox.Box
 	boxError   string
 	httpClient *http.Client
+
+	// sshHosts remembers which other host names (usually the SSH name, such
+	// as git.example.com next to forgejo.example.com) a git connection serves.
+	sshHostsMu sync.Mutex
+	sshHosts   map[string]sshHostCheck
 }
+
+type sshHostCheck struct {
+	serves    bool
+	checkedAt time.Time
+}
+
+// sshHostRecheck is how long a "not served here" answer is trusted.
+const sshHostRecheck = 10 * time.Minute
 
 // SetConnectionStore enables Keys & connections. box may be nil when the
 // master key is missing or storing credentials is turned off; boxError then
@@ -672,22 +686,100 @@ func (s *Server) gitConnectionFor(ctx context.Context, ownerID, sessionID, repoU
 			return connection, nil
 		}
 	}
+	// No connection has this host name. Forgejo, Gitea and GitLab often serve
+	// SSH under another name (git.example.com next to forgejo.example.com),
+	// so ask each connected host whether this repository's SSH address is its own.
+	for _, connection := range connections {
+		if connection.Kind == ConnectionGit && connection.inScope(sessionID) && s.servesSSHHost(ctx, connection, repoURL) {
+			return connection, nil
+		}
+	}
 	return nil, nil
 }
 
+// servesSSHHost reports whether connection's host gives repoURL's host name as
+// the SSH address of that repository. Answers are cached per connection and host.
+func (s *Server) servesSSHHost(ctx context.Context, connection *Connection, repoURL string) bool {
+	host, repoPath := repoLocation(repoURL)
+	repoPath = strings.TrimSuffix(repoPath, ".git")
+	if host == "" || repoPath == "" || !strings.Contains(repoPath, "/") {
+		return false
+	}
+	var endpoint string
+	switch connection.Provider {
+	case "forgejo", "gitea":
+		owner, name, _ := strings.Cut(repoPath, "/")
+		if strings.Contains(name, "/") {
+			return false
+		}
+		endpoint = gitAPIBase(connection.Provider, connection.BaseURL) + "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name)
+	case "gitlab":
+		endpoint = gitAPIBase(connection.Provider, connection.BaseURL) + "/projects/" + url.PathEscape(repoPath)
+	default:
+		return false
+	}
+	state := s.connections
+	key := connection.ID + "\x00" + host
+	state.sshHostsMu.Lock()
+	check, known := state.sshHosts[key]
+	state.sshHostsMu.Unlock()
+	if known && (check.serves || time.Since(check.checkedAt) < sshHostRecheck) {
+		return check.serves
+	}
+	token, err := s.connectionSecret(ctx, connection)
+	if err != nil {
+		return false
+	}
+	var repo struct {
+		SSHURL       string `json:"ssh_url"`
+		SSHURLToRepo string `json:"ssh_url_to_repo"`
+	}
+	status, err := s.getJSON(ctx, endpoint, gitAPIHeader(connection.Provider, token), &repo)
+	if err != nil {
+		return false // unreachable: ask again next time
+	}
+	sshURL := repo.SSHURL
+	if sshURL == "" {
+		sshURL = repo.SSHURLToRepo
+	}
+	sshHost, _ := repoLocation(sshURL)
+	serves := status == http.StatusOK && sshHost == host
+	state.sshHostsMu.Lock()
+	if state.sshHosts == nil {
+		state.sshHosts = map[string]sshHostCheck{}
+	}
+	state.sshHosts[key] = sshHostCheck{serves: serves, checkedAt: time.Now()}
+	state.sshHostsMu.Unlock()
+	if serves {
+		s.logger.Info("git connection also serves another host name", "connection_id", connection.ID, "host", host)
+	}
+	return serves
+}
+
 // rewritePrefixes are the clone URL forms that should go to base instead.
-func rewritePrefixes(base, repoURL string) []string {
+// servesRepo says the connection serves repoURL under another host name (see
+// servesSSHHost), so repoURL's own prefix is rewritten too.
+func rewritePrefixes(base, repoURL string, servesRepo bool) []string {
 	host := hostOf(base)
 	prefixes := []string{"ssh://git@" + host + "/", "git@" + host + ":", "https://" + host + "/", "http://" + host + "/"}
-	if parsed, err := url.Parse(repoURL); err == nil && parsed.Host != "" && strings.EqualFold(parsed.Hostname(), host) {
+	add := func(prefix string) {
+		if !slices.Contains(prefixes, prefix) {
+			prefixes = append(prefixes, prefix)
+		}
+	}
+	repoHost, _ := repoLocation(repoURL)
+	if repoHost == "" || (repoHost != host && !servesRepo) {
+		return prefixes
+	}
+	if parsed, err := url.Parse(strings.TrimSpace(repoURL)); err == nil && parsed.Host != "" {
 		exact := parsed.Scheme + "://"
 		if parsed.User != nil {
 			exact += parsed.User.Username() + "@"
 		}
-		exact += parsed.Host + "/"
-		if !slices.Contains(prefixes, exact) {
-			prefixes = append(prefixes, exact)
-		}
+		add(exact + parsed.Host + "/")
+	} else if at := strings.Index(repoURL, "@"); at >= 0 {
+		// scp-like: git@host:owner/repo.git
+		add(strings.TrimSpace(repoURL[:at]) + "@" + repoHost + ":")
 	}
 	return prefixes
 }
@@ -707,7 +799,7 @@ func (s *Server) gitContext(ctx context.Context, ownerID, sessionID, repoURL str
 		s.logger.Warn("git connection token unavailable", "connection_id", connection.ID, "error", err)
 		return ctx
 	}
-	return gitpkg.WithCredentials(ctx, &gitpkg.Credentials{BaseURL: connection.BaseURL + "/", Rewrites: rewritePrefixes(connection.BaseURL, repoURL), Header: "Authorization: " + gitBasicAuth(connection.Provider, connection.Username, token)})
+	return gitpkg.WithCredentials(ctx, &gitpkg.Credentials{BaseURL: connection.BaseURL + "/", Rewrites: rewritePrefixes(connection.BaseURL, repoURL, true), Header: "Authorization: " + gitBasicAuth(connection.Provider, connection.Username, token)})
 }
 
 // mustUseOwnGit reports whether ownerID may not use the server's git access.
@@ -755,6 +847,8 @@ func (s *Server) forgeClient(ctx context.Context, connection *Connection) (*forg
 }
 
 // userRepositories lists repositories from the user's own git connections.
+// Clone URLs are the HTTPS ones: the connection's token works over HTTPS on
+// every platform, whether or not the host's SSH is reachable from Anvil.
 func (s *Server) userRepositories(ctx context.Context, ownerID string) ([]PublicRepository, error) {
 	connections, err := s.connections.store.ListConnections(ctx, ownerID)
 	if err != nil {
@@ -781,28 +875,30 @@ func (s *Server) userRepositories(ctx context.Context, ownerID string) ([]Public
 				continue
 			}
 			for _, repo := range list {
-				repos = append(repos, PublicRepository{FullName: repo.FullName, CloneURL: repo.CloneURL, HTMLURL: repo.HTMLURL})
+				repos = append(repos, PublicRepository{FullName: repo.FullName, CloneURL: firstNonEmptyString(repo.HTTPSURL, repo.CloneURL), HTMLURL: repo.HTMLURL})
 			}
 		case "github":
 			var list []struct {
 				FullName string `json:"full_name"`
+				CloneURL string `json:"clone_url"`
 				SSHURL   string `json:"ssh_url"`
 				HTMLURL  string `json:"html_url"`
 			}
 			if status, err := s.getJSON(ctx, gitAPIBase("github", connection.BaseURL)+"/user/repos?per_page=100&sort=pushed", gitAPIHeader("github", token), &list); err == nil && status == http.StatusOK {
 				for _, repo := range list {
-					repos = append(repos, PublicRepository{FullName: repo.FullName, CloneURL: repo.SSHURL, HTMLURL: repo.HTMLURL})
+					repos = append(repos, PublicRepository{FullName: repo.FullName, CloneURL: firstNonEmptyString(repo.CloneURL, repo.SSHURL), HTMLURL: repo.HTMLURL})
 				}
 			}
 		case "gitlab":
 			var list []struct {
 				PathWithNamespace string `json:"path_with_namespace"`
+				HTTPURL           string `json:"http_url_to_repo"`
 				SSHURL            string `json:"ssh_url_to_repo"`
 				WebURL            string `json:"web_url"`
 			}
 			if status, err := s.getJSON(ctx, gitAPIBase("gitlab", connection.BaseURL)+"/projects?membership=true&per_page=100&order_by=last_activity_at", gitAPIHeader("gitlab", token), &list); err == nil && status == http.StatusOK {
 				for _, repo := range list {
-					repos = append(repos, PublicRepository{FullName: repo.PathWithNamespace, CloneURL: repo.SSHURL, HTMLURL: repo.WebURL})
+					repos = append(repos, PublicRepository{FullName: repo.PathWithNamespace, CloneURL: firstNonEmptyString(repo.HTTPURL, repo.SSHURL), HTMLURL: repo.WebURL})
 				}
 			}
 		}

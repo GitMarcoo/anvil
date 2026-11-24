@@ -148,6 +148,8 @@ func (s *Server) PrepareSandbox(ctx context.Context, sessionID string) error {
 	base := brokerURL()
 	access := SandboxAccess{SessionID: session.ID, SandboxName: sandboxNameFor(session), Agent: session.Agent, BrokerURL: base, Token: token, Env: map[string]string{}, ModelSecrets: map[string]string{}}
 	access.MCPServers = append(access.MCPServers, SandboxMCPServer{Name: "anvil", URL: base + "/broker/mcp"})
+	// The connection that serves this repository, possibly under another host name.
+	repoConnection, _ := s.gitConnectionFor(ctx, session.OwnerID, session.ID, session.RepositoryURL)
 	var summary []string
 	for _, connection := range connections {
 		if !connection.inScope(session.ID) {
@@ -155,7 +157,7 @@ func (s *Server) PrepareSandbox(ctx context.Context, sessionID string) error {
 		}
 		switch connection.Kind {
 		case ConnectionGit:
-			access.GitRewrites = append(access.GitRewrites, GitRewrite{To: base + "/broker/git/" + connection.ID + "/", From: rewritePrefixes(connection.BaseURL, session.RepositoryURL)})
+			access.GitRewrites = append(access.GitRewrites, GitRewrite{To: base + "/broker/git/" + connection.ID + "/", From: rewritePrefixes(connection.BaseURL, session.RepositoryURL, repoConnection != nil && repoConnection.ID == connection.ID)})
 			summary = append(summary, gitInstructions(connection))
 		case ConnectionMCP:
 			access.MCPServers = append(access.MCPServers, SandboxMCPServer{Name: connection.Name, URL: base + "/broker/mcp-proxy/" + connection.ID})
