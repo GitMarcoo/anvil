@@ -267,9 +267,11 @@ func terminalStartCommand(session *Session, agent string, shell bool) string {
 // system prompt (they live in .git so they never land in the repository). If
 // Claude Code already has a conversation for this workspace, for example after
 // the sandbox restarted, it continues that conversation. Remote Control is
-// started with the session so it can be continued from the Claude app; older
-// Claude Code versions without the flag would refuse to start, so it is only
-// passed when supported.
+// started with the session so it can be continued from the Claude app. The
+// session runs in auto permission mode, overriding the bypassPermissions
+// default that the sandbox template's settings.json sets. Older Claude Code
+// versions without these flags would refuse to start, so each is only passed
+// when supported.
 func claudeStartCommand(instructionsPath string) string {
 	return claudeStartCommandWithPrompt(instructionsPath, "")
 }
@@ -283,7 +285,9 @@ func claudeStartCommandWithPrompt(instructionsPath string, prompt string) string
 	}
 	return `anvil_claude_projects="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$(pwd | sed 's/[^A-Za-z0-9]/-/g')"; ` +
 		`if ls "$anvil_claude_projects"/*.jsonl >/dev/null 2>&1; then set -- --continue; else ` + first + `; fi; ` +
-		`if claude --help 2>/dev/null | grep -q -- --remote-control; then set -- "$@" --remote-control; fi; ` +
+		`anvil_claude_help="$(claude --help 2>/dev/null)"; ` +
+		`if printf '%s' "$anvil_claude_help" | grep -q -- --remote-control; then set -- "$@" --remote-control; fi; ` +
+		`if printf '%s' "$anvil_claude_help" | grep -q '"auto"'; then set -- "$@" --permission-mode auto; fi; ` +
 		`exec claude "$@" --append-system-prompt "$(cat ` + terminalShellQuote(instructionsPath) + ` 2>/dev/null)"`
 }
 
