@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
@@ -15,7 +15,9 @@ import { ThreadActions, WorkspaceSessions, sleepLabel, useWorkspaceThreads } fro
 import { EnvironmentsPanel, environmentPrefillKey } from "./Environments";
 import { WorkspacesHome } from "./WorkspacesHome";
 import { WorkspaceSide } from "./WorkspaceSide";
-import { workspaceHint, workspaceState } from "./workspaceState";
+import { workingActivity, workspaceHint, workspaceState } from "./workspaceState";
+import { heatFor, SmithingMark, SparkBurst, sparksFor, useWorkingTab } from "./SmithingMark";
+import { announceFinish, FinishToasts, playFinishSound, type Finish } from "./FinishAlerts";
 import { loadWorkspaceTemplates, startChoiceFor, type WorkspaceTemplate } from "./WorkspaceTemplates";
 import { memorableName, sessionDisplayName } from "./sessionNames";
 import "./styles.css";
@@ -54,7 +56,9 @@ type Session = {
   lastActivityAt?: string;
   template?: string;
   agentState?: string;
-  threads?: { id: string; name: string; branch: string; state?: string; pullRequestUrl?: string }[];
+  agentWorkingSince?: string;
+  agentOutputRate?: number;
+  threads?: { id: string; name: string; branch: string; state?: string; workingSince?: string; outputRate?: number; pullRequestUrl?: string }[];
 };
 
 type Usage = {
@@ -273,7 +277,7 @@ function TerminalSurface({ session, shell, thread }: { session: Session; shell: 
   return (
     <div className="terminal-surface">
       <div className="terminal-screen" ref={elementRef} />
-      {connecting && <div className="terminal-connecting" role="status"><span className="loader" /><span>{shell ? "Starting a shell in the sandbox…" : "Starting the agent in the sandbox…"}</span></div>}
+      {connecting && <div className="terminal-connecting" role="status"><span className="forge-loader small"><SmithingMark working size={22} /></span><span>{shell ? "Starting a shell in the sandbox…" : "Starting the agent in the sandbox…"}</span></div>}
       <div className="terminal-scroll-controls" aria-label="Terminal scroll controls">
         <button type="button" title="Scroll to oldest output" aria-label="Scroll to oldest output" onClick={() => terminalRef.current?.scrollToTop()}>↑</button>
         <button type="button" title="Scroll to latest output" aria-label="Scroll to latest output" onClick={() => terminalRef.current?.scrollToBottom()}>↓</button>
@@ -389,6 +393,8 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
   const [idePathCopied, setIDEPathCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  // When the last publish opened a pull request, so the button throws sparks.
+  const [publishBurst, setPublishBurst] = useState(0);
   // Messages close themselves; failures stay longer so they can be read.
   useEffect(() => {
     if (!message) return;
@@ -487,20 +493,64 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [repo, sessions]);
 
+  const workingCount = sessions.filter((session) => workspaceState(session) === "working").length;
+  const agentsWorking = sessions.some((session) => session.agentState === "working" || session.threads?.some((thread) => thread.state === "working"));
+  useWorkingTab(workingCount);
+
+  // A background tab keeps polling, more slowly, while an agent works, so the
+  // tab title and finish alerts stay current.
   useEffect(() => {
-    if (!pageVisible) return;
+    if (!pageVisible && !agentsWorking) return;
     let cancelled = false;
     let timer: number | undefined;
     const poll = async () => {
       await refresh();
-      if (!cancelled) timer = window.setTimeout(() => void poll(), 4000);
+      if (!cancelled) timer = window.setTimeout(() => void poll(), pageVisible ? 4000 : 20000);
     };
     void poll();
     return () => {
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [pageVisible]);
+  }, [pageVisible, agentsWorking]);
+
+  // Finish alerts: an agent that was working went idle, or its sandbox failed.
+  // Tracking starts with the first list from the server, so states cached from
+  // an earlier visit don't raise alerts.
+  const [finishes, setFinishes] = useState<Finish[]>([]);
+  const agentWorkingRef = useRef<Map<string, boolean> | null>(null);
+  const dismissFinish = useCallback((key: string) => setFinishes((current) => current.filter((finish) => finish.key !== key)), []);
+  useEffect(() => {
+    if (!sessionsLoaded) return;
+    const previous = agentWorkingRef.current;
+    const next = new Map<string, boolean>();
+    const found: Finish[] = [];
+    for (const session of sessions) {
+      const name = sessionDisplayName(session);
+      const failed = session.status === "failed" || session.status === "stale";
+      const agents = [
+        { key: session.id, threadId: undefined as string | undefined, name, detail: `${repositoryName(session.repo) || session.mode} · idle now`, working: session.agentState === "working" },
+        ...(session.threads || []).map((thread) => ({ key: `${session.id}:${thread.id}`, threadId: thread.id, name: thread.name, detail: `Session in ${name} · idle now`, working: thread.state === "working" }))
+      ];
+      for (const agent of agents) {
+        next.set(agent.key, agent.working);
+        // Stopping a sandbox by hand also ends the work; that is not news.
+        if (!previous?.get(agent.key) || agent.working || (!failed && session.status !== "running")) continue;
+        found.push({ key: `${agent.key}@${Date.now()}`, workspaceId: session.id, threadId: agent.threadId, name: agent.name, failed, detail: failed ? session.error || "The sandbox stopped with an error." : agent.detail });
+      }
+    }
+    agentWorkingRef.current = next;
+    if (found.length === 0) return;
+    setFinishes((current) => [...found, ...current].slice(0, 3));
+    found.forEach((finish) => announceFinish(finish, () => openFinish(finish)));
+  }, [sessions, sessionsLoaded]);
+
+  function openFinish(finish: Finish) {
+    const session = sessions.find((item) => item.id === finish.workspaceId);
+    if (!session) return;
+    selectSession(session);
+    if (finish.threadId) setActiveThread(finish.threadId);
+  }
 
   useEffect(() => {
     if (!pageVisible) return;
@@ -856,6 +906,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
         body: JSON.stringify({ createPR: true }),
         signal: AbortSignal.timeout(15 * 60 * 1000)
       });
+      if (result.pullRequestUrl) { setPublishBurst(Date.now()); playFinishSound(); }
       setMessage(result.pullRequestUrl
         ? `Published ${result.branch ? `branch ${result.branch}` : "changes"} as a pull request. Use Open pull request to review or merge it.`
         : `Publish status: ${result.status}${result.branch ? ` on ${result.branch}` : ""}${typeof result.changedFiles === "number" ? ` (${result.changedFiles} changed file${result.changedFiles === 1 ? "" : "s"})` : ""}`);
@@ -1176,16 +1227,19 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
   const showMobileNav = mobileSessionsOpen || view !== "workspace" || !activeSession;
   const openMobileView = (next: View) => { setView(next); setMobileSessionsOpen(false); setMobileTopbarExpanded(false); };
 
+  const anyWorking = workingCount > 0;
+
   const renderSessionRow = (session: Session) => {
     const name = sessionDisplayName(session);
     const main = !!session.isMain;
     const selected = activeSessionId === session.id && view === "workspace";
     const state = workspaceState(session);
     const hint = workspaceHint(session);
+    const activity = workingActivity(session);
     return (
       <div className={`session-row${selected ? " selected" : ""}`} key={session.id}>
         <button className={`session-link${selected ? " selected" : ""}`} type="button" aria-current={selected ? "page" : undefined} onClick={() => selectSession(session)}>
-          <span className={`status-dot state-${state}`} />
+          <SmithingMark working={state === "working"} size={14} className="session-smithing" heat={heatFor(activity.since)} sparks={sparksFor(activity.rate)} fallback={<span className={`status-dot state-${state}`} />} />
           <span className="session-link-copy">
             <strong>{name}</strong>
             <small>{main && <i className="session-main-tag">MAIN</i>}{main ? " " : ""}{repositoryName(session.repo) || session.mode} · {session.status === "running" ? (sleepLabel(session.sleepsAt) ? `running · ${sleepLabel(session.sleepsAt).toLowerCase()}` : "running") : session.status === "restoring" ? "starting…" : session.sleepReason === "idle" ? "sleeping · opens on click" : formatRelativeDate(session.createdAt)}</small>
@@ -1211,8 +1265,8 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
   return (
     <main className={`app-shell${sideOpen && view === "workspace" && activeSession ? " side-open" : ""}`}>
       <aside className={`sidebar${mobileSessionsOpen ? " mobile-sessions-open" : " mobile-sessions-collapsed"}`}>
-        <button className="brand" type="button" onClick={() => openView("home")} aria-label="Anvil home">
-          <span className="brand-mark"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 9h12l4-3v5l-4 2H9l-2 4h8" /><path d="M7 17v3h10v-3" /></svg></span>
+        <button className="brand" type="button" onClick={() => openView("home")} aria-label={anyWorking ? "Anvil home, agents working" : "Anvil home"} title={anyWorking ? "Agents working" : undefined}>
+          <span className={`brand-mark${anyWorking ? " working" : ""}`}><SmithingMark working={anyWorking} /></span>
           <span><strong>Anvil</strong></span>
         </button>
 
@@ -1298,7 +1352,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
                 {canRestart(activeSession) && <button className="toolbar-button quick-dup side-dup" disabled={busy} type="button" onClick={() => void restartSession(activeSession.id)}>{pendingAction === "restart" ? "Restarting…" : activeSession.sleepReason === "idle" ? "Wake" : "Restart"}</button>}
                 {activeSession.status === "running" && sleepLabel(activeSession.sleepsAt) && <button className="toolbar-button" type="button" title="Keep the sandbox running for two hours" onClick={() => void keepAwake(activeSession)}>Keep awake 2 h</button>}
                 {activeSession.status === "running" && <button className="toolbar-button" type="button" disabled={busy} title="Stop the sandbox now; files, branch and history are kept" onClick={() => void sleepNow(activeSession)}>Sleep now</button>}
-                <button className={`toolbar-button primary-toolbar-button quick-dup${currentThread ? " thread-hidden" : ""}`} disabled={busy || !canPublish(activeSession)} type="button" onClick={() => void publishSession(activeSession.id)}>{pendingAction === "publish" ? "Publishing…" : "Publish changes"}</button>
+                <button className={`toolbar-button primary-toolbar-button publish-forge quick-dup${currentThread ? " thread-hidden" : ""}`} disabled={busy || !canPublish(activeSession)} type="button" onClick={() => void publishSession(activeSession.id)}>{pendingAction === "publish" ? <><SmithingMark working />Publishing…</> : "Publish changes"}{publishBurst ? <SparkBurst key={publishBurst} /> : null}</button>
                 <button className="icon-button delete-icon side-dup" disabled={busy} type="button" title={pendingAction === "delete" ? "Deleting…" : "Delete session"} aria-label={pendingAction === "delete" ? "Deleting session" : "Delete session"} aria-busy={pendingAction === "delete"} onClick={() => void deleteSession(activeSession)}>{pendingAction === "delete" ? <span className="loader small" /> : "⌫"}</button>
               </>
             )}
@@ -1314,7 +1368,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
           {activeSession && view === "workspace" && <div className="mobile-quick-actions">
             {activeSession.status === "running" && <button className="quick-stop" disabled={busy} type="button" onClick={() => void stopSession(activeSession.id)}>{pendingAction === "stop" ? "Stopping…" : "Stop"}</button>}
             {canRestart(activeSession) && <button disabled={busy} type="button" onClick={() => void restartSession(activeSession.id)}>{pendingAction === "restart" ? "Restarting…" : activeSession.status === "running" ? "Restart" : "Start"}</button>}
-            <button className="quick-publish" disabled={busy || !canPublish(activeSession)} type="button" onClick={() => void publishSession(activeSession.id)}>{pendingAction === "publish" ? "Publishing…" : "Publish"}</button>
+            <button className="quick-publish publish-forge" disabled={busy || !canPublish(activeSession)} type="button" onClick={() => void publishSession(activeSession.id)}>{pendingAction === "publish" ? <><SmithingMark working />Publishing…</> : "Publish"}{publishBurst ? <SparkBurst key={publishBurst} /> : null}</button>
           </div>}
           {activeSession && view === "workspace" && <button className="mobile-topbar-toggle" type="button" aria-label={mobileTopbarExpanded ? "Hide more workspace actions" : "More workspace actions"} aria-expanded={mobileTopbarExpanded} onClick={() => setMobileTopbarExpanded((expanded) => !expanded)}>{mobileTopbarExpanded ? "×" : "⋯"}</button>}
         </header>
@@ -1325,6 +1379,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
           <button type="button" onClick={() => { void refresh(); void refreshAuxiliary(); }}>Retry</button>
         </div>}
 
+        <FinishToasts finishes={finishes} onOpen={openFinish} onDismiss={dismissFinish} />
         {message && <div className="toast" role="status"><span>{message}</span><button type="button" aria-label="Dismiss message" onClick={() => setMessage("")}>×</button></div>}
 
         {view === "system" ? <SystemView onSession={(id) => { const session = sessions.find(item => item.id === id); if (session) selectSession(session); }} onTasks={() => setView("tasks")} /> : view === "settings" ? <SettingsView user={user} onSignOut={() => void onSignOut()} onOpenEnvironments={() => openView("environments")} /> : view === "environments" ? (
@@ -1408,13 +1463,13 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
               <button className="workspace-tabs-toggle details-toggle" type="button" aria-pressed={sideOpen} title={sideOpen ? "Hide details" : "Show connections, sandbox and workspace options"} onClick={() => setSideOpen((open) => !open)}>Details</button>
             </div>
             <div className="workspace-body">
-            {hasThreads && <WorkspaceSessions workspaceId={activeSession.id} threads={threads} limit={threadLimit} running={activeSession.status === "running"} mainBranch={branchState?.current} mainState={activeSession.agentState} active={activeThread} onSelect={(id) => { setActiveThread(id); setMobileWorkspacePane("chat"); if (workspaceLayout === "tabs") setWorkspaceTab("agent"); }} onChanged={reloadThreads} onNotice={setMessage} />}
+            {hasThreads && <WorkspaceSessions workspaceId={activeSession.id} threads={threads} limit={threadLimit} running={activeSession.status === "running"} mainBranch={branchState?.current} mainState={activeSession.agentState} mainWorkingSince={activeSession.agentWorkingSince} mainOutputRate={activeSession.agentOutputRate} active={activeThread} onSelect={(id) => { setActiveThread(id); setMobileWorkspacePane("chat"); if (workspaceLayout === "tabs") setWorkspaceTab("agent"); }} onChanged={reloadThreads} onNotice={setMessage} />}
             {currentThread && <ThreadActions key={currentThread.id} className="ws-thread-bar" workspaceId={activeSession.id} thread={currentThread} onSelect={setActiveThread} onChanged={reloadThreads} onNotice={setMessage} />}
             <div className={`workspace-grid layout-${workspaceLayout} tab-${workspaceTab}`} style={{ "--chat-width": `${chatWidth}fr`, "--inspector-width": `${100 - chatWidth}fr` } as React.CSSProperties}>
               <section className={`chat-panel${mobileWorkspacePane === "tools" ? " mobile-pane-hidden" : ""}`}>
                 {activeSession.status === "creating" || (activeSession.mode === "terminal" && activeSession.status === "restoring") ? (
                   <div className="chat-content">
-                    <div className="workspace-placeholder"><span className="loader" /><strong>{activeSession.status === "creating" ? "Preparing your sandbox" : "Waking up your sandbox"}</strong><p>Cloning the repository and starting the workspace…</p></div>
+                    <div className="workspace-placeholder"><span className="forge-loader"><SmithingMark working size={30} /></span><strong>{activeSession.status === "creating" ? "Preparing your sandbox" : "Waking up your sandbox"}</strong><p>Cloning the repository and starting the workspace…</p></div>
                   </div>
                 ) : activeSession.status === "running" && (activeSession.mode === "terminal" || activeThread) ? (
                   <>
@@ -1452,7 +1507,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
                     {previewPort ? <><button className="preview-icon-button" type="button" title="Reload preview" aria-label="Reload preview" onClick={() => setPreviewFrameRevision((revision) => revision + 1)}>↻</button><a className="preview-icon-button preview-external" href={previewUrl(activeSession, previewPort)} target="_blank" rel="noreferrer" title="Open preview in new tab" aria-label="Open preview in new tab">↗</a></> : <button className="preview-icon-button" type="button" title="Check preview ports again" aria-label="Check preview ports again" onClick={() => setPreviewScanNonce((nonce) => nonce + 1)}>↻</button>}
                   </div>
                   {activeSession.status !== "running" ? (
-                    <div className="preview-empty">{activeSession.status === "creating" || activeSession.status === "restoring" ? <span className="loader" /> : <span className="preview-empty-icon">▧</span>}<strong>{activeSession.status === "creating" ? "Preparing your sandbox…" : activeSession.status === "restoring" ? "Restarting your sandbox…" : "The sandbox is not running"}</strong><p>{activeSession.status === "creating" || activeSession.status === "restoring" ? "The preview starts watching for your app once the sandbox is up." : "Restart the session to preview your app."}</p></div>
+                    <div className="preview-empty">{activeSession.status === "creating" || activeSession.status === "restoring" ? <span className="forge-loader small"><SmithingMark working size={22} /></span> : <span className="preview-empty-icon">▧</span>}<strong>{activeSession.status === "creating" ? "Preparing your sandbox…" : activeSession.status === "restoring" ? "Restarting your sandbox…" : "The sandbox is not running"}</strong><p>{activeSession.status === "creating" || activeSession.status === "restoring" ? "The preview starts watching for your app once the sandbox is up." : "Restart the session to preview your app."}</p></div>
                   ) : previewPort ? <iframe key={`${activeSession.id}-${previewPort}-${previewFrameRevision}`} className="preview-frame" title={`Application preview on port ${previewPort}`} src={previewUrl(activeSession, previewPort)} /> : (
                     <div className="preview-empty"><span className="preview-empty-icon">▧</span><strong>Your app will appear here</strong><p>Start a dev server in the terminal and Anvil will pick it up automatically.</p><code>npm run dev -- --host 0.0.0.0</code><small>Watching ports 5173, 3000, 4173, 8080 and 8000</small><button type="button" onClick={() => setWorkspaceTab("terminal")}>Open terminal <span>→</span></button></div>
                   )}
@@ -1499,7 +1554,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
           </section>
         ) : !sessionsLoaded ? (
           <section className="welcome-view loading-view" aria-busy="true">
-            <div className="workspace-placeholder"><span className="loader" /><strong>Loading your workspaces…</strong></div>
+            <div className="workspace-placeholder"><span className="forge-loader"><SmithingMark working size={30} /></span><strong>Loading your workspaces…</strong></div>
           </section>
         ) : (
           <section className="welcome-view">

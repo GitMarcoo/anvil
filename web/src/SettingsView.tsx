@@ -4,6 +4,7 @@ import { AccountPanel, UsersPanel } from "./AccountSettings";
 import { ConnectionsPanel, SignInProvidersPanel } from "./Connections";
 import type { User } from "./Auth";
 import { UpdatesPanel } from "./UpdatesPanel";
+import { AlertsPanel } from "./FinishAlerts";
 
 type SecretStatus = { service: string; label: string; configured: boolean; source?: "sandbox" | "environment" };
 type Settings = {
@@ -144,6 +145,7 @@ export function SettingsView({ user, onSignOut, onOpenEnvironments }: { user?: U
 
     {user && onSignOut && <AccountPanel user={user} onSignOut={onSignOut} />}
     {user && <ConnectionsPanel />}
+    <AlertsPanel />
 
     <section className="system-panel" aria-labelledby="keys-title">
       <div className="system-panel-heading"><h2 id="keys-title">API keys</h2><span>{user ? "Server defaults, used when you have no key of your own" : "Shared by all sandboxes"}</span></div>

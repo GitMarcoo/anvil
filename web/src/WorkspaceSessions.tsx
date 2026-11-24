@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { authRequest } from "./Auth";
+import { heatFor, SmithingMark, sparksFor } from "./SmithingMark";
 
 export type WorkspaceThread = {
   id: string; name: string; branch: string; agent?: string; instruction?: string;
   pullRequestUrl?: string; createdAt: string; state?: "working" | "idle" | "not-started";
+  workingSince?: string; outputRate?: number;
 };
 
 function message(error: unknown) { return error instanceof Error ? error.message : String(error); }
@@ -36,8 +38,8 @@ export function useWorkspaceThreads(workspaceId: string | undefined, pageVisible
 
 // WorkspaceSessions lists Main (the workspace's own checkout) and its extra
 // sessions, each on its own branch: a chip bar on phones, a column on desktop.
-export function WorkspaceSessions({ workspaceId, threads, limit, running, mainBranch, mainState, active, onSelect, onChanged, onNotice }: {
-  workspaceId: string; threads: WorkspaceThread[]; limit: number; running: boolean; mainBranch?: string; mainState?: string; active: string;
+export function WorkspaceSessions({ workspaceId, threads, limit, running, mainBranch, mainState, mainWorkingSince, mainOutputRate, active, onSelect, onChanged, onNotice }: {
+  workspaceId: string; threads: WorkspaceThread[]; limit: number; running: boolean; mainBranch?: string; mainState?: string; mainWorkingSince?: string; mainOutputRate?: number; active: string;
   onSelect: (threadId: string) => void; onChanged: () => Promise<void>; onNotice: (text: string) => void;
 }) {
   const [creating, setCreating] = useState(false);
@@ -62,10 +64,10 @@ export function WorkspaceSessions({ workspaceId, threads, limit, running, mainBr
     <div className="ws-column-heading"><h2>Sessions</h2><span>{working > 0 ? `${working} of ${threads.length + 1} working` : `${threads.length + 1} total`}</span></div>
     <div className="workspace-sessions-row" role="tablist" aria-label="Sessions in this workspace">
       <button type="button" role="tab" aria-selected={!active} className={`ws-chip${!active ? " active" : ""}`} onClick={() => onSelect("")}>
-        <span className={`status-dot ${mainState === "working" ? "creating" : running ? "running" : ""}`} /><span className="ws-chip-name">Main</span><small className="ws-chip-state">{mainLabel}</small>{mainBranch ? <small className="ws-chip-branch">{mainBranch}</small> : null}
+        <SmithingMark working={mainState === "working"} heat={heatFor(mainWorkingSince)} sparks={sparksFor(mainOutputRate ?? 0)} fallback={<span className={`status-dot ${running ? "running" : ""}`} />} /><span className="ws-chip-name">Main</span><small className="ws-chip-state">{mainLabel}</small>{mainBranch ? <small className="ws-chip-branch">{mainBranch}</small> : null}
       </button>
       {threads.map((thread) => <button key={thread.id} type="button" role="tab" aria-selected={active === thread.id} className={`ws-chip${active === thread.id ? " active" : ""}`} onClick={() => onSelect(thread.id)} title={`${thread.branch} · ${stateLabel[thread.state || "not-started"]}`}>
-        <span className={`status-dot ${thread.state === "working" ? "creating" : thread.state === "idle" ? "running" : ""}`} /><span className="ws-chip-name">{thread.name}</span><small className="ws-chip-state">{stateLabel[thread.state || "not-started"]}</small><small className="ws-chip-branch">{thread.branch}</small>
+        <SmithingMark working={thread.state === "working"} heat={heatFor(thread.workingSince)} sparks={sparksFor(thread.outputRate ?? 0)} fallback={<span className={`status-dot ${thread.state === "idle" ? "running" : ""}`} />} /><span className="ws-chip-name">{thread.name}</span><small className="ws-chip-state">{stateLabel[thread.state || "not-started"]}</small><small className="ws-chip-branch">{thread.branch}</small>
       </button>)}
       {threads.length < limit && <button type="button" className="ws-chip ws-chip-add" disabled={!running} title={running ? "Start another session with its own branch" : "Start the workspace first"} onClick={() => setCreating((open) => !open)}>+ New session</button>}
     </div>

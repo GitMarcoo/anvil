@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { groupModelOptions, type ModelOption } from "./modelOptions";
+import { SmithingMark } from "./SmithingMark";
 import type {
   Agent as OpenCodeAgent,
   Event as OpenCodeEvent,
@@ -726,7 +727,7 @@ export function OpenCodeChat({ session, model, models, onModelChange, onModelsCh
           <span className="oc-brand-mark">✳</span>
           <div className="oc-toolbar-title">
             <strong>Agent chat</strong>
-            <span className={`oc-connection ${connection}`}><i />{connection === "connected" ? (busy ? "Working" : "Connected") : connection === "connecting" ? "Connecting…" : connection === "reconnecting" ? "Reconnecting…" : connection === "offline" ? (readOnly ? "Sandbox offline" : "Saved copy") : "Disconnected"}</span>
+            <span className={`oc-connection ${connection}`}>{connection === "connected" && busy ? <SmithingMark working /> : <i />}{connection === "connected" ? (busy ? "Working" : "Connected") : connection === "connecting" ? "Connecting…" : connection === "reconnecting" ? "Reconnecting…" : connection === "offline" ? (readOnly ? "Sandbox offline" : "Saved copy") : "Disconnected"}</span>
           </div>
         </div>
         <div className="oc-toolbar-controls">

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { sleepLabel } from "./WorkspaceSessions";
-import { sessionCount, workspaceState, workspaceStateLabels, type WorkspaceLike, type WorkspaceState } from "./workspaceState";
+import { heatFor, SmithingMark, sparksFor } from "./SmithingMark";
+import { sessionCount, workingActivity, workspaceState, workspaceStateLabels, type WorkspaceLike, type WorkspaceState } from "./workspaceState";
 
 export type HomeWorkspace = Omit<WorkspaceLike, "threads"> & {
   id: string; title?: string; repo?: string; mode: string; isMain?: boolean; pullRequestUrl?: string; template?: string;
@@ -74,7 +75,7 @@ export function WorkspacesHome({ workspaces, loaded, displayName, repoName, envN
                   <small>{[repoName(workspace.repo), env].filter(Boolean).join(" · ") || workspace.mode}</small>
                 </button>
               </td>
-              <td><span className={`state-pill ${state}`}><i />{workspaceStateLabels[state]}</span></td>
+              <td><span className={`state-pill ${state}`}><SmithingMark working={state === "working"} heat={heatFor(workingActivity(workspace).since)} sparks={sparksFor(workingActivity(workspace).rate)} fallback={<i />} />{workspaceStateLabels[state]}</span></td>
               <td><span className="home-cell"><span>{count} session{count === 1 ? "" : "s"}{working > 0 ? ` · ${working} working` : ""}</span><small>{meta}</small></span></td>
               <td>{pullRequests.length === 0 ? <span className="home-none">—</span> : <span className="home-links">{pullRequests.slice(0, 3).map((url) => <a key={url} href={url} target="_blank" rel="noreferrer">{pullRequestLabel(url)} ↗</a>)}</span>}</td>
               <td className="home-action"><button type="button" className={action === "Open" ? "" : "primary"} onClick={() => action === "Wake" || action === "Start" ? onStart(workspace) : onOpen(workspace)}>{action}</button></td>
