@@ -224,9 +224,10 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	s.mu.RUnlock()
 	for _, session := range sessions {
 		// The dashboard lists every workspace's state without asking each one.
-		session.AgentState = s.terminalState(terminalKey(session.ID, false))
+		activity := s.terminalActivity(terminalKey(session.ID, false))
+		session.AgentState, session.AgentWorkingSince, session.AgentOutputRate = activity.State, activity.WorkingSince, activity.OutputRate
 		for i := range session.Threads {
-			session.Threads[i].State = s.threadState(session.ID, &session.Threads[i])
+			s.decorateThread(session.ID, &session.Threads[i])
 		}
 		if session.Mode == "opencode-web" && session.Status == "running" && shouldRefreshOpenCodeTitle(session.Title) {
 			s.scheduleOpenCodeTitleRefresh(session)

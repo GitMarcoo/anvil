@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"os"
 	"os/exec"
@@ -37,6 +38,9 @@ type Thread struct {
 	// Computed for responses: working (output in the last 90 seconds), idle
 	// (agent running) or not-started.
 	State string `json:"state,omitempty"`
+	// WorkingSince and OutputRate (bytes per second) are set while working.
+	WorkingSince time.Time `json:"workingSince,omitempty"`
+	OutputRate   float64   `json:"outputRate,omitempty"`
 }
 
 var threadSlug = regexp.MustCompile(`[^a-z0-9]+`)
@@ -64,26 +68,38 @@ func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 	return string(out), nil
 }
 
-func (s *Server) threadState(sessionID string, thread *Thread) string {
-	return s.terminalState(threadTerminalKey(sessionID, false, thread.ID))
+// decorateThread fills in a thread's computed agent state.
+func (s *Server) decorateThread(sessionID string, thread *Thread) {
+	activity := s.terminalActivity(threadTerminalKey(sessionID, false, thread.ID))
+	thread.State, thread.WorkingSince, thread.OutputRate = activity.State, activity.WorkingSince, activity.OutputRate
 }
 
-// terminalState reports whether the agent terminal under key is working
-// (output in the last 90 seconds), idle (running) or not-started.
-func (s *Server) terminalState(key string) string {
+// agentActivity is what an agent terminal is doing, for the dashboard.
+type agentActivity struct {
+	// State is working (output in the last 90 seconds), idle (running) or
+	// not-started.
+	State string
+	// WorkingSince is when the current stretch of work began; zero unless working.
+	WorkingSince time.Time
+	// OutputRate is recent output in bytes per second; zero unless working.
+	OutputRate float64
+}
+
+// terminalActivity reports what the agent terminal under key is doing.
+func (s *Server) terminalActivity(key string) agentActivity {
 	s.terminalsMu.Lock()
 	process := s.terminals[key]
 	s.terminalsMu.Unlock()
 	if process == nil || process.hasExited() {
-		return "not-started"
+		return agentActivity{State: "not-started"}
 	}
+	now := time.Now()
 	process.mu.Lock()
-	last := process.lastOutput
-	process.mu.Unlock()
-	if time.Since(last) < 90*time.Second {
-		return "working"
+	defer process.mu.Unlock()
+	if now.Sub(process.lastOutput) >= terminalWorkingWindow {
+		return agentActivity{State: "idle"}
 	}
-	return "idle"
+	return agentActivity{State: "working", WorkingSince: process.workingSince, OutputRate: math.Round(process.outputRate(now))}
 }
 
 func threadTerminalKey(sessionID string, shell bool, threadID string) string {
@@ -111,7 +127,7 @@ func (s *Server) listThreads(w http.ResponseWriter, r *http.Request) {
 	}
 	threads := make([]Thread, 0, len(session.Threads))
 	for _, thread := range session.Threads {
-		thread.State = s.threadState(session.ID, &thread)
+		s.decorateThread(session.ID, &thread)
 		threads = append(threads, thread)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sessions": threads, "limit": maxThreads})

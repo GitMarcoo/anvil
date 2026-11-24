@@ -4,6 +4,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestTerminalExecArgsProvidesOpenCodeConfigToInteractiveShell(t *testing.T) {
@@ -136,5 +137,44 @@ func TestTerminalHidesColoredAndSplitRefreshLockWarning(t *testing.T) {
 	var g sbxNoiseFilter
 	if got := g.filter("Working on it W"); got != "Working on it W" {
 		t.Fatalf("short tail held back: %q", got)
+	}
+}
+
+func TestTerminalActivityTracksWorkingStretchAndRate(t *testing.T) {
+	process := &terminalProcess{clients: map[*terminalClient]struct{}{}, done: make(chan struct{})}
+	s := &Server{terminals: map[string]*terminalProcess{"ws:agent": process}}
+
+	if got := s.terminalActivity("missing"); got.State != "not-started" {
+		t.Fatalf("missing terminal state = %q, want not-started", got.State)
+	}
+
+	process.broadcast(strings.Repeat("x", 1000))
+	first := s.terminalActivity("ws:agent")
+	if first.State != "working" || first.WorkingSince.IsZero() || first.OutputRate <= 0 {
+		t.Fatalf("after output = %+v, want working with a start time and a rate", first)
+	}
+	process.broadcast("more")
+	if again := s.terminalActivity("ws:agent"); !again.WorkingSince.Equal(first.WorkingSince) {
+		t.Fatalf("working stretch restarted on continued output: %v then %v", first.WorkingSince, again.WorkingSince)
+	}
+
+	// After a quiet spell the agent is idle, and the next output starts a new stretch.
+	process.mu.Lock()
+	process.lastOutput = time.Now().Add(-2 * terminalWorkingWindow)
+	process.mu.Unlock()
+	if idle := s.terminalActivity("ws:agent"); idle.State != "idle" || !idle.WorkingSince.IsZero() || idle.OutputRate != 0 {
+		t.Fatalf("after quiet = %+v, want idle with no start time or rate", idle)
+	}
+	process.broadcast("back")
+	if resumed := s.terminalActivity("ws:agent"); !resumed.WorkingSince.After(first.WorkingSince) {
+		t.Fatalf("new stretch start %v is not after %v", resumed.WorkingSince, first.WorkingSince)
+	}
+}
+
+func TestTerminalOutputRateDecays(t *testing.T) {
+	now := time.Now()
+	process := &terminalProcess{activity: 400, activityAt: now}
+	if got := process.outputRate(now.Add(terminalActivityHalfLife)); got < 199 || got > 201 {
+		t.Fatalf("rate after one half-life = %v, want 200", got)
 	}
 }

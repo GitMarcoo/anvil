@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -49,7 +50,31 @@ type terminalProcess struct {
 	clients    map[*terminalClient]struct{}
 	exited     bool
 	lastOutput time.Time
+	// workingSince is when the current stretch of output began: the first
+	// output after at least terminalWorkingWindow of quiet.
+	workingSince time.Time
+	// activity is a decaying average of output in bytes per second, as of
+	// activityAt.
+	activity   float64
+	activityAt time.Time
 	done       chan struct{}
+}
+
+// terminalWorkingWindow is how recent output must be for an agent to count as
+// working.
+const terminalWorkingWindow = 90 * time.Second
+
+// terminalActivityHalfLife sets how fast the output rate decays when the
+// agent goes quiet.
+const terminalActivityHalfLife = 5 * time.Second
+
+// outputRate is the decayed output rate in bytes per second at now. The caller
+// holds p.mu.
+func (p *terminalProcess) outputRate(now time.Time) float64 {
+	if p.activityAt.IsZero() {
+		return 0
+	}
+	return p.activity * math.Exp2(-now.Sub(p.activityAt).Seconds()/terminalActivityHalfLife.Seconds())
 }
 
 type terminalClient struct {
@@ -341,7 +366,16 @@ func (p *terminalProcess) broadcast(data string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.scrollback = appendScrollback(p.scrollback, data)
-	p.lastOutput = time.Now()
+	now := time.Now()
+	if p.workingSince.IsZero() || now.Sub(p.lastOutput) >= terminalWorkingWindow {
+		p.workingSince = now
+	}
+	// Adding len/τ to an exponential average with time constant τ keeps its
+	// steady value equal to the bytes per second.
+	tau := terminalActivityHalfLife.Seconds() / math.Ln2
+	p.activity = p.outputRate(now) + float64(len(data))/tau
+	p.activityAt = now
+	p.lastOutput = now
 	for client := range p.clients {
 		if !client.send(data) {
 			// A client that cannot keep up is dropped; it reconnects and replays.
