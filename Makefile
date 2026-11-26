@@ -1,4 +1,4 @@
-.PHONY: build test lint run-example deploy-local
+.PHONY: build test lint run-example
 
 REPO ?= https://forgejo.example.com/marco/example-api.git
 TASK ?= Add a health endpoint and tests
@@ -14,6 +14,3 @@ lint:
 
 run-example:
 	go run ./cmd/anvil run --repo $(REPO) --task "$(TASK)" --keep-workspace
-
-deploy-local:
-	./scripts/deploy-local.sh

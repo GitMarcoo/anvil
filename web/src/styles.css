@@ -1196,7 +1196,7 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
 .env-log pre { max-height: 260px; overflow: auto; margin: 0; padding: 10px 12px; color: #9ba1a8; font: 12px/1.5 var(--mono); white-space: pre-wrap; }
 .env-actions { display: flex; flex-wrap: wrap; gap: 14px; }
 
-/* ── Desktop layout (docs/design/desktop-layout.md) ─────────────────────── */
+/* ── Desktop layout ─────────────────────────────────────── */
 /* Workspace state colours: working, needs you, active (running), sleeping. */
 .status-dot.state-working { background: #7aa2ff; box-shadow: none; }
 .status-dot.state-needs-you { background: #f2994a; box-shadow: none; }

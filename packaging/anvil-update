@@ -21,9 +21,14 @@ ANVIL_UPDATE_REPO="$(sed -n 's/^ANVIL_UPDATE_REPO=//p' "$conf" | tail -1)"
 ANVIL_AUTO_UPDATE="$(sed -n 's/^ANVIL_AUTO_UPDATE=//p' "$conf" | tail -1)"
 repo="${ANVIL_UPDATE_REPO%/}"
 [[ "$repo" =~ ^https?://[^/]+/.+/[^/]+$ ]] || { echo "ANVIL_UPDATE_REPO in $conf must be a repository URL" >&2; exit 1; }
-# https://host[/prefix]/owner/name → https://host[/prefix]/api/v1/repos/owner/name
+# https://github.com/owner/name → https://api.github.com/repos/owner/name
+# https://host[/prefix]/owner/name → https://host[/prefix]/api/v1/repos/owner/name (Forgejo, Gitea)
 name="${repo##*/}"; rest="${repo%/*}"; owner="${rest##*/}"; base="${rest%/*}"
-api="$base/api/v1/repos/$owner/$name"
+if [[ "$base" == https://github.com ]]; then
+  api="https://api.github.com/repos/$owner/$name"
+else
+  api="$base/api/v1/repos/$owner/$name"
+fi
 
 install -d -m 0755 "$state"
 exec 9>/run/lock/anvil-update.lock
@@ -40,7 +45,7 @@ installed_version() { cat /opt/anvil/current/VERSION 2>/dev/null || echo unknown
 latest_tag() {
   local json
   json="$(curl -fsSL --max-time 30 "$api/releases/latest")" || return 1
-  [[ "$json" =~ \"tag_name\":\"([^\"]*)\" ]] || return 1
+  [[ "$json" =~ \"tag_name\":[[:space:]]*\"([^\"]*)\" ]] || return 1
   printf '%s\n' "${BASH_REMATCH[1]}"
 }
 

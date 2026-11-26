@@ -1,6 +1,6 @@
 [Unit]
 Description=Anvil coding agent server
-Documentation=https://git.example.com/marco/Anvil
+Documentation=https://github.com/GitMarcoo/anvil
 After=network-online.target docker.service anvil-sbx-daemon.service
 Wants=network-online.target anvil-sbx-daemon.service
 

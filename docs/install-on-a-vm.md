@@ -51,13 +51,14 @@ use HTTPS, a DNS name such as `anvil.example.com` pointing at it.
 
 ## 3. Download the bundle
 
-Releases are on the repository's Releases page in Forgejo. Download the bundle
+Releases are on the repository's Releases page
+(<https://github.com/GitMarcoo/anvil/releases>). Download the bundle
 for the VM's architecture (`uname -m`: `x86_64` → amd64, `aarch64` → arm64)
 and its checksum file:
 
 ```bash
 VERSION=v0.1.0                                     # the release you want
-REPO=https://git.example.com/owner/anvil           # this repository's address
+REPO=https://github.com/GitMarcoo/anvil            # or your own Forgejo/Gitea copy
 ARCH=amd64
 curl -fLO "$REPO/releases/download/$VERSION/anvil-$VERSION-linux-$ARCH.tar.gz"
 curl -fLO "$REPO/releases/download/$VERSION/anvil-$VERSION-SHA256SUMS"
