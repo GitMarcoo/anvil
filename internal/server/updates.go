@@ -95,7 +95,8 @@ func readUpdateConf() map[string]string {
 	return values
 }
 
-// releasesAPI turns https://host/owner/repo into its Forgejo/Gitea releases API.
+// releasesAPI turns https://host/owner/repo into its releases API: GitHub's
+// for github.com, Forgejo/Gitea's for any other host.
 func releasesAPI(repo string) (string, error) {
 	parsed, err := url.Parse(strings.TrimRight(strings.TrimSpace(repo), "/"))
 	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
@@ -104,6 +105,12 @@ func releasesAPI(repo string) (string, error) {
 	parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
 	if len(parts) < 2 {
 		return "", errors.New("ANVIL_UPDATE_REPO must name an owner and a repository")
+	}
+	if strings.EqualFold(parsed.Host, "github.com") {
+		if len(parts) != 2 {
+			return "", errors.New("ANVIL_UPDATE_REPO must be https://github.com/owner/repository")
+		}
+		return fmt.Sprintf("https://api.github.com/repos/%s/%s/releases", parts[0], parts[1]), nil
 	}
 	prefix := strings.Join(parts[:len(parts)-2], "/")
 	if prefix != "" {

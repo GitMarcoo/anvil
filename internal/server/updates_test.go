@@ -40,7 +40,10 @@ func TestReleasesAPI(t *testing.T) {
 	if got, _ := releasesAPI("https://example.com/forgejo/owner/anvil"); got != "https://example.com/forgejo/api/v1/repos/owner/anvil/releases" {
 		t.Fatalf("subpath: got %q", got)
 	}
-	for _, bad := range []string{"", "ftp://x/a/b", "https://git.example.com/owner"} {
+	if got, _ := releasesAPI("https://github.com/owner/anvil"); got != "https://api.github.com/repos/owner/anvil/releases" {
+		t.Fatalf("github: got %q", got)
+	}
+	for _, bad := range []string{"", "ftp://x/a/b", "https://git.example.com/owner", "https://github.com/a/b/c"} {
 		if _, err := releasesAPI(bad); err == nil {
 			t.Errorf("releasesAPI(%q) should fail", bad)
 		}

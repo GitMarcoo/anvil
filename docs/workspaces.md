@@ -1,8 +1,7 @@
 # Workspaces, sessions, environments and schedules
 
 Status: mostly built. Accounts, keys and the agent's access to git hosts and
-tools are in [accounts-and-connections.md](accounts-and-connections.md). The
-desktop layout is a handoff in [design/desktop-layout.md](design/desktop-layout.md).
+tools are in [accounts-and-connections.md](accounts-and-connections.md).
 
 | Part | State |
 | --- | --- |

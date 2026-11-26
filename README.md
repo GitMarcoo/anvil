@@ -15,7 +15,9 @@ sudo -u anvil -H sbx login
 
 `--install-deps` installs git, Docker Engine and Docker Sandboxes (`sbx`) when they're missing. The installer creates the `anvil` account, `/etc/anvil/anvil.env`, the master key and both services, starts Anvil and prints the address and the first-admin setup code. Administrators get new releases from **Settings → Updates** (one click, or automatically every day); running a newer bundle's `install.sh` also upgrades. Either way Anvil rolls back if the new version fails its health check. Step by step on a new VM (nested virtualization, HTTPS, backups): [docs/install-on-a-vm.md](docs/install-on-a-vm.md). Details, headless `sbx` sign-in and uninstalling: [packaging/INSTALL.md](packaging/INSTALL.md).
 
-**Making a release:** push a tag, for example `git tag v0.1.0 && git push origin v0.1.0`. CI builds `anvil-v0.1.0-linux-amd64.tar.gz`, `…-arm64.tar.gz` and a checksum file and attaches them to a Forgejo release. To build locally: `./scripts/build-release.sh v0.1.0` (output in `dist/`).
+Download the bundles from the [releases page](https://github.com/GitMarcoo/anvil/releases).
+
+**Making a release:** push a tag, for example `git tag v0.1.0 && git push origin v0.1.0`. CI builds `anvil-v0.1.0-linux-amd64.tar.gz`, `…-arm64.tar.gz` and a checksum file and attaches them to a release (GitHub, or Forgejo/Gitea when the repository is hosted there). To build locally: `./scripts/build-release.sh v0.1.0` (output in `dist/`); set `ANVIL_UPDATE_REPO` to the repository's address so installs can update themselves.
 
 ## Accounts
 
@@ -25,10 +27,9 @@ Anvil has its own user accounts, stored in its SQLite database. Each person only
 - **From the command line:** `anvil user create --admin --email you@example.com` (password on standard input), `anvil user reset-password --email …` and `anvil user list`. Use `--db-path` or `ANVIL_DB_PATH` when the database is not at the default path, and restart Anvil after creating the first account.
 - **More people:** an administrator creates an invite link under Settings → Users. Links expire after 7 days and work once.
 - **Scripts and MCP clients:** create a personal access token under Settings → Your account and send `Authorization: Bearer anv_…`. The existing `ANVIL_MCP_TOKEN` still works for `/anvil/mcp`, acting as the first administrator.
-- **Keys & connections:** each person connects their own git hosts, model keys, MCP servers and tool tokens under Settings → Keys & connections. Secrets are encrypted with the master key (`/etc/anvil/master.key`, created by `scripts/install-deploy-agent.sh`; or `ANVIL_MASTER_KEY` / `ANVIL_MASTER_KEY_FILE`). Members must connect their own git host; only administrators use the server's SSH access and Forgejo token.
+- **Keys & connections:** each person connects their own git hosts, model keys, MCP servers and tool tokens under Settings → Keys & connections. Secrets are encrypted with the master key (`/etc/anvil/master.key`, created by `install.sh`; or `ANVIL_MASTER_KEY` / `ANVIL_MASTER_KEY_FILE`). Members must connect their own git host; only administrators use the server's SSH access and Forgejo token.
 - **Sign in with Forgejo, Gitea, GitHub, GitLab or OpenID Connect:** an administrator adds the OAuth app under Settings → Sign-in options. Signing in with a git host can also connect it for agents.
 - **Agents push and open merge requests themselves:** each sandbox gets a session token. Its git sends fetches and pushes through Anvil (`/broker/git/…`), which refuses protected branches (`main`, `master` by default) and adds the owner's token, so the token never enters the sandbox. Agents get an `anvil` MCP server with `create_merge_request`, `merge_request_status`, `list_merge_request_comments`, issue tools and more (Forgejo and Gitea). Every push, refused push and merge request is listed under the connection's Activity.
-- **Upgrading an existing server:** follow [docs/upgrade-accounts.md](docs/upgrade-accounts.md).
 
 ## Workspaces, sleep, schedules and environments
 
@@ -36,7 +37,7 @@ Anvil has its own user accounts, stored in its SQLite database. Each person only
 - **Several sessions per workspace:** "+ New session" above the panels starts another agent on its own branch and git worktree in the same sandbox. Each can be merged into Main or get its own pull request.
 - **Schedules follow up:** while a schedule's last pull request is open, the next run continues that branch, reads the review comments and CI results first, and pushes to the same pull request. It can also skip, or always start fresh.
 - **Environments** (Settings → Environments): pick an agent and tools; Anvil generates a Dockerfile, builds it with the host's Docker, versions it, and adds the environment's agent guide to the agent's instructions. **Save as environment** on a running workspace captures what was installed there.
-- Design and status: [docs/workspaces.md](docs/workspaces.md); desktop layout handoff: [docs/design/desktop-layout.md](docs/design/desktop-layout.md).
+- Design and status: [docs/workspaces.md](docs/workspaces.md).
 
 ## Not Included Yet
 
@@ -334,8 +335,6 @@ Build and publish or load the template with Docker Sandboxes, then pass it to An
 
 To keep several prepared images for different kinds of work, add them in the dashboard under **Settings → Workspace templates**. A workspace template has a name, the sandbox image, what to start with (Claude Code, OpenCode chat, or another agent terminal) and, optionally, a repository and branch to pre-select. The **New workspace** dialog then offers a **Template** choice. The image must extend the Docker Sandboxes template of the agent it starts, such as `docker/sandbox-templates:claude-code` for Claude Code. A session remembers its image, so Restart and Anvil restarts recreate the sandbox from the same image.
 
-[`examples/presentation-template`](examples/presentation-template) builds a Claude Code image for making slide decks with Marp, python-pptx and LibreOffice.
-
 Templates are stored in Anvil's database and managed with `GET/POST /workspace-templates` and `PUT/DELETE /workspace-templates/{id}`:
 
 ```bash
@@ -375,7 +374,7 @@ anvil serve --ui-dir ./web/dist
 For systemd deployments, set:
 
 ```text
-ANVIL_UI_DIR=/opt/anvil/src/web/dist
+ANVIL_UI_DIR=/opt/anvil/ui
 ```
 
 A release bundle's own `ui/` directory next to the `anvil` binary takes precedence over `ANVIL_UI_DIR`, so a deployed backend always serves the UI built with it. Only `--ui-dir` overrides it.
@@ -416,8 +415,11 @@ The endpoint needs a personal access token (Settings → Your account → New ac
 
 ## GoLand, IntelliJ, and Remote Debugging
 
-Anvil's local Docker Sandbox sessions mount the Anvil host workspace into the microVM. GoLand can open that same working tree through JetBrains Gateway over SSH, avoiding SSHFS and macFUSE. Configure `ANVIL_IDE_USER` to the host account used by Gateway; the **Connect IDE** action grants access to the selected session only. Other sessions stay private until explicitly shared. The guide also covers the optional SSHFS route and IntelliJ's Java remote-debugging proof of concept. GoLand's Go debugger (Delve) is not configured by this integration. See [`examples/intellij-jvm-debug/README.md`](examples/intellij-jvm-debug/README.md) for setup and troubleshooting.
+Anvil's local Docker Sandbox sessions mount the Anvil host workspace into the microVM. GoLand can open that same working tree through JetBrains Gateway over SSH, avoiding SSHFS and macFUSE. Configure `ANVIL_IDE_USER` to the host account used by Gateway; the **Connect IDE** action grants access to the selected session only. Other sessions stay private until explicitly shared. The guide also covers the optional SSHFS route and IntelliJ's Java remote-debugging proof of concept. GoLand's Go debugger (Delve) is not configured by this integration.
 
+## Continuous integration and releases
+
+GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the Go tests and the web typecheck and build on every pull request and push to `main`. Pushing a `v*` tag runs [`.github/workflows/release.yml`](.github/workflows/release.yml): it builds the amd64 and arm64 bundles with `scripts/build-release.sh` and publishes them, with a checksum file, as a GitHub release. Installs from those bundles update from the GitHub releases.
 
 ## OpenAPI
 
@@ -480,3 +482,7 @@ printf "test\n" > README.md
 ## Planned Work
 
 Future milestones can add Forgejo REST API pull-request creation using a separate API token, webhook-driven jobs, richer repository profiles, status reporting, PR update/retry flows, and stronger sandboxing.
+
+## License
+
+Anvil is licensed under the [Apache License 2.0](LICENSE).

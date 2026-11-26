@@ -159,7 +159,7 @@ fi
 # Where updates come from. Root-owned: Anvil can ask for an update but not change the source.
 if [[ ! -f /etc/anvil/update.conf ]]; then
   {
-    echo "# Anvil installs releases from this repository (Forgejo or Gitea): sudo anvil-update check"
+    echo "# Anvil installs releases from this repository (GitHub, Forgejo or Gitea): sudo anvil-update check"
     echo "ANVIL_UPDATE_REPO=$(cat "$bundle/UPDATE_REPO" 2>/dev/null || true)"
     echo "# true: install new releases daily. Also switchable in Settings → Updates."
     echo "ANVIL_AUTO_UPDATE=${auto_update:-false}"

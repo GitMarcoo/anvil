@@ -1,8 +1,6 @@
 # Accounts, keys and connections
 
-Status: built (all three stages). Upgrading a server: see
-[upgrade-accounts.md](upgrade-accounts.md). Builds on
-[workspaces.md](workspaces.md).
+Status: built (all three stages). Builds on [workspaces.md](workspaces.md).
 
 | Stage | Contents | State |
 | --- | --- | --- |

@@ -1,0 +1,43 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Test Go packages
+        run: go test ./...
+      - name: Build install bundles
+        env:
+          ANVIL_UPDATE_REPO: ${{ github.server_url }}/${{ github.repository }}
+        run: ./scripts/build-release.sh "${GITHUB_REF_NAME}"
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          [[ "$tag" =~ ^v[0-9A-Za-z.+-]+$ ]] || { echo "unexpected tag: $tag" >&2; exit 1; }
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --verify-tag --title "Anvil $tag" --notes "Download the bundle for your machine (amd64 or arm64), then run: tar -xzf anvil-$tag-linux-amd64.tar.gz, cd into the folder, and sudo ./install.sh --install-deps. INSTALL.md in the bundle has the details."
+          fi
+          gh release upload "$tag" dist/anvil-"$tag"-* --clobber
