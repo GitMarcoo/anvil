@@ -89,6 +89,18 @@ func handleRepositoryChanges(ctx context.Context, cfg config.RunConfig, gitClien
 	return result, nil
 }
 
+// reviewersOtherThan drops the pull request's author: Forgejo refuses to make
+// the poster a reviewer, which would fail the whole publish.
+func reviewersOtherThan(reviewers []string, author string) []string {
+	kept := make([]string, 0, len(reviewers))
+	for _, reviewer := range reviewers {
+		if !strings.EqualFold(strings.TrimSpace(reviewer), author) {
+			kept = append(kept, reviewer)
+		}
+	}
+	return kept
+}
+
 func noMeaningfulChanges(summary gitpkg.ChangeSummary) bool {
 	return summary.ChangedFileCount() == 0 && strings.TrimSpace(summary.DiffStat) == ""
 }
@@ -117,7 +129,7 @@ func createPullRequest(ctx context.Context, cfg config.RunConfig, t taskpkg.Task
 	if err != nil {
 		return forge.PullRequest{}, err
 	}
-	if err := client.RequestReviewers(ctx, forge.RequestReviewersRequest{Repository: repo, PRIndex: pr.Index, Reviewers: cfg.PRReviewers}); err != nil {
+	if err := client.RequestReviewers(ctx, forge.RequestReviewersRequest{Repository: repo, PRIndex: pr.Index, Reviewers: reviewersOtherThan(cfg.PRReviewers, user.Username)}); err != nil {
 		return forge.PullRequest{}, err
 	}
 	return pr, nil
