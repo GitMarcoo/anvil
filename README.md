@@ -1,3 +1,5 @@
+<img src="docs/brand/anvil-icon.svg" width="72" height="72" alt="Anvil">
+
 # Anvil
 
 Anvil runs coding agents against Git repositories in isolated Docker Sandboxes. It clones a repository, creates an `agent/<task-id>` branch, runs agents through the `sbx` CLI, reports changes, and can validate, commit, push, and create a Forgejo pull request.
