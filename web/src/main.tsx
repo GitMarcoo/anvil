@@ -809,7 +809,6 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
   }
 
   function openNewSession(options: { repo?: string; isMain?: boolean; baseBranch?: string } = {}) {
-    const nextRepo = options.repo ?? repo;
     if (options.repo) setRepo(options.repo);
     setSessionBaseBranch(options.baseBranch || "");
     setCreateAsMain(options.isMain ?? true);
