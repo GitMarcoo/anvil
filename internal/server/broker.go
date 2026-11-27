@@ -30,8 +30,6 @@ import (
 
 const sessionTokenPrefix = "ast_"
 
-type brokerContextKey struct{}
-
 type brokerCaller struct {
 	session *Session
 	user    *User

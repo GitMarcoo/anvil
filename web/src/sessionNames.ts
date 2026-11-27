@@ -19,7 +19,7 @@ export function memorableName(id: string) {
   return `${adjectives[h % adjectives.length]} ${nouns[Math.floor(h / adjectives.length) % nouns.length]}`;
 }
 
-export function repoShortName(repo?: string) {
+function repoShortName(repo?: string) {
   if (!repo) return "";
   const last = repo.replace(/\/+$/, "").split(/[/:]/).pop() || repo;
   return last.replace(/\.git$/, "");

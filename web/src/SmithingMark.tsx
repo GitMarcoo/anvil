@@ -5,7 +5,7 @@ const anvilPaths = <><path d="M4 9h12l4-3v5l-4 2H9l-2 4h8" /><path d="M7 17v3h10
 // Where each spark flies from the strike point, in viewBox units.
 const sparkPaths = [[-5, -4.5], [-1, -6], [-6.5, -0.5], [3, -5], [-3.5, -6.5], [2.5, -2.5]];
 
-export function prefersReducedMotion() {
+function prefersReducedMotion() {
   return typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 }
 
