@@ -566,14 +566,3 @@ func rewriteOpenCodeCSS(body []byte, prefix string) []byte {
 	body = bytes.ReplaceAll(body, []byte(`url('/`), []byte(`url('`+prefix+`/`))
 	return body
 }
-
-func publicURL(r *http.Request, prefix string) string {
-	scheme := "http"
-	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
-		scheme = "https"
-	}
-	if forwardedHost := r.Header.Get("X-Forwarded-Host"); forwardedHost != "" {
-		return scheme + "://" + forwardedHost + prefix
-	}
-	return scheme + "://" + r.Host + prefix
-}
