@@ -9,11 +9,14 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"anvil/internal/sandbox"
 )
 
 func monitoringTestServer() *Server {
 	s := New(nil, nil)
 	s.systemHost = func(context.Context) hostStats { return hostStats{OS: "test", CPUs: 4, Errors: []string{}} }
+	s.systemStorage = func(context.Context, []sandbox.InventoryEntry) map[string]sandboxStorage { return nil }
 	return s
 }
 

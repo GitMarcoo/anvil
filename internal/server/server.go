@@ -77,7 +77,12 @@ type Server struct {
 	systemCache            *systemSnapshot
 	systemCommand          sandbox.CommandRunner
 	systemHost             func(context.Context) hostStats
+	systemStorage          func(context.Context, []sandbox.InventoryEntry) map[string]sandboxStorage
 	lastDiagnose           time.Time
+	storageMu              sync.Mutex
+	storage                map[string]sandboxStorage
+	storageCheckedAt       time.Time
+	storageRunning         bool
 
 	mu                  sync.RWMutex
 	editorMu            sync.Mutex

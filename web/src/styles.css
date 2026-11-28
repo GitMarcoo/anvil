@@ -794,6 +794,9 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
 .system-table th, .system-table td { padding: 12px 10px; border-bottom: 1px solid var(--border, #313439); vertical-align: top; }
 .system-table th { color: var(--muted, #8c9099); font-weight: 500; }
 .system-table td code { display: block; font-size: 14px; overflow-wrap: anywhere; min-width: 150px; }
+.system-storage { display: flex; flex-direction: column; gap: 4px; min-width: 170px; }
+.system-storage meter { width: 100%; accent-color: #eeaf78; }
+.system-storage small { color: var(--muted, #8c9099); }
 .system-text-button { padding: 5px 0; border: 0; background: none; color: #eeaf78; cursor: pointer; text-align: left; font: inherit; }
 .system-warnings { color: #e8bf78; font-size: 13px; }
 @media (max-width: 1100px) { .system-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
