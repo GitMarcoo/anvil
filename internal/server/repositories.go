@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http"
+	"net/url"
 	"os"
 	"sort"
 
@@ -19,9 +20,10 @@ func (s *Server) listRepositories(w http.ResponseWriter, r *http.Request) {
 			publicRepos = append(publicRepos, repo)
 		}
 	}
+	warnings := []RepositoryWarning{}
 	user := UserFrom(r.Context())
 	if user != nil && s.connections != nil {
-		repos, err := s.userRepositories(r.Context(), user.ID)
+		repos, connectionWarnings, err := s.userRepositories(r.Context(), user.ID)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -29,6 +31,7 @@ func (s *Server) listRepositories(w http.ResponseWriter, r *http.Request) {
 		for _, repo := range repos {
 			add(repo)
 		}
+		warnings = append(warnings, connectionWarnings...)
 	}
 	serverAccess := !s.authEnabled() || s.connections == nil || user.IsAdmin()
 	forgejoURL := os.Getenv("ANVIL_FORGEJO_URL")
@@ -39,15 +42,19 @@ func (s *Server) listRepositories(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		serverSource := forgejoURL
+		if parsed, err := url.Parse(forgejoURL); err == nil && parsed.Host != "" {
+			serverSource = parsed.Host
+		}
 		repos, err := client.ListRepositories(r.Context())
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 		for _, repo := range repos {
-			add(PublicRepository{FullName: repo.FullName, CloneURL: repo.CloneURL, HTMLURL: repo.HTMLURL})
+			add(PublicRepository{FullName: repo.FullName, CloneURL: repo.CloneURL, HTMLURL: repo.HTMLURL, Source: serverSource, Provider: "forgejo"})
 		}
 	}
 	sort.Slice(publicRepos, func(i, j int) bool { return publicRepos[i].FullName < publicRepos[j].FullName })
-	writeJSON(w, http.StatusOK, map[string]any{"repositories": publicRepos})
+	writeJSON(w, http.StatusOK, map[string]any{"repositories": publicRepos, "warnings": warnings})
 }
