@@ -315,14 +315,6 @@ func (c *Client) ChangeSummary(ctx context.Context, repositoryPath string) (Chan
 	return summary, nil
 }
 
-func (c *Client) HasChanges(ctx context.Context, repositoryPath string) (bool, error) {
-	summary, err := c.ChangeSummary(ctx, repositoryPath)
-	if err != nil {
-		return false, err
-	}
-	return summary.ChangedFileCount() > 0 || strings.TrimSpace(summary.DiffStat) != "", nil
-}
-
 func (c *Client) StageAll(ctx context.Context, repositoryPath string) error {
 	summary, err := c.ChangeSummary(ctx, repositoryPath)
 	if err != nil {
@@ -392,13 +384,6 @@ func buildPushCommand(ctx context.Context, repositoryPath string, branch string)
 	cmd.Env = os.Environ()
 	applyCredentials(ctx, cmd)
 	return cmd
-}
-
-func RedactToken(value, token string) string {
-	if token == "" {
-		return value
-	}
-	return strings.ReplaceAll(value, token, "[redacted]")
 }
 
 func parsePorcelainStatus(status string) ChangeSummary {

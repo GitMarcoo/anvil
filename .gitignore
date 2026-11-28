@@ -9,3 +9,6 @@
 web/node_modules/
 web/dist/
 /dist/
+
+# pnpm store, when pnpm puts it in the workspace
+.pnpm-store/
