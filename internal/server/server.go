@@ -53,6 +53,7 @@ type Server struct {
 	secrets                SecretManager
 	auth                   *authState
 	connections            *connectionState
+	integrations           integrationState
 	oauth                  *oauthState
 	sandboxConfigurator    SandboxConfigurator
 	brokerServers          sync.Map

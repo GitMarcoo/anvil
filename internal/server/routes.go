@@ -109,6 +109,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/broker/mcp", s.brokerMCP)
 	mux.HandleFunc("/broker/mcp-proxy/{conn}", s.brokerMCPProxy)
 	mux.HandleFunc("/broker/mcp-proxy/{conn}/{path...}", s.brokerMCPProxy)
+	s.mountIntegrations(mux)
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("GET /system", s.getSystem)
 	mux.HandleFunc("POST /system/diagnose", s.diagnoseSystem)

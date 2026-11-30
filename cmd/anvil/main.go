@@ -10,6 +10,7 @@ import (
 
 	"anvil/internal/config"
 	gitpkg "anvil/internal/git"
+	"anvil/internal/integrations/linear"
 	"anvil/internal/server"
 	"anvil/internal/store"
 
@@ -84,6 +85,8 @@ func newServeCommand() *cobra.Command {
 			if err := enableAccounts(cmd.Context(), srv, sessionStore, logger); err != nil {
 				return err
 			}
+			srv.SetIntegrationRecords(sessionStore)
+			srv.AddIntegration(linear.New(srv.IntegrationHost(), logger))
 			srv.WarmSettings()
 			srv.SetTaskWebhook(os.Getenv("ANVIL_HERMES_WEBHOOK_URL"), os.Getenv("ANVIL_HERMES_WEBHOOK_SECRET"))
 			srv.SetUIDir(cfg.UIDir)
@@ -100,6 +103,7 @@ func newServeCommand() *cobra.Command {
 			}()
 			go srv.RunScheduler(cmd.Context())
 			go srv.RunSleeper(cmd.Context())
+			go srv.StartIntegrations(cmd.Context())
 			logger.Info("starting api server", "address", cfg.Address)
 			return server.ListenAndServe(cmd.Context(), cfg.Address, srv.Handler())
 		},

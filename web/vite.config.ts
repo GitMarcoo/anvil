@@ -20,6 +20,7 @@ export default defineConfig({
       "/auth": "http://localhost:8080",
       "/me": "http://localhost:8080",
       "/admin": "http://localhost:8080",
+      "/integrations": "http://localhost:8080",
       "/system": "http://localhost:8080",
       "/healthz": "http://localhost:8080",
       "/openapi.json": "http://localhost:8080"
