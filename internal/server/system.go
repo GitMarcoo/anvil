@@ -35,12 +35,13 @@ type hostStats struct {
 
 type systemSandbox struct {
 	sandbox.InventoryEntry
-	SessionID    string `json:"sessionId,omitempty"`
-	OwnerName    string `json:"ownerName,omitempty"`
-	Mine         bool   `json:"mine"`
-	SessionTitle string `json:"sessionTitle,omitempty"`
-	SessionRepo  string `json:"sessionRepo,omitempty"`
-	TaskID       string `json:"taskId,omitempty"`
+	SessionID    string          `json:"sessionId,omitempty"`
+	OwnerName    string          `json:"ownerName,omitempty"`
+	Mine         bool            `json:"mine"`
+	SessionTitle string          `json:"sessionTitle,omitempty"`
+	SessionRepo  string          `json:"sessionRepo,omitempty"`
+	TaskID       string          `json:"taskId,omitempty"`
+	Storage      *sandboxStorage `json:"storage,omitempty"`
 }
 
 type systemSnapshot struct {
@@ -137,6 +138,7 @@ func (s *Server) getSystem(w http.ResponseWriter, r *http.Request) {
 			for _, row := range rows {
 				next.Sandboxes = append(next.Sandboxes, systemSandbox{InventoryEntry: row})
 			}
+			s.refreshStorage(rows)
 		}
 		next.CollectedAt = time.Now().UTC()
 		s.systemCache = next
@@ -147,9 +149,14 @@ func (s *Server) getSystem(w http.ResponseWriter, r *http.Request) {
 	result.Sandboxes = make([]systemSandbox, 0, len(all))
 	owners := s.userNames(r)
 	isAdmin := !s.authEnabled() || UserFrom(r.Context()).IsAdmin()
+	storage := s.storageSnapshot()
 	s.mu.RLock()
 	for _, row := range all {
 		row.SessionID, row.SessionTitle, row.SessionRepo, row.TaskID, row.OwnerName, row.Mine = "", "", "", "", "", false
+		row.Storage = nil
+		if item, ok := storage[row.Name]; ok {
+			row.Storage = &item
+		}
 		owner, known := "", false
 		for _, session := range s.sessions {
 			if session.Sandbox != nil && session.Sandbox.Name == row.Name {
