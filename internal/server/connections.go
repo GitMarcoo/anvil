@@ -12,6 +12,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -846,64 +847,153 @@ func (s *Server) forgeClient(ctx context.Context, connection *Connection) (*forg
 	return forge.NewForgejo(connection.BaseURL, token, s.connections.httpClient)
 }
 
+// RepositoryWarning tells the user why a connection's repositories are missing.
+type RepositoryWarning struct {
+	Source  string `json:"source"`
+	Message string `json:"message"`
+}
+
+// repositoryPages caps how many pages of 100 are read from GitHub and GitLab.
+const repositoryPages = 10
+
 // userRepositories lists repositories from the user's own git connections.
 // Clone URLs are the HTTPS ones: the connection's token works over HTTPS on
 // every platform, whether or not the host's SSH is reachable from Anvil.
-func (s *Server) userRepositories(ctx context.Context, ownerID string) ([]PublicRepository, error) {
+// A connection whose listing fails is reported as a warning, not dropped silently.
+func (s *Server) userRepositories(ctx context.Context, ownerID string) ([]PublicRepository, []RepositoryWarning, error) {
 	connections, err := s.connections.store.ListConnections(ctx, ownerID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var repos []PublicRepository
+	var warnings []RepositoryWarning
 	for _, connection := range connections {
 		if connection.Kind != ConnectionGit {
 			continue
 		}
+		source := connectionSource(connection)
+		add := func(fullName, cloneURL, htmlURL string) {
+			repos = append(repos, PublicRepository{FullName: fullName, CloneURL: cloneURL, HTMLURL: htmlURL, Source: source, Provider: connection.Provider})
+		}
+		warn := func(err error) {
+			s.logger.Warn("list repositories", "connection_id", connection.ID, "provider", connection.Provider, "error", err)
+			warnings = append(warnings, RepositoryWarning{Source: source, Message: err.Error()})
+		}
 		token, err := s.connectionSecret(ctx, connection)
 		if err != nil {
+			warn(err)
 			continue
 		}
 		switch connection.Provider {
 		case "forgejo", "gitea":
 			client, err := forge.NewForgejo(connection.BaseURL, token, s.connections.httpClient)
 			if err != nil {
+				warn(err)
 				continue
 			}
 			list, err := client.ListRepositories(ctx)
 			if err != nil {
-				s.logger.Warn("list repositories", "connection_id", connection.ID, "error", err)
+				warn(err)
 				continue
 			}
 			for _, repo := range list {
-				repos = append(repos, PublicRepository{FullName: repo.FullName, CloneURL: firstNonEmptyString(repo.HTTPSURL, repo.CloneURL), HTMLURL: repo.HTMLURL})
+				add(repo.FullName, firstNonEmptyString(repo.HTTPSURL, repo.CloneURL), repo.HTMLURL)
 			}
 		case "github":
-			var list []struct {
-				FullName string `json:"full_name"`
-				CloneURL string `json:"clone_url"`
-				SSHURL   string `json:"ssh_url"`
-				HTMLURL  string `json:"html_url"`
-			}
-			if status, err := s.getJSON(ctx, gitAPIBase("github", connection.BaseURL)+"/user/repos?per_page=100&sort=pushed", gitAPIHeader("github", token), &list); err == nil && status == http.StatusOK {
-				for _, repo := range list {
-					repos = append(repos, PublicRepository{FullName: repo.FullName, CloneURL: firstNonEmptyString(repo.CloneURL, repo.SSHURL), HTMLURL: repo.HTMLURL})
+			err := s.listRepositoryPages(ctx, connection.Provider, gitAPIBase("github", connection.BaseURL)+"/user/repos?per_page=100&sort=pushed", token, func(page []byte) (int, error) {
+				var list []struct {
+					FullName string `json:"full_name"`
+					CloneURL string `json:"clone_url"`
+					SSHURL   string `json:"ssh_url"`
+					HTMLURL  string `json:"html_url"`
 				}
+				if err := json.Unmarshal(page, &list); err != nil {
+					return 0, err
+				}
+				for _, repo := range list {
+					add(repo.FullName, firstNonEmptyString(repo.CloneURL, repo.SSHURL), repo.HTMLURL)
+				}
+				return len(list), nil
+			})
+			if err != nil {
+				warn(err)
 			}
 		case "gitlab":
-			var list []struct {
-				PathWithNamespace string `json:"path_with_namespace"`
-				HTTPURL           string `json:"http_url_to_repo"`
-				SSHURL            string `json:"ssh_url_to_repo"`
-				WebURL            string `json:"web_url"`
-			}
-			if status, err := s.getJSON(ctx, gitAPIBase("gitlab", connection.BaseURL)+"/projects?membership=true&per_page=100&order_by=last_activity_at", gitAPIHeader("gitlab", token), &list); err == nil && status == http.StatusOK {
-				for _, repo := range list {
-					repos = append(repos, PublicRepository{FullName: repo.PathWithNamespace, CloneURL: firstNonEmptyString(repo.HTTPURL, repo.SSHURL), HTMLURL: repo.WebURL})
+			err := s.listRepositoryPages(ctx, connection.Provider, gitAPIBase("gitlab", connection.BaseURL)+"/projects?membership=true&simple=true&per_page=100&order_by=last_activity_at", token, func(page []byte) (int, error) {
+				var list []struct {
+					PathWithNamespace string `json:"path_with_namespace"`
+					HTTPURL           string `json:"http_url_to_repo"`
+					SSHURL            string `json:"ssh_url_to_repo"`
+					WebURL            string `json:"web_url"`
 				}
+				if err := json.Unmarshal(page, &list); err != nil {
+					return 0, err
+				}
+				for _, repo := range list {
+					add(repo.PathWithNamespace, firstNonEmptyString(repo.HTTPURL, repo.SSHURL), repo.WebURL)
+				}
+				return len(list), nil
+			})
+			if err != nil {
+				warn(err)
 			}
 		}
 	}
-	return repos, nil
+	return repos, warnings, nil
+}
+
+// connectionSource names where a connection's repositories come from: its
+// host, so two accounts on one host still group together.
+func connectionSource(connection *Connection) string {
+	if parsed, err := url.Parse(connection.BaseURL); err == nil && parsed.Host != "" {
+		return parsed.Host
+	}
+	return connection.Name
+}
+
+// listRepositoryPages reads a paginated GitHub or GitLab listing, 100 per
+// page, until a short page or repositoryPages. decode returns the page's size.
+func (s *Server) listRepositoryPages(ctx context.Context, provider, endpoint, token string, decode func([]byte) (int, error)) error {
+	for page := 1; page <= repositoryPages; page++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"&page="+strconv.Itoa(page), nil)
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("Authorization", gitAPIHeader(provider, token))
+		resp, err := s.connections.httpClient.Do(req)
+		if err != nil {
+			return err
+		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			return repositoryAccessError(provider, resp.StatusCode)
+		}
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("the host answered HTTP %d", resp.StatusCode)
+		}
+		n, err := decode(body)
+		if err != nil {
+			return errors.New("the host's repository list could not be read")
+		}
+		if n < 100 {
+			return nil
+		}
+	}
+	return nil
+}
+
+// repositoryAccessError explains a refused listing. Git can still work then:
+// pushing needs only repository scopes, listing needs API access.
+func repositoryAccessError(provider string, status int) error {
+	switch provider {
+	case "gitlab":
+		return fmt.Errorf("GitLab refused to list projects (HTTP %d); git still works, but the token needs the read_api or api scope", status)
+	case "github":
+		return fmt.Errorf("GitHub refused to list repositories (HTTP %d); give the token read access to repository metadata", status)
+	}
+	return fmt.Errorf("the host refused to list repositories (HTTP %d)", status)
 }
 
 // branchProtected reports whether pushing to ref is blocked by permissions.

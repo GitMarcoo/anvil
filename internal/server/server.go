@@ -312,6 +312,9 @@ type PublicRepository struct {
 	FullName string `json:"fullName"`
 	CloneURL string `json:"cloneUrl"`
 	HTMLURL  string `json:"htmlUrl,omitempty"`
+	// Source is the host the repository was listed from, such as gitlab.com.
+	Source   string `json:"source,omitempty"`
+	Provider string `json:"provider,omitempty"`
 }
 
 // SessionEditorStarter starts the session's VS Code web editor and returns the
