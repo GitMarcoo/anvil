@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { EnvironmentsPanel } from "./Environments";
 import { AccountPanel, UsersPanel } from "./AccountSettings";
 import { ConnectionsPanel, SignInProvidersPanel } from "./Connections";
+import { LinearPanel } from "./LinearSettings";
 import type { User } from "./Auth";
 import { UpdatesPanel } from "./UpdatesPanel";
 import { AlertsPanel } from "./FinishAlerts";
@@ -145,6 +146,7 @@ export function SettingsView({ user, onSignOut, onOpenEnvironments }: { user?: U
 
     {user && onSignOut && <AccountPanel user={user} onSignOut={onSignOut} />}
     {user && <ConnectionsPanel />}
+    {user && <LinearPanel />}
     <AlertsPanel />
 
     <section className="system-panel" aria-labelledby="keys-title">

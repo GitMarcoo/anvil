@@ -136,6 +136,9 @@ func (s *SQLite) migrate(ctx context.Context) error {
 	if err := s.migrateConnections(ctx); err != nil {
 		return err
 	}
+	if err := s.migrateIntegrations(ctx); err != nil {
+		return err
+	}
 	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schedules (
 		id TEXT PRIMARY KEY,
 		schedule_json TEXT NOT NULL,

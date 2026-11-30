@@ -327,8 +327,10 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		// Requests made internally by the MCP tools already carry their user.
-		if strings.HasPrefix(r.URL.Path, "/broker/") {
+		// Sandboxes and outside services (webhooks, OAuth callbacks) are
+		// checked by their handlers; browser sign-ins are never accepted, which
+		// also lets a provider's cross-site redirect back to Anvil through.
+		if strings.HasPrefix(r.URL.Path, "/broker/") || s.isPublicIntegrationPath(r.URL.Path) {
 			next.ServeHTTP(w, r.WithContext(withUser(r.Context(), nil)))
 			return
 		}
