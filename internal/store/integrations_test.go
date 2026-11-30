@@ -89,3 +89,20 @@ func TestIntegrationRoutesAndRecords(t *testing.T) {
 		t.Fatalf("after delete: %v", err)
 	}
 }
+
+// After an OAuth sign-in the provider sends the browser back cross-site. The
+// pages anyone may load must open (signed out); everything else stays refused.
+func TestCrossSiteNavigationBackFromASignInProvider(t *testing.T) {
+	h := newAuthHarness(t, nil)
+	admin := setupAdmin(t, h)
+	crossSite := []string{"Origin", "", "Sec-Fetch-Site", "cross-site", "Sec-Fetch-Mode", "navigate"}
+	if status, decoded := admin.do(http.MethodGet, "/auth/status", nil, crossSite...); status != http.StatusOK || decoded["user"] != nil {
+		t.Fatalf("public page after a cross-site redirect: status %d, %v", status, decoded)
+	}
+	if status, _ := admin.do(http.MethodGet, "/sessions", nil, crossSite...); status != http.StatusForbidden {
+		t.Fatalf("signed-in page after a cross-site redirect: status %d, want 403", status)
+	}
+	if status, _ := admin.do(http.MethodPost, "/auth/logout", nil, "Origin", "https://evil.example", "Sec-Fetch-Site", "cross-site"); status != http.StatusForbidden {
+		t.Fatalf("cross-site POST: status %d, want 403", status)
+	}
+}

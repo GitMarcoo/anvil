@@ -102,43 +102,60 @@ func validSignature(body []byte, header, secret string) bool {
 // webhook receives Linear's events. Linear waits at most five seconds, so it
 // answers at once and works in the background.
 func (l *Linear) webhook(w http.ResponseWriter, r *http.Request) {
+	// Every refusal is logged with its reason: Linear only shows that a
+	// delivery failed, so the log is where an administrator finds out why.
+	refuse := func(status int, message, reason string, args ...any) {
+		l.logger.Warn("refused Linear webhook: "+reason, append([]any{"status", status, "from", webhookSender(r)}, args...)...)
+		writeError(w, status, message)
+	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxWebhookBody))
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "read body")
+		refuse(http.StatusBadRequest, "read body", "could not read the body", "error", err)
 		return
 	}
 	config, err := l.loadConfig(r.Context())
 	if err != nil || config.WebhookSecretSealed == "" {
-		writeError(w, http.StatusNotFound, "Linear is not set up in Anvil")
+		refuse(http.StatusNotFound, "Linear is not set up in Anvil", "the Linear app is not set up in Settings → Linear")
 		return
 	}
 	secret, err := l.openSecret(config.WebhookSecretSealed, "linear:webhook-secret")
 	if err != nil {
-		l.logger.Warn("open Linear webhook secret", "error", err)
-		writeError(w, http.StatusServiceUnavailable, "webhook secret unavailable")
+		refuse(http.StatusServiceUnavailable, "webhook secret unavailable", "the stored webhook signing secret can't be opened", "error", err)
 		return
 	}
 	if !validSignature(body, r.Header.Get("Linear-Signature"), secret) {
-		writeError(w, http.StatusUnauthorized, "invalid signature")
+		refuse(http.StatusUnauthorized, "invalid signature", "invalid signature; the webhook signing secret in Settings → Linear must match the Linear app's", "signed", r.Header.Get("Linear-Signature") != "")
 		return
 	}
 	var payload webhookPayload
 	if err := json.Unmarshal(body, &payload); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		refuse(http.StatusBadRequest, "invalid json", "invalid JSON", "error", err)
 		return
 	}
 	sent := time.UnixMilli(int64(payload.WebhookTimestamp))
 	if age := l.now().Sub(sent); payload.WebhookTimestamp == 0 || age > maxWebhookAge || age < -maxWebhookAge {
-		writeError(w, http.StatusUnauthorized, "stale webhook")
+		refuse(http.StatusUnauthorized, "stale webhook", "sent too long ago; check the clock on this machine", "age", age.Round(time.Second).String())
 		return
 	}
 	// A resent copy carries the same signature; Linear's SDK skips those too.
 	if l.seenDelivery(r.Header.Get("Linear-Signature")) {
+		l.logger.Info("ignored a repeated Linear webhook", "type", payload.Type, "action", payload.Action)
 		writeJSON(w, http.StatusOK, map[string]string{"status": "duplicate"})
 		return
 	}
+	l.logger.Info("Linear webhook", "type", payload.Type, "action", payload.Action, "agent_session", payload.AgentSession.ID, "issue", payload.identifier())
 	writeJSON(w, http.StatusOK, map[string]string{"status": "accepted"})
 	l.background(func() { l.dispatch(payload) })
+}
+
+// webhookSender is who sent a webhook, as Cloudflare or a proxy reports it.
+func webhookSender(r *http.Request) string {
+	for _, header := range []string{"CF-Connecting-IP", "X-Forwarded-For"} {
+		if value := strings.TrimSpace(strings.Split(r.Header.Get(header), ",")[0]); value != "" {
+			return value
+		}
+	}
+	return r.RemoteAddr
 }
 
 // seenDelivery remembers deliveries by signature, reporting ones it has seen.
