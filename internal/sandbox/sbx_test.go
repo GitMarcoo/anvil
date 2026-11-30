@@ -15,50 +15,6 @@ import (
 	"time"
 )
 
-func TestBuildSBXRunArgsPassesOpenCodeArgs(t *testing.T) {
-	spec := Spec{
-		ID:            "task-1",
-		WorkspacePath: "/repo",
-		Command:       []string{"opencode", "run", "--auto", "--model", "model", "prompt"},
-		Timeout:       time.Minute,
-	}
-	want := []string{"run", "--name", "anvil-task-1", "opencode", "/repo", "--", "run", "--auto", "--model", "model", "prompt"}
-	got := buildSBXRunArgs(Name(spec.ID), spec)
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("args = %#v, want %#v", got, want)
-	}
-}
-
-func TestBuildSBXRunArgsWithTemplate(t *testing.T) {
-	spec := Spec{
-		ID:            "task-1",
-		Template:      "docker.io/acme/anvil-opencode:v1",
-		WorkspacePath: "/repo",
-		Command:       []string{"opencode", "run", "--model", "model", "prompt"},
-		Timeout:       time.Minute,
-	}
-	want := []string{"run", "--name", "anvil-task-1", "--template", "docker.io/acme/anvil-opencode:v1", "opencode", "/repo", "--", "run", "--model", "model", "prompt"}
-	got := buildSBXRunArgs(Name(spec.ID), spec)
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("args = %#v, want %#v", got, want)
-	}
-}
-
-func TestBuildSBXRunArgsWithPublishPorts(t *testing.T) {
-	spec := Spec{
-		ID:            "task-1",
-		WorkspacePath: "/repo",
-		Command:       []string{"opencode", "run", "--model", "model", "prompt"},
-		PublishPorts:  []string{"4096", "8080:3000"},
-		Timeout:       time.Minute,
-	}
-	want := []string{"run", "--name", "anvil-task-1", "--publish", "4096", "--publish", "8080:3000", "opencode", "/repo", "--", "run", "--model", "model", "prompt"}
-	got := buildSBXRunArgs(Name(spec.ID), spec)
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("args = %#v, want %#v", got, want)
-	}
-}
-
 func TestBuildSBXCreateArgsBatchesPublishedPorts(t *testing.T) {
 	spec := Spec{
 		Template:      "docker/sandbox-templates:opencode",
@@ -242,7 +198,7 @@ func TestOpenCodeConfigEnvUsesOpenAIAPIKey(t *testing.T) {
 func TestOpenCodeServerArgsPassConfigToSandbox(t *testing.T) {
 	t.Setenv("ANVIL_OPENAI_API_KEY", "test-secret-not-in-args")
 	t.Setenv("OPENAI_API_KEY", "")
-	args := openCodeServerArgs("task-1", "/repo", "opencode/gpt-5.6-luna", "opencode/deepseek-v4-flash-free", "4096")
+	args := openCodeServerArgsWithDebug("task-1", "/repo", "opencode/gpt-5.6-luna", "opencode/deepseek-v4-flash-free", "4096", false)
 	if args[0] != "exec" || args[1] != "--env" || !strings.HasPrefix(args[2], "OPENCODE_CONFIG_CONTENT=") {
 		t.Fatalf("args = %#v", args)
 	}
@@ -289,7 +245,7 @@ func TestOpenCodeServerArgsOnlyEnablesJVMDebugWhenRequested(t *testing.T) {
 	if !strings.Contains(strings.Join(args, " "), "--env ANVIL_JDWP=1") {
 		t.Fatalf("debug-enabled server args = %#v", args)
 	}
-	args = openCodeServerArgs("task-1", "/repo", "openai/gpt-5.5", "", "4096")
+	args = openCodeServerArgsWithDebug("task-1", "/repo", "openai/gpt-5.5", "", "4096", false)
 	if strings.Contains(strings.Join(args, " "), "ANVIL_JDWP") {
 		t.Fatalf("default server args unexpectedly enable JVM debug: %#v", args)
 	}

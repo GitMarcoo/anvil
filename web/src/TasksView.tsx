@@ -104,7 +104,7 @@ function whenFromCron(cron: string): { frequency: Frequency; time: string; weekd
 }
 
 // describeCron turns the presets above back into words; other expressions are shown as-is.
-export function describeCron(cron: string) {
+function describeCron(cron: string) {
   const parts = cron.trim().split(/\s+/);
   const descriptors: Record<string, string> = { "@hourly": "Every hour", "@daily": "Every day at 00:00", "@midnight": "Every day at 00:00", "@weekly": "Every Sunday at 00:00", "@monthly": "Monthly on the 1st" };
   if (descriptors[cron.trim()]) return descriptors[cron.trim()];

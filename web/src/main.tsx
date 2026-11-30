@@ -20,6 +20,7 @@ import { heatFor, SmithingMark, SparkBurst, sparksFor, useWorkingTab } from "./S
 import { announceFinish, FinishToasts, playFinishSound, type Finish } from "./FinishAlerts";
 import { loadWorkspaceTemplates, startChoiceFor, type WorkspaceTemplate } from "./WorkspaceTemplates";
 import { memorableName, sessionDisplayName } from "./sessionNames";
+import { RepositoryPicker, type RepositoryOption, type RepositoryWarning } from "./RepositoryPicker";
 import "./styles.css";
 
 type Sandbox = {
@@ -100,12 +101,6 @@ type PublicConfig = {
   forgejoConfigured: boolean;
   forgejoUrl?: string;
   idleTimeoutMinutes?: number;
-};
-
-type RepositoryOption = {
-  fullName: string;
-  cloneUrl: string;
-  htmlUrl?: string;
 };
 
 type View = "workspace" | "home" | "tasks" | "environments" | "system" | "settings";
@@ -295,6 +290,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
   const [sessionSearch, setSessionSearch] = useState("");
   const [mobileSessionsOpen, setMobileSessionsOpen] = useState(false);
   const [repositories, setRepositories] = useState<RepositoryOption[]>([]);
+  const [repositoryWarnings, setRepositoryWarnings] = useState<RepositoryWarning[]>([]);
   const [config, setConfig] = useState<PublicConfig | null>(() => readBrowserCache<PublicConfig>("config", 60 * 60 * 1000) || null);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(() => {
     const requested = new URLSearchParams(window.location.search).get("session");
@@ -798,8 +794,9 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
 
   async function refreshRepositories(keepSelection = false) {
     try {
-      const repoData = await request<{ repositories: RepositoryOption[] }>("/repositories");
+      const repoData = await request<{ repositories: RepositoryOption[]; warnings?: RepositoryWarning[] }>("/repositories");
       setRepositories(repoData.repositories);
+      setRepositoryWarnings(repoData.warnings || []);
       const first = repoData.repositories[0]?.cloneUrl;
       if (keepSelection) setRepo((current) => current || first || current);
       else setRepo((current) => repoData.repositories.some((repository) => repository.cloneUrl === current) ? current : first || current);
@@ -809,7 +806,6 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
   }
 
   function openNewSession(options: { repo?: string; isMain?: boolean; baseBranch?: string } = {}) {
-    const nextRepo = options.repo ?? repo;
     if (options.repo) setRepo(options.repo);
     setSessionBaseBranch(options.baseBranch || "");
     setCreateAsMain(options.isMain ?? true);
@@ -1634,7 +1630,8 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
             <small className="model-help">{workspaceTemplates.length > 0 ? "Your own templates are managed in Settings." : "Add your own sandbox images as templates in Settings."}</small>
           </fieldset>
           <label htmlFor="repo-select">Repository</label>
-          {!manualRepo && repositories.length > 0 ? <select id="repo-select" value={repo} onChange={(event) => { const nextRepo = event.target.value; setRepo(nextRepo); setSessionBaseBranch(""); setCreateAsMain(true); }}>{repositories.map((repository) => <option key={repository.cloneUrl} value={repository.cloneUrl}>{repository.fullName}</option>)}</select> : <input id="repo-select" value={repo} onChange={(event) => { const nextRepo = event.target.value; setRepo(nextRepo); setSessionBaseBranch(""); setCreateAsMain(true); }} placeholder="ssh://git@host/owner/repo.git" />}
+          {!manualRepo && repositories.length > 0 ? <RepositoryPicker id="repo-select" repositories={repositories} value={repo} onChange={(nextRepo) => { setRepo(nextRepo); setSessionBaseBranch(""); setCreateAsMain(true); }} /> : <input id="repo-select" value={repo} onChange={(event) => { const nextRepo = event.target.value; setRepo(nextRepo); setSessionBaseBranch(""); setCreateAsMain(true); }} placeholder="ssh://git@host/owner/repo.git" />}
+          {repositoryWarnings.map((warning) => <p className="repo-picker-warning" role="status" key={warning.source + warning.message}><strong>{warning.source}:</strong> {warning.message}</p>)}
           <button className="manual-repo-toggle" type="button" onClick={() => setManualRepo((value) => !value)}>{manualRepo ? "Choose from repository list" : "Enter repository URL instead"}</button>
           <label className="main-session-toggle"><input type="checkbox" checked={createAsMain} onChange={(event) => setCreateAsMain(event.target.checked)} /><span><strong>Keep as this repository’s Main sandbox</strong><small>One Main sandbox is pinned per repository. Replacing it keeps the previous session available under Disposable sessions.</small></span></label>
           <label className="main-session-toggle"><input type="checkbox" checked={autoStartNew} onChange={(event) => setAutoStartNew(event.target.checked)} /><span><strong>Start automatically when Anvil restarts</strong><small>If Anvil restarts while this sandbox is running, it is started again. Stopping it yourself keeps it stopped.</small></span></label>

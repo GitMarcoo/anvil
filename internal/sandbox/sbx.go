@@ -334,10 +334,6 @@ func (s *SBX) WaitForVSCodeServer(ctx context.Context, webURL string) error {
 
 const codeServerVersion = "4.141.0"
 
-func openCodeServerArgs(id string, workspacePath string, model string, smallModel string, port string) []string {
-	return openCodeServerArgsWithDebug(id, workspacePath, model, smallModel, port, false)
-}
-
 func openCodeServerArgsWithDebug(id string, workspacePath string, model string, smallModel string, port string, debugEnabled bool) []string {
 	instructionsPath := filepath.Join(workspacePath, ".git", workspace.AgentInstructionsFilename)
 	dataHome := OpenCodeDataHome(workspacePath)
@@ -571,24 +567,6 @@ func (s *SBX) Remove(ctx context.Context, id string) error {
 		return fmt.Errorf("remove docker sandbox: %w: %s", err, strings.TrimSpace(string(output)))
 	}
 	return nil
-}
-
-func buildSBXRunArgs(name string, spec Spec) []string {
-	args := []string{"run", "--name", name}
-	if spec.Template != "" {
-		args = append(args, "--template", spec.Template)
-	}
-	for _, port := range spec.PublishPorts {
-		if port != "" {
-			args = append(args, "--publish", port)
-		}
-	}
-	args = append(args, sbxOpenCodeAgent, spec.WorkspacePath)
-	if len(spec.Command) > 1 && spec.Command[0] == sbxOpenCodeAgent {
-		args = append(args, "--")
-		args = append(args, spec.Command[1:]...)
-	}
-	return args
 }
 
 func (s *SBX) remove(name string) {

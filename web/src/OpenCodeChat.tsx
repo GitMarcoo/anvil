@@ -257,7 +257,6 @@ export function OpenCodeChat({ session, model, models, onModelChange, onModelsCh
   const [respondingPermission, setRespondingPermission] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [diffs, setDiffs] = useState<Array<{ file: string; additions: number; deletions: number }>>([]);
-  const [showDiffs, setShowDiffs] = useState(false);
   const feedRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const draftRef = useRef<HTMLTextAreaElement | null>(null);

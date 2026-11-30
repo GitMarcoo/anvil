@@ -165,7 +165,7 @@ func (s *Server) terminal(ws *websocket.Conn) {
 			}
 			continue
 		}
-		_, _ = io.WriteString(process.pty, string(raw))
+		_, _ = process.pty.Write(raw)
 	}
 }
 

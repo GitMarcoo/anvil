@@ -20,7 +20,7 @@ let audio: AudioContext | null = null;
 
 // playClink strikes a short metallic note: a few inharmonic partials that ring
 // out fast, made in the browser so no sound file ships.
-export function playClink() {
+function playClink() {
   try {
     audio = audio || new AudioContext();
     if (audio.state === "suspended") void audio.resume();

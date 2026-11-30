@@ -246,7 +246,7 @@ instruction files). That file is put together from three layers, most general
 first:
 
 1. **Anvil's rules**: how to work in a workspace, preview ports, publishing
-   (today's `prompts/coding-agent.md`).
+   (built into Anvil, see `agentInstructions` in `internal/workspace/workspace.go`).
 2. **Environment guide**: from the environment the workspace runs.
 3. **Workspace notes** (optional): a few lines for this workspace only, set
    from the workspace page, for example "the staging database is read-only".

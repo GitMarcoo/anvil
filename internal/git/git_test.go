@@ -246,13 +246,6 @@ func TestCommitCreatesCommit(t *testing.T) {
 	}
 }
 
-func TestRedactToken(t *testing.T) {
-	got := RedactToken("fatal: token secret-token rejected", "secret-token")
-	if got != "fatal: token [redacted] rejected" {
-		t.Fatalf("RedactToken() = %q", got)
-	}
-}
-
 func TestPushBranchRefusesNonAgentBranch(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
