@@ -1,0 +1,78 @@
+# Changelog
+
+What changed in each Anvil release. The newest release is at the top.
+
+A release pull request into `public` adds a `## vX.Y.Z` section here. That
+section becomes the notes of the Forgejo and GitHub releases, and its version is
+the tag the merge gets. Changes not released yet go under `## Unreleased`.
+
+## v0.3.0
+
+### Added
+
+- **Codex as a session agent.** Pick **Start with → Codex** for a new workspace,
+  an extra session, a workspace template or an environment. Codex gets Anvil's
+  workspace instructions and resumes its last conversation after a restart.
+- **Codex sign-in from the dashboard.** **Sign in with ChatGPT** shows a link and
+  a one-time code (Codex's device-code sign-in), notices when you are done and
+  offers to restart Codex. **Settings → Codex** lists the steps.
+- **Codex on your phone.** **Pair phone** shows a code to enter in the ChatGPT
+  app (Codex → Remote), to follow and steer the session from there.
+- **Linear agent.** Delegate a Linear issue to Anvil, or @mention it in a
+  comment: it starts a workspace on the issue's repository, runs the agent and
+  posts the outcome back in Linear. You can reply from Linear or open the
+  workspace in Anvil. Incoming Linear webhooks are logged.
+- **Sandbox storage.** Each workspace shows how much disk its sandbox uses.
+- The repository picker groups repositories by git host and explains why a
+  repository might be missing.
+
+### Fixed
+
+- On iPhone, the **Create workspace** button at the end of the New Workspace
+  dialog could not be tapped: the bottom bar covered it. Dialogs now sit above
+  the bar, fit the visible screen and scroll from the top on phones.
+- iOS no longer zooms in when you tap a form field.
+- Error messages show the server's message instead of raw JSON.
+- The branch picker says "Branches unavailable" instead of loading forever.
+- Native controls (date pickers, selects, scrollbars) and the CPU, memory and
+  disk meters are dark, matching the theme.
+- On phones, branch actions wrap instead of being cut off, and the action that
+  deletes a workspace says "Delete workspace".
+- Layout fixes for 320px phones and for iPad-sized screens.
+- Public pages open after a sign-in redirect.
+
+## v0.2.0
+
+### Changed
+
+- Each merge into `public` is tagged with the next release version.
+- Session links and private host names are kept out of the public export.
+- Removed unused code, prompts and CSS.
+
+## v0.1.2
+
+### Added
+
+- The Anvil icon and a social preview image.
+- A filtered public export of Anvil to GitHub.
+
+### Fixed
+
+- Forgejo is no longer asked to make a pull request's author its reviewer.
+
+## v0.1.1
+
+### Fixed
+
+- The repository list shows connected repositories and accepts a git host's SSH
+  name.
+- The installer no longer hangs on sbx, and it sets up the sandbox network
+  policy.
+
+## v0.1.0
+
+First release: a web dashboard to run coding agents (OpenCode, Claude Code,
+Gemini) in Docker sandboxes, with a browser terminal, VS Code editor, app
+preview, branch actions, environments, a setup checklist, an installable
+release bundle with in-dashboard updates, and a guide for installing Anvil on a
+VM.

@@ -37,7 +37,11 @@ jobs:
           set -euo pipefail
           tag="${GITHUB_REF_NAME}"
           [[ "$tag" =~ ^v[0-9A-Za-z.+-]+$ ]] || { echo "unexpected tag: $tag" >&2; exit 1; }
-          if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" --verify-tag --title "Anvil $tag" --notes "Download the bundle for your machine (amd64 or arm64), then run: tar -xzf anvil-$tag-linux-amd64.tar.gz, cd into the folder, and sudo ./install.sh --install-deps. INSTALL.md in the bundle has the details."
+          # The notes are the tag's section of CHANGELOG.md plus install steps.
+          ./scripts/release-notes.sh "$tag" > release-notes.md
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" --title "Anvil $tag" --notes-file release-notes.md
+          else
+            gh release create "$tag" --verify-tag --title "Anvil $tag" --notes-file release-notes.md
           fi
           gh release upload "$tag" dist/anvil-"$tag"-* --clobber
