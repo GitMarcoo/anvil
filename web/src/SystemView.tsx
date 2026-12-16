@@ -4,6 +4,7 @@ import { sessionDisplayName } from "./sessionNames";
 type Inventory = {
   name: string; agent: string; status: string; workspaces?: string[]; ports?: string[];
   sessionId?: string; sessionTitle?: string; sessionRepo?: string; taskId?: string;
+  storage?: { workspaceBytes?: number; diskUsedBytes?: number; diskTotalBytes?: number; checkedAt: string };
 };
 type Snapshot = {
   collectedAt: string; inventoryCollectedAt?: string; version?: string; sandboxError?: string; grafanaUrl?: string;
@@ -28,6 +29,17 @@ function bytes(value: number) {
   let n = value / 1024, i = 0;
   while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
   return `${n.toFixed(1)} ${units[i]}`;
+}
+
+function Storage({ row }: { row: Inventory }) {
+  const s = row.storage;
+  if (!s) return <small>Measuring…</small>;
+  const running = row.status.toLowerCase() === "running";
+  return <div className="system-storage" title={`Measured ${new Date(s.checkedAt).toLocaleTimeString()}`}>
+    <span>Sandbox disk: {s.diskUsedBytes !== undefined ? <strong>{bytes(s.diskUsedBytes)}</strong> : <small>{running ? "unavailable" : "measured while running"}</small>}{s.diskUsedBytes !== undefined && s.diskTotalBytes ? <small> of {bytes(s.diskTotalBytes)}</small> : null}</span>
+    {s.diskUsedBytes !== undefined && s.diskTotalBytes ? <meter min={0} max={s.diskTotalBytes} value={s.diskUsedBytes} aria-label={`${row.name} sandbox disk`} /> : null}
+    <span>Workspace: {s.workspaceBytes !== undefined ? <strong>{bytes(s.workspaceBytes)}</strong> : <small>—</small>}</span>
+  </div>;
 }
 
 function Metric({ label, value, detail, percent }: { label: string; value: string; detail: string; percent?: number }) {
@@ -107,15 +119,17 @@ export function SystemView({ onSession, onTasks }: { onSession: (id: string) => 
       <div className="system-panel-heading"><h2 id="sandbox-inventory-title">Sandboxes</h2><span>{snapshot?.sandboxes.length ?? "—"} visible{snapshot?.version ? ` · sbx ${snapshot.version}` : ""}</span></div>
       {snapshot?.sandboxError && <p className="inline-error" role="alert">{snapshot.sandboxError}{snapshot.inventoryCollectedAt ? ` · Showing inventory from ${new Date(snapshot.inventoryCollectedAt).toLocaleString()}` : " · Inventory unavailable"}</p>}
       <div className="system-table-scroll"><table className="system-table">
-        <thead><tr><th>Name / owner</th><th>Agent</th><th>Status</th><th>Workspaces</th><th>Published ports</th></tr></thead>
+        <thead><tr><th>Name / owner</th><th>Agent</th><th>Status</th><th>Storage</th><th>Workspaces</th><th>Published ports</th></tr></thead>
         <tbody>{snapshot?.sandboxes.map(row => <tr key={row.name}>
           <td><strong>{row.name}</strong><div>{row.sessionId ? <button className="system-text-button" onClick={() => onSession(row.sessionId!)}>{sessionDisplayName({ id: row.sessionId, title: row.sessionTitle, repo: row.sessionRepo })} ↗</button> : row.taskId ? <button className="system-text-button" onClick={onTasks}>Anvil task: {row.taskId} ↗</button> : <small>Not managed by Anvil</small>}</div></td>
           <td>{row.agent || "—"}</td><td>{row.status || "Unknown"}</td>
+          <td><Storage row={row} /></td>
           <td>{row.workspaces?.length ? row.workspaces.map(path => <code key={path}>{path}</code>) : "—"}</td>
           <td>{row.ports?.length ? row.ports.join(", ") : "—"}</td>
         </tr>)}</tbody>
       </table></div>
       {snapshot && !snapshot.sandboxError && snapshot.sandboxes.length === 0 && <p className="system-note">No sandboxes found.</p>}
+      {snapshot && snapshot.sandboxes.length > 0 && <p className="system-note">Storage is measured every 5 minutes. Sandbox disk is the VM's own disk (images, tools and caches), measured while it runs; workspace is the repository folder on the host.</p>}
     </section>
 
     <section className="system-panel" aria-labelledby="diagnostics-title">

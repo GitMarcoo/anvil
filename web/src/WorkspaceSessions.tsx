@@ -74,7 +74,7 @@ export function WorkspaceSessions({ workspaceId, threads, limit, running, mainBr
     {creating && <form className="ws-new" onSubmit={(event) => { event.preventDefault(); void create(); }}>
       <input aria-label="Session name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Name, e.g. fix-preview" autoFocus />
       <input aria-label="First instruction (optional)" className="ws-new-instruction" value={form.instruction} onChange={(event) => setForm({ ...form, instruction: event.target.value })} placeholder="What should the agent do? (optional)" />
-      <select aria-label="Agent" value={form.agent} onChange={(event) => setForm({ ...form, agent: event.target.value })}><option value="claude">Claude Code</option><option value="opencode">OpenCode</option><option value="gemini">Gemini CLI</option></select>
+      <select aria-label="Agent" value={form.agent} onChange={(event) => setForm({ ...form, agent: event.target.value })}><option value="claude">Claude Code</option><option value="opencode">OpenCode</option><option value="codex">Codex</option><option value="gemini">Gemini CLI</option></select>
       <button type="submit" className="primary" disabled={busy || (!form.name.trim() && !form.instruction.trim())}>{busy ? "Starting…" : "Start"}</button>
       <button type="button" onClick={() => setCreating(false)}>Cancel</button>
     </form>}

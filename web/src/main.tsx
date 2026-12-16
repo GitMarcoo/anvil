@@ -20,6 +20,8 @@ import { heatFor, SmithingMark, SparkBurst, sparksFor, useWorkingTab } from "./S
 import { announceFinish, FinishToasts, playFinishSound, type Finish } from "./FinishAlerts";
 import { loadWorkspaceTemplates, startChoiceFor, type WorkspaceTemplate } from "./WorkspaceTemplates";
 import { memorableName, sessionDisplayName } from "./sessionNames";
+import { CodexRemote } from "./CodexRemote";
+import { RepositoryPicker, type RepositoryOption, type RepositoryWarning } from "./RepositoryPicker";
 import "./styles.css";
 
 type Sandbox = {
@@ -100,12 +102,6 @@ type PublicConfig = {
   forgejoConfigured: boolean;
   forgejoUrl?: string;
   idleTimeoutMinutes?: number;
-};
-
-type RepositoryOption = {
-  fullName: string;
-  cloneUrl: string;
-  htmlUrl?: string;
 };
 
 type View = "workspace" | "home" | "tasks" | "environments" | "system" | "settings";
@@ -295,6 +291,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
   const [sessionSearch, setSessionSearch] = useState("");
   const [mobileSessionsOpen, setMobileSessionsOpen] = useState(false);
   const [repositories, setRepositories] = useState<RepositoryOption[]>([]);
+  const [repositoryWarnings, setRepositoryWarnings] = useState<RepositoryWarning[]>([]);
   const [config, setConfig] = useState<PublicConfig | null>(() => readBrowserCache<PublicConfig>("config", 60 * 60 * 1000) || null);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(() => {
     const requested = new URLSearchParams(window.location.search).get("session");
@@ -415,6 +412,8 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
   const hasThreads = !!activeSession?.workspacePath && (activeSession.mode === "terminal" || activeSession.mode === "opencode-web");
   const { threads, limit: threadLimit, loaded: threadsLoaded, reload: reloadThreads } = useWorkspaceThreads(hasThreads ? activeSession?.id : undefined, pageVisible);
   const currentThread = threads.find((thread) => thread.id === activeThread);
+  // Bumped to reconnect the agent terminal after its agent was restarted.
+  const [agentTerminalRun, setAgentTerminalRun] = useState(0);
   useEffect(() => { if (activeThread && threadsLoaded && !currentThread) setActiveThread(""); }, [activeThread, threadsLoaded, currentThread]);
   const selectedModel = model.trim() || config?.defaultModel || "openai/gpt-5.5";
   const availableModelOptions = modelOptions.length > 0
@@ -729,7 +728,12 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
     const headers = new Headers(init.headers);
     if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
     const response = await fetch(path, { ...init, headers, signal: init.signal || AbortSignal.timeout(15000) });
-    if (!response.ok) throw new Error(await response.text());
+    if (!response.ok) {
+      const text = await response.text();
+      let message = text;
+      try { message = (JSON.parse(text) as { error?: string }).error || text; } catch { /* plain-text error */ }
+      throw new Error(message || `Request failed (${response.status})`);
+    }
     return response.json();
   }
 
@@ -798,8 +802,9 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
 
   async function refreshRepositories(keepSelection = false) {
     try {
-      const repoData = await request<{ repositories: RepositoryOption[] }>("/repositories");
+      const repoData = await request<{ repositories: RepositoryOption[]; warnings?: RepositoryWarning[] }>("/repositories");
       setRepositories(repoData.repositories);
+      setRepositoryWarnings(repoData.warnings || []);
       const first = repoData.repositories[0]?.cloneUrl;
       if (keepSelection) setRepo((current) => current || first || current);
       else setRepo((current) => repoData.repositories.some((repository) => repository.cloneUrl === current) ? current : first || current);
@@ -1013,7 +1018,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
     try {
       await request(`/sessions/${session.id}`, { method: "DELETE" });
       if (activeSessionId === session.id) setActiveSessionId(null);
-      setMessage("Session deleted.");
+      setMessage("Workspace deleted.");
       await refresh();
     } catch (error) {
       setMessage(error instanceof Error ? `Delete failed: ${error.message}` : `Delete failed: ${String(error)}`);
@@ -1192,6 +1197,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
     switch (agent) {
       case "claude": return "docker/sandbox-templates:claude-code";
       case "gemini": return "docker/sandbox-templates:gemini";
+      case "codex": return "docker/sandbox-templates:codex";
       default: return "docker/sandbox-templates:opencode";
     }
   }
@@ -1281,8 +1287,8 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
           <span><strong>Anvil</strong></span>
         </button>
 
-        <button className="new-session-button" type="button" onClick={() => openNewSession()}>
-          <span aria-hidden="true">＋</span> New workspace <kbd>⌘ K</kbd>
+        <button className="new-session-button" type="button" aria-label="New workspace" onClick={() => openNewSession()}>
+          <span aria-hidden="true">＋</span> <span className="new-session-label">New<span className="new-session-label-long"> workspace</span></span> <kbd>⌘ K</kbd>
         </button>
         <button className="mobile-session-toggle" type="button" aria-expanded={mobileSessionsOpen} onClick={() => setMobileSessionsOpen((open) => !open)}>{mobileSessionsOpen ? "Hide" : "Sessions"}</button>
 
@@ -1347,7 +1353,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
             {view === "workspace" && activeSession && !renamingSession && <span className="breadcrumb-thread"><span aria-hidden="true">›</span>{currentThread ? currentThread.name : "Main"}</span>}
             {activeSession && view === "workspace" && <span className={`topbar-status ${activeSession.status}`}><i />{activeSession.status === "restoring" ? "starting" : activeSession.status === "stopped" && activeSession.sleepReason === "idle" ? "sleeping" : activeSession.status}</span>}
             {activeSession && view === "workspace" && sleepLabel(activeSession.sleepsAt) && <span className="sleep-badge" title="Sandboxes stop after a while without use; files and history are kept">{sleepLabel(activeSession.sleepsAt)}</span>}
-            {activeSession && view === "workspace" && activeSession.mode === "terminal" && <span className="agent-badge">{activeSession.agent === "claude" ? "Claude Code · Remote Control" : activeSession.agent === "gemini" ? "Gemini CLI" : "OpenCode terminal"}</span>}
+            {activeSession && view === "workspace" && activeSession.mode === "terminal" && <span className="agent-badge">{activeSession.agent === "claude" ? "Claude Code · Remote Control" : activeSession.agent === "codex" ? "Codex · Remote" : activeSession.agent === "gemini" ? "Gemini CLI" : "OpenCode terminal"}</span>}
             {activeSession?.model && view === "workspace" && <span className="model-badge" title="Model used by this session">{activeSession.model}</span>}
             {activeSession?.debugEnabled && view === "workspace" && <span className="debug-badge" title="Session commands have ANVIL_JDWP=1">JDWP enabled</span>}
           </div>
@@ -1364,7 +1370,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
                 {activeSession.status === "running" && sleepLabel(activeSession.sleepsAt) && <button className="toolbar-button" type="button" title="Keep the sandbox running for two hours" onClick={() => void keepAwake(activeSession)}>Keep awake 2 h</button>}
                 {activeSession.status === "running" && <button className="toolbar-button" type="button" disabled={busy} title="Stop the sandbox now; files, branch and history are kept" onClick={() => void sleepNow(activeSession)}>Sleep now</button>}
                 <button className={`toolbar-button primary-toolbar-button publish-forge quick-dup${currentThread ? " thread-hidden" : ""}`} disabled={busy || !canPublish(activeSession)} type="button" onClick={() => void publishSession(activeSession.id)}>{pendingAction === "publish" ? <><SmithingMark working />Publishing…</> : "Publish changes"}{publishBurst ? <SparkBurst key={publishBurst} /> : null}</button>
-                <button className="icon-button delete-icon side-dup" disabled={busy} type="button" title={pendingAction === "delete" ? "Deleting…" : "Delete session"} aria-label={pendingAction === "delete" ? "Deleting session" : "Delete session"} aria-busy={pendingAction === "delete"} onClick={() => void deleteSession(activeSession)}>{pendingAction === "delete" ? <span className="loader small" /> : "⌫"}</button>
+                <button className="icon-button delete-icon side-dup" disabled={busy} type="button" title={pendingAction === "delete" ? "Deleting…" : "Delete workspace"} aria-label={pendingAction === "delete" ? "Deleting workspace" : "Delete workspace"} aria-busy={pendingAction === "delete"} onClick={() => void deleteSession(activeSession)}>{pendingAction === "delete" ? <span className="loader small" /> : "⌫"}</button>
               </>
             )}
             {config?.forgejoConfigured && <span className="forgejo-indicator"><i /> Forgejo</span>}
@@ -1425,12 +1431,12 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
         ) : activeSession ? (
           <section className="workspace-area">
             <div className="branch-toolbar">
-              <button className="mobile-branch-toggle" type="button" aria-expanded={mobileBranchControlsOpen} onClick={() => setMobileBranchControlsOpen((open) => !open)}>{mobileBranchControlsOpen ? "Hide workspace controls" : `Branch ${branchState?.current || "loading"} · Controls`}</button>
+              <button className="mobile-branch-toggle" type="button" aria-expanded={mobileBranchControlsOpen} onClick={() => setMobileBranchControlsOpen((open) => !open)}>{mobileBranchControlsOpen ? "Hide workspace controls" : `Branch ${branchState?.current || (branchError ? "unavailable" : "loading")} · Controls`}</button>
               <div className={`mobile-branch-controls${mobileBranchControlsOpen ? " mobile-open" : ""}`}>
                 <div className="branch-toolbar-main">
                   <span className="branch-toolbar-label">Branch</span>
                   <select aria-label="Current git branch" value={branchState?.current || ""} disabled={gitBusy || !branchState} onChange={(event) => void switchBranch(event.target.value)}>
-                    {!branchState?.current && <option value="">{branchState ? "Select a branch…" : "Loading branches…"}</option>}
+                    {!branchState?.current && <option value="">{branchState ? "Select a branch…" : branchError ? "Branches unavailable" : "Loading branches…"}</option>}
                     {branchState?.branches.map((branch) => <option key={branch.name} value={branch.name}>{branch.remote ? `Remote · ${branch.name}` : branch.name}</option>)}
                   </select>
                   <button type="button" disabled={!branchState || gitBusy} onClick={() => { setCreatingBranch((open) => !open); setBranchName(""); }}>＋ New branch</button>
@@ -1485,10 +1491,11 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
                 ) : activeSession.status === "running" && (activeSession.mode === "terminal" || activeThread) ? (
                   <>
                     <div className="panel-toolbar chat-toolbar">
-                      <div className="panel-heading"><span className="panel-icon chat-icon">›_</span><div><strong>{activeThread ? `Session · ${currentThread?.name || activeThread}` : activeSession.agent === "claude" ? "Claude Code" : "Agent terminal"}</strong><small>{activeSession.agent === "claude" ? <>Remote Control starts automatically; continue in the Claude app</> : `Interactive ${activeSession.agent || "agent"} session`}</small></div></div>
+                      <div className="panel-heading"><span className="panel-icon chat-icon">›_</span><div><strong>{activeThread ? `Session · ${currentThread?.name || activeThread}` : activeSession.agent === "claude" ? "Claude Code" : activeSession.agent === "codex" ? "Codex" : "Agent terminal"}</strong><small>{activeSession.agent === "claude" ? <>Remote Control starts automatically; continue in the Claude app</> : activeSession.agent === "codex" ? <>Pair the ChatGPT app to continue on your phone</> : `Interactive ${activeSession.agent || "agent"} session`}</small></div></div>
+                      {((activeThread ? currentThread?.agent || activeSession.agent : activeSession.agent) === "codex") && <div className="codex-toolbar"><CodexRemote key={`${activeSession.id}-${activeThread}`} sessionId={activeSession.id} thread={activeThread || undefined} onRestarted={() => setAgentTerminalRun((run) => run + 1)} /></div>}
                     </div>
                     <div className="chat-content">
-                    <TerminalSurface key={`${activeSession.id}-agent-${activeThread}`} session={activeSession} shell={false} thread={activeThread || undefined} />
+                    <TerminalSurface key={`${activeSession.id}-agent-${activeThread}-${agentTerminalRun}`} session={activeSession} shell={false} thread={activeThread || undefined} />
                     </div>
                   </>
                 ) : activeSession.mode === "opencode-web" ? (
@@ -1617,14 +1624,15 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
             <div className="start-card-grid">
               {[
                 { key: "claude", name: "Claude Code", sub: "Terminal agent · Remote Control" },
+                { key: "codex", name: "Codex", sub: "Terminal agent · ChatGPT Remote" },
                 { key: "opencode-web", name: "Agent chat", sub: "OpenCode in the browser" },
                 { key: "terminal", name: "Other agent", sub: "OpenCode or Gemini CLI terminal" }
               ].map((choice) => {
-                const current = selectedTemplateId ? "" : sessionMode === "opencode-web" ? "opencode-web" : sessionAgent === "claude" ? "claude" : "terminal";
+                const current = selectedTemplateId ? "" : sessionMode === "opencode-web" ? "opencode-web" : sessionAgent === "claude" ? "claude" : sessionAgent === "codex" ? "codex" : "terminal";
                 return <button key={choice.key} type="button" className={`start-card${current === choice.key ? " selected" : ""}`} aria-pressed={current === choice.key} onClick={() => {
                   chooseWorkspaceTemplate("");
-                  if (choice.key === "claude") { setSessionMode("terminal"); setSessionAgent("claude"); }
-                  else if (choice.key === "terminal") { setSessionMode("terminal"); if (sessionAgent === "claude") setSessionAgent("opencode"); }
+                  if (choice.key === "claude" || choice.key === "codex") { setSessionMode("terminal"); setSessionAgent(choice.key); }
+                  else if (choice.key === "terminal") { setSessionMode("terminal"); if (sessionAgent === "claude" || sessionAgent === "codex") setSessionAgent("opencode"); }
                   else setSessionMode("opencode-web");
                 }}><strong>{choice.name}</strong><small>{choice.sub}</small></button>;
               })}
@@ -1633,8 +1641,9 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
             <small className="model-help">{workspaceTemplates.length > 0 ? "Your own templates are managed in Settings." : "Add your own sandbox images as templates in Settings."}</small>
           </fieldset>
           <label htmlFor="repo-select">Repository</label>
-          {!manualRepo && repositories.length > 0 ? <select id="repo-select" value={repo} onChange={(event) => { const nextRepo = event.target.value; setRepo(nextRepo); setSessionBaseBranch(""); setCreateAsMain(true); }}>{repositories.map((repository) => <option key={repository.cloneUrl} value={repository.cloneUrl}>{repository.fullName}</option>)}</select> : <input id="repo-select" value={repo} onChange={(event) => { const nextRepo = event.target.value; setRepo(nextRepo); setSessionBaseBranch(""); setCreateAsMain(true); }} placeholder="ssh://git@host/owner/repo.git" />}
-          <button className="manual-repo-toggle" type="button" onClick={() => setManualRepo((value) => !value)}>{manualRepo ? "Choose from repository list" : "Enter repository URL instead"}</button>
+          {!manualRepo && repositories.length > 0 ? <RepositoryPicker id="repo-select" repositories={repositories} value={repo} onChange={(nextRepo) => { setRepo(nextRepo); setSessionBaseBranch(""); setCreateAsMain(true); }} /> : <input id="repo-select" value={repo} onChange={(event) => { const nextRepo = event.target.value; setRepo(nextRepo); setSessionBaseBranch(""); setCreateAsMain(true); }} placeholder="ssh://git@host/owner/repo.git" />}
+          {repositoryWarnings.map((warning) => <p className="repo-picker-warning" role="status" key={warning.source + warning.message}><strong>{warning.source}:</strong> {warning.message}</p>)}
+          {repositories.length > 0 && <button className="manual-repo-toggle" type="button" onClick={() => setManualRepo((value) => !value)}>{manualRepo ? "Choose from repository list" : "Enter repository URL instead"}</button>}
           <label className="main-session-toggle"><input type="checkbox" checked={createAsMain} onChange={(event) => setCreateAsMain(event.target.checked)} /><span><strong>Keep as this repository’s Main sandbox</strong><small>One Main sandbox is pinned per repository. Replacing it keeps the previous session available under Disposable sessions.</small></span></label>
           <label className="main-session-toggle"><input type="checkbox" checked={autoStartNew} onChange={(event) => setAutoStartNew(event.target.checked)} /><span><strong>Start automatically when Anvil restarts</strong><small>If Anvil restarts while this sandbox is running, it is started again. Stopping it yourself keeps it stopped.</small></span></label>
           <label htmlFor="session-base-branch">Start from branch (optional)</label>
@@ -1642,7 +1651,8 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
           <small className="model-help">Sessions clone the latest pushed version of this branch. Uncommitted changes in another session are not copied.</small>
           {sessionMode === "terminal" && sessionAgent === "claude" && <small className="model-help">Uses the Anthropic key from Settings, or sign in with <code>/login</code>. Remote Control starts automatically, so you can continue in the Claude app on your Mac or phone.</small>}
           <label className="debug-toggle"><input type="checkbox" checked={enableJavaDebug} onChange={(event) => setEnableJavaDebug(event.target.checked)} /><span><strong>Enable JVM remote debugging</strong><small>Sets ANVIL_JDWP=1 for sandbox commands. Configure your app to start JDWP on 127.0.0.1:5005 only when this flag is set.</small></span></label>
-          {sessionMode === "terminal" && sessionAgent !== "claude" && <><label htmlFor="session-agent">Terminal agent</label><select id="session-agent" disabled={!!selectedTemplateId} value={sessionAgent} onChange={(event) => setSessionAgent(event.target.value)}><option value="opencode">OpenCode</option><option value="gemini">Gemini CLI</option></select></>}
+          {sessionMode === "terminal" && sessionAgent === "codex" && <small className="model-help">Uses the OpenAI key from Settings, or press <strong>Sign in with ChatGPT</strong> above the terminal once it opens. With a ChatGPT sign-in, <strong>Pair phone</strong> lets you continue in the ChatGPT app on your phone.</small>}
+          {sessionMode === "terminal" && sessionAgent !== "claude" && sessionAgent !== "codex" && <><label htmlFor="session-agent">Terminal agent</label><select id="session-agent" disabled={!!selectedTemplateId} value={sessionAgent} onChange={(event) => setSessionAgent(event.target.value)}><option value="opencode">OpenCode</option><option value="gemini">Gemini CLI</option></select></>}
           {(sessionMode === "opencode-web" || sessionAgent === "opencode") && <><label htmlFor="session-model">Provider and model</label><select id="session-model" value={selectedModel} onChange={(event) => setModel(event.target.value)}>{sessionModelGroups.map((group) => <optgroup label={group.providerName} key={group.providerId}>{group.options.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</optgroup>)}</select><small className="model-help">{modelOptions.length > 0 ? "Showing models from providers connected to OpenCode. Your choice is remembered." : "Choose Anvil’s configured default. Connected provider models appear here once an OpenCode workspace is available."}</small></>}
           <button className="action-button modal-submit" disabled={busy || !repo.trim()} type="button" onClick={() => void createSession()}>{busy ? "Starting sandbox…" : "Create workspace"}<span>↗</span></button>
         </section>

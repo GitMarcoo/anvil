@@ -144,7 +144,7 @@ export function SetupChecklist({ user, forgejoUrl, onOpenSettings }: { user: Use
             </>}
         </Step>
         {isAdmin && <Step index={3} title="Back up the master key" done={keySaved && storageReady}>
-          {!storageReady ? <p className="inline-error" role="alert">{storageError || "The master key is not available, so stored keys are turned off."}</p>
+          {!storageReady ? <p className="inline-error" role="alert">{storageError ? storageError.charAt(0).toUpperCase() + storageError.slice(1) : "The master key is not available, so stored keys are turned off."}</p>
             : keySaved ? <p>Saved. Keep it with your database backups; neither is useful without the other.</p>
             : <>
               <p>Anvil encrypts stored tokens with it. If the server is lost, a database backup can’t be read without it. Copy it into a password manager:</p>

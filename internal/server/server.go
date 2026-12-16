@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -53,6 +54,7 @@ type Server struct {
 	secrets                SecretManager
 	auth                   *authState
 	connections            *connectionState
+	integrations           integrationState
 	oauth                  *oauthState
 	sandboxConfigurator    SandboxConfigurator
 	brokerServers          sync.Map
@@ -76,8 +78,16 @@ type Server struct {
 	diagnoseMu             sync.Mutex
 	systemCache            *systemSnapshot
 	systemCommand          sandbox.CommandRunner
+	codexCommand           sandbox.CommandRunner
+	codexLoginExec         func(context.Context, string) *exec.Cmd
+	codexLogins            sync.Map
 	systemHost             func(context.Context) hostStats
+	systemStorage          func(context.Context, []sandbox.InventoryEntry) map[string]sandboxStorage
 	lastDiagnose           time.Time
+	storageMu              sync.Mutex
+	storage                map[string]sandboxStorage
+	storageCheckedAt       time.Time
+	storageRunning         bool
 
 	mu                  sync.RWMutex
 	editorMu            sync.Mutex
@@ -312,6 +322,9 @@ type PublicRepository struct {
 	FullName string `json:"fullName"`
 	CloneURL string `json:"cloneUrl"`
 	HTMLURL  string `json:"htmlUrl,omitempty"`
+	// Source is the host the repository was listed from, such as gitlab.com.
+	Source   string `json:"source,omitempty"`
+	Provider string `json:"provider,omitempty"`
 }
 
 // SessionEditorStarter starts the session's VS Code web editor and returns the

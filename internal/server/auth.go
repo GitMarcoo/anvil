@@ -327,8 +327,10 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		// Requests made internally by the MCP tools already carry their user.
-		if strings.HasPrefix(r.URL.Path, "/broker/") {
+		// Sandboxes and outside services (webhooks, OAuth callbacks) are
+		// checked by their handlers; browser sign-ins are never accepted, which
+		// also lets a provider's cross-site redirect back to Anvil through.
+		if strings.HasPrefix(r.URL.Path, "/broker/") || s.isPublicIntegrationPath(r.URL.Path) {
 			next.ServeHTTP(w, r.WithContext(withUser(r.Context(), nil)))
 			return
 		}
@@ -339,6 +341,14 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 				return
 			}
 			if user != nil && viaCookie && !sameOrigin(r) {
+				// Coming back from a sign-in provider (Linear, a git host) is a
+				// cross-site navigation. Pages anyone may load are served as
+				// to someone signed out instead of refused; the page then
+				// checks the sign-in itself with a same-site request.
+				if isPublicPath(r) && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+					next.ServeHTTP(w, r)
+					return
+				}
 				writeError(w, http.StatusForbidden, "cross-site request refused")
 				return
 			}

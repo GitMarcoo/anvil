@@ -80,7 +80,12 @@ export function ApiClient({ sessionId, ports, port, onPortChange }: ApiClientPro
       setAgentRequestsLoading(true);
       try {
         const response = await fetch(`/sessions/${encodeURIComponent(sessionId)}/api-requests`);
-        if (!response.ok) throw new Error(await response.text() || `${response.status} ${response.statusText}`);
+        if (!response.ok) {
+          const text = await response.text();
+          let message = text;
+          try { message = (JSON.parse(text) as { error?: string }).error || text; } catch { /* plain-text error */ }
+          throw new Error(message || `${response.status} ${response.statusText}`);
+        }
         const data = await response.json() as { requests?: AgentRequest[] };
         const imported = (data.requests || []).map((item) => ({
           id: `agent:${sessionId}:${item.name}`,

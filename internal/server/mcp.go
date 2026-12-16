@@ -40,7 +40,7 @@ const mcpInstructions = "Anvil runs coding agents in isolated sandboxes against 
 
 func (s *Server) newMCPHandler(api http.Handler) http.Handler {
 	server := mcp.NewServer(&mcp.Implementation{Name: "anvil", Title: "Anvil", Version: "1"}, &mcp.ServerOptions{Instructions: mcpInstructions})
-	tools := &mcpTools{api: api}
+	tools := &mcpTools{api: api, server: s}
 	tools.register(server)
 	if !s.authEnabled() {
 		return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
@@ -57,7 +57,7 @@ func (s *Server) newMCPHandler(api http.Handler) http.Handler {
 			return existing.(*mcp.Server)
 		}
 		userServer := mcp.NewServer(&mcp.Implementation{Name: "anvil", Title: "Anvil", Version: "1"}, &mcp.ServerOptions{Instructions: mcpInstructions})
-		userTools := &mcpTools{api: api, user: user}
+		userTools := &mcpTools{api: api, server: s, user: user}
 		userTools.register(userServer)
 		actual, _ := s.mcpServers.LoadOrStore(user.ID, userServer)
 		return actual.(*mcp.Server)
@@ -65,8 +65,9 @@ func (s *Server) newMCPHandler(api http.Handler) http.Handler {
 }
 
 type mcpTools struct {
-	api  http.Handler
-	user *User
+	api    http.Handler
+	server *Server
+	user   *User
 }
 
 // call runs a request against Anvil's own HTTP API, so tools share its validation.
@@ -139,7 +140,7 @@ type idInput struct {
 type createSessionInput struct {
 	Repo       string `json:"repo" jsonschema:"repository clone URL, from list_repositories"`
 	BaseBranch string `json:"baseBranch,omitempty" jsonschema:"branch to start from; defaults to the repository default branch"`
-	Agent      string `json:"agent,omitempty" jsonschema:"opencode (chat, default) or claude (Claude Code terminal)"`
+	Agent      string `json:"agent,omitempty" jsonschema:"opencode (chat, default), claude (Claude Code terminal) or codex (Codex terminal)"`
 	Model      string `json:"model,omitempty" jsonschema:"provider/model for OpenCode sessions"`
 	IsMain     bool   `json:"isMain,omitempty" jsonschema:"keep as the repository's Main sandbox"`
 }
@@ -214,8 +215,8 @@ func (t *mcpTools) register(server *mcp.Server) {
 	mcp.AddTool(server, &mcp.Tool{Name: "create_session", Description: "Start a session: clones the repository into a new sandbox. Takes about 30 seconds; poll get_session until status is running.", Annotations: mutating("Create session", false)},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in createSessionInput) (*mcp.CallToolResult, any, error) {
 			body := CreateSessionRequest{RepositoryURL: in.Repo, BaseBranch: in.BaseBranch, Model: in.Model, IsMain: in.IsMain, KeepWorkspace: true, WorkspaceRoot: os.Getenv("ANVIL_WORKSPACE_ROOT"), Mode: "opencode-web"}
-			if in.Agent == "claude" {
-				body.Mode, body.Agent = "terminal", "claude"
+			if in.Agent == "claude" || in.Agent == "codex" {
+				body.Mode, body.Agent = "terminal", in.Agent
 			}
 			return t.result(ctx, http.MethodPost, "/sessions", body, nil)
 		})
@@ -305,105 +306,38 @@ func summarizeSessions(data []byte) any {
 	return out
 }
 
-type openCodeConversation struct {
-	ID        string `json:"id"`
-	Directory string `json:"directory"`
-	Time      struct {
-		Created int64 `json:"created"`
-		Updated int64 `json:"updated"`
-	} `json:"time"`
-}
-
-// conversation returns the session's latest OpenCode conversation, creating one when allowed.
-func (t *mcpTools) conversation(ctx context.Context, sessionID string, create bool) (base, directory, conversationID string, model string, err error) {
-	status, data, _ := t.call(ctx, http.MethodGet, "/sessions/"+url.PathEscape(sessionID), nil)
+// chatConversation checks that the caller may use the session (the API answers
+// 404 otherwise) and returns its latest conversation.
+func (t *mcpTools) chatConversation(ctx context.Context, sessionID string, create bool) (string, error) {
+	status, _, _ := t.call(ctx, http.MethodGet, "/sessions/"+url.PathEscape(sessionID), nil)
 	if status != http.StatusOK {
-		return "", "", "", "", fmt.Errorf("session %s not found", sessionID)
+		return "", fmt.Errorf("session %s not found", sessionID)
 	}
-	var session Session
-	if err := json.Unmarshal(data, &session); err != nil {
-		return "", "", "", "", err
-	}
-	if session.Mode != "opencode-web" || session.Status != "running" || session.Sandbox == nil || session.Sandbox.WebURL == "" {
-		return "", "", "", "", fmt.Errorf("session %s is not a running OpenCode chat session (status %s, mode %s)", sessionID, session.Status, session.Mode)
-	}
-	base = "/opencode/" + url.PathEscape(sessionID)
-	directory = session.WorkspacePath
-	query := "?directory=" + url.QueryEscape(directory)
-	status, data, _ = t.call(ctx, http.MethodGet, base+"/session"+query, nil)
-	if status != http.StatusOK {
-		return "", "", "", "", fmt.Errorf("list conversations: status %d", status)
-	}
-	var conversations []openCodeConversation
-	_ = json.Unmarshal(data, &conversations)
-	var latest *openCodeConversation
-	for i := range conversations {
-		c := &conversations[i]
-		if c.Directory != directory {
-			continue
-		}
-		if latest == nil || max(c.Time.Updated, c.Time.Created) > max(latest.Time.Updated, latest.Time.Created) {
-			latest = c
-		}
-	}
-	if latest != nil {
-		return base, directory, latest.ID, session.Model, nil
-	}
-	if !create {
-		return "", "", "", "", fmt.Errorf("session %s has no conversation yet", sessionID)
-	}
-	status, data, _ = t.call(ctx, http.MethodPost, base+"/session"+query, map[string]any{})
-	var created openCodeConversation
-	if status < 200 || status > 299 || json.Unmarshal(data, &created) != nil || created.ID == "" {
-		return "", "", "", "", fmt.Errorf("create conversation: status %d", status)
-	}
-	return base, directory, created.ID, session.Model, nil
+	return t.server.latestConversation(ctx, sessionID, create)
 }
 
 func (t *mcpTools) sendMessage(ctx context.Context, _ *mcp.CallToolRequest, in sendMessageInput) (*mcp.CallToolResult, any, error) {
 	if strings.TrimSpace(in.Text) == "" {
 		return errorResult("text is required"), nil, nil
 	}
-	base, directory, conversationID, sessionModel, err := t.conversation(ctx, in.SessionID, true)
+	conversationID, err := t.chatConversation(ctx, in.SessionID, true)
 	if err != nil {
 		return errorResult(err.Error()), nil, nil
 	}
-	model := strings.TrimSpace(in.Model)
-	if model == "" {
-		model = sessionModel
-	}
-	body := map[string]any{"parts": []map[string]string{{"type": "text", "text": in.Text}}}
-	if provider, id, ok := strings.Cut(model, "/"); ok && provider != "" && id != "" {
-		body["model"] = map[string]string{"providerID": provider, "modelID": id}
-	}
-	status, data, _ := t.call(ctx, http.MethodPost, base+"/session/"+url.PathEscape(conversationID)+"/prompt_async?directory="+url.QueryEscape(directory), body)
-	if status < 200 || status > 299 {
-		return errorResult(fmt.Sprintf("send message: status %d: %s", status, strings.TrimSpace(string(data)))), nil, nil
+	if err := t.server.sendAgentMessage(ctx, in.SessionID, conversationID, in.Text, in.Model); err != nil {
+		return errorResult(err.Error()), nil, nil
 	}
 	return textResult(fmt.Sprintf("Sent to conversation %s. Use get_messages with sessionId %s to read the reply.", conversationID, in.SessionID)), nil, nil
 }
 
 func (t *mcpTools) getMessages(ctx context.Context, _ *mcp.CallToolRequest, in getMessagesInput) (*mcp.CallToolResult, any, error) {
-	base, directory, conversationID, _, err := t.conversation(ctx, in.SessionID, false)
+	conversationID, err := t.chatConversation(ctx, in.SessionID, false)
 	if err != nil {
 		return errorResult(err.Error()), nil, nil
 	}
-	status, data, _ := t.call(ctx, http.MethodGet, base+"/session/"+url.PathEscape(conversationID)+"/message?directory="+url.QueryEscape(directory), nil)
-	if status != http.StatusOK {
-		return errorResult(fmt.Sprintf("read messages: status %d", status)), nil, nil
-	}
-	var messages []struct {
-		Info struct {
-			Role string `json:"role"`
-		} `json:"info"`
-		Parts []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-			Tool string `json:"tool"`
-		} `json:"parts"`
-	}
-	if err := json.Unmarshal(data, &messages); err != nil {
-		return errorResult("decode messages: " + err.Error()), nil, nil
+	messages, err := t.server.agentMessages(ctx, in.SessionID, conversationID)
+	if err != nil {
+		return errorResult(err.Error()), nil, nil
 	}
 	limit := in.Limit
 	if limit <= 0 {

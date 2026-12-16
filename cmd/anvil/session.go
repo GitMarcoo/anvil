@@ -696,6 +696,8 @@ func sessionTemplate(template string, agent string) string {
 		return "docker/sandbox-templates:claude-code"
 	case "gemini":
 		return "docker/sandbox-templates:gemini"
+	case "codex":
+		return "docker/sandbox-templates:codex"
 	default:
 		return "docker/sandbox-templates:opencode"
 	}

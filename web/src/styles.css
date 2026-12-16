@@ -1,6 +1,8 @@
 @import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap");
 
 :root {
+  /* Native controls (pickers, select menus, scrollbars) match the dark theme. */
+  color-scheme: dark;
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color: #e7e8ea;
   background: #101113;
@@ -389,8 +391,10 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
 .art-chat > i.short { width: 56%; }
 .art-chat b { display: block; margin-top: 12px; color: #b7bac0; font: 12px var(--mono); }
 
-.modal-backdrop { z-index: 10; position: fixed; inset: 0; display: grid; place-items: center; padding: 20px; background: rgba(5, 5, 5, .72); backdrop-filter: blur(10px); }
-.new-session-modal { position: relative; width: min(100%, 440px); max-height: calc(100vh - 36px); overflow-y: auto; padding: 28px; border: 1px solid rgba(227, 228, 231, .14); border-radius: 14px; background: #191a1c; box-shadow: 0 30px 100px rgba(0, 0, 0, .55); }
+/* Above the mobile navigation bar and the mobile sessions list, below toasts. */
+.modal-backdrop { z-index: 35; position: fixed; inset: 0; display: grid; place-items: center; padding: max(20px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom)); background: rgba(5, 5, 5, .72); backdrop-filter: blur(10px); }
+/* dvh: on iPhone, 100vh is taller than the visible screen, which hid the bottom of long dialogs. */
+.new-session-modal { position: relative; width: min(100%, 440px); max-height: calc(100vh - 36px); max-height: calc(100dvh - 36px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: 28px; border: 1px solid rgba(227, 228, 231, .14); border-radius: 14px; background: #191a1c; box-shadow: 0 30px 100px rgba(0, 0, 0, .55); }
 .modal-close { position: absolute; top: 15px; right: 16px; width: 27px; height: 27px; display: grid; place-items: center; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: #8a8e97; font-size: 18px; cursor: pointer; }
 .modal-mark { width: 34px; height: 34px; display: grid; place-items: center; margin-bottom: 18px; border: 1px solid rgba(237, 178, 127, .22); border-radius: 9px; background: rgba(237, 178, 127, .08); color: var(--accent); font-size: 16px; }
 .new-session-modal .eyebrow { margin-bottom: 7px; }
@@ -428,6 +432,25 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
 .ide-access-error { margin: 10px 0; color: #e9a194; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .ide-access-requirement { margin-top: 12px; padding: 10px; border: 1px solid rgba(230, 184, 103, .18); border-radius: 7px; background: rgba(93, 70, 34, .13); color: #a5a8af; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .manual-repo-toggle { display: block; margin-top: 8px; padding: 0; border: 0; background: transparent; color: #9a9ea6; font-size: 12px; cursor: pointer; }
+.repo-picker { position: relative; }
+.repo-picker-trigger { width: 100%; min-height: 44px; display: flex; align-items: center; gap: 10px; padding: 7px 11px; border: 1px solid rgba(227, 228, 231, .13); border-radius: 7px; background: #121314; color: #e1e2e4; text-align: left; cursor: pointer; }
+.repo-picker-trigger:hover, .repo-picker-trigger[aria-expanded="true"] { border-color: rgba(237, 178, 127, .48); }
+.repo-picker-value { min-width: 0; flex: 1; display: grid; gap: 2px; }
+.repo-picker-value strong { overflow: hidden; color: #e1e2e4; font-size: 14px; font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }
+.repo-picker-value small { color: var(--faint); font: 500 11px/1.2 var(--mono); }
+.repo-picker-chevron { color: var(--muted); font-size: 12px; }
+.repo-picker-panel { margin-top: 6px; border: 1px solid var(--line-strong); border-radius: 9px; background: #151618; overflow: hidden; }
+.new-session-modal .repo-picker-panel input { min-height: 36px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; }
+.repo-picker-list { max-height: 280px; overflow-y: auto; padding: 4px 0 6px; }
+.repo-picker-source { position: sticky; top: -4px; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px 6px; background: #151618; color: #c9ccd1; font-size: 12px; font-weight: 700; }
+.repo-picker-source i { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 999px; color: var(--muted); font: 500 10px/1.5 var(--mono); font-style: normal; letter-spacing: .04em; }
+.repo-picker-group + .repo-picker-group { border-top: 1px solid var(--line); margin-top: 4px; }
+.repo-picker-namespace-label { padding: 6px 12px 3px 20px; color: var(--faint); font: 500 11px/1.3 var(--mono); overflow-wrap: anywhere; }
+.repo-picker-option { width: 100%; display: block; padding: 6px 12px 6px 30px; border: 0; background: transparent; color: #d3d5d9; font-size: 13px; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.repo-picker-option.active { background: rgba(237, 178, 127, .1); color: #f7d6b9; }
+.repo-picker-option.selected { color: var(--accent-strong); font-weight: 600; }
+.repo-picker-empty { padding: 12px; color: var(--muted); font-size: 13px; }
+.repo-picker-warning { margin: 8px 0 0; padding: 8px 10px; border: 1px solid rgba(242, 153, 74, .28); border-radius: 7px; background: rgba(242, 153, 74, .08); color: #e9c9a8; font-size: 12px; line-height: 1.45; }
 .model-help { display: block; margin-top: 6px; color: #757a84; font-size: 12px; line-height: 1.5; }
 .modal-submit { width: 100%; margin-top: 23px; }
 
@@ -539,6 +562,8 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
 
 @media (max-width: 430px) {
   .new-session-button { gap: 5px; font-size: 12px; }
+  /* Keep top-bar and tab labels on one line on the smallest phones (320–360px). */
+  .new-session-button, .mobile-workspace-tabs button, .mobile-preview-link { white-space: nowrap; }
   .new-session-button > span { font-size: 14px; }
   .ide-connect-button { padding: 0 5px; font-size: 10px; }
   .topbar-status, .model-badge, .debug-badge { display: none; }
@@ -579,7 +604,7 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
   .topbar-actions.mobile-expanded .toolbar-button, .topbar-actions.mobile-expanded .ide-connect-button, .topbar-actions.mobile-expanded .pull-request-link, .topbar-actions.mobile-expanded .primary-toolbar-button { min-height: 40px; padding: 0 12px; font-size: 14px; text-align: left; }
   .topbar-actions.mobile-expanded .pull-request-link { display: flex; align-items: center; }
   .topbar-actions.mobile-expanded .icon-button { width: 100%; height: 40px; display: flex; align-items: center; justify-content: flex-start; gap: 8px; padding: 0 12px; }
-  .topbar-actions.mobile-expanded .icon-button::after { content: "Delete session"; font-size: 14px; }
+  .topbar-actions.mobile-expanded .icon-button::after { content: "Delete workspace"; font-size: 14px; }
   .topbar-actions.mobile-expanded .usage-summary { padding: 2px 4px; }
   .mobile-branch-toggle { width: 100%; min-height: 29px; justify-content: flex-start; padding: 0 8px; border: 1px solid rgba(227, 228, 231, .1); border-radius: 6px; background: rgba(255, 255, 255, .025); color: #abaeb5; font: 12px var(--mono); }
   .mobile-branch-controls { display: none; }
@@ -613,7 +638,8 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
   .icon-button { width: 27px; height: 27px; }
   .workspace-area { padding: 5px 6px 0; }
   .branch-toolbar { flex-wrap: wrap; gap: 5px; margin-bottom: 5px; overflow: visible; }
-  .branch-toolbar-main { width: 100%; flex: 1 1 100%; flex-wrap: nowrap; gap: 5px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+  /* Wrap rather than scroll: a scroll row with a hidden scrollbar cut buttons off with no hint there were more. */
+  .branch-toolbar-main { width: 100%; flex: 1 1 100%; flex-wrap: wrap; gap: 5px; }
   .branch-toolbar-main::-webkit-scrollbar { display: none; }
   .branch-toolbar-label { flex: 0 0 auto; font-size: 11px; }
   .branch-toolbar-main select { width: 145px; flex: 0 0 145px; }
@@ -782,6 +808,14 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
 .system-table th, .system-table td { padding: 12px 10px; border-bottom: 1px solid var(--border, #313439); vertical-align: top; }
 .system-table th { color: var(--muted, #8c9099); font-weight: 500; }
 .system-table td code { display: block; font-size: 14px; overflow-wrap: anywhere; min-width: 150px; }
+.system-storage { display: flex; flex-direction: column; gap: 4px; min-width: 170px; }
+.system-storage meter { width: 100%; accent-color: #eeaf78; }
+/* Native meters draw a light track that glares on the dark theme. */
+.system-metric meter, .system-storage meter { -webkit-appearance: none; appearance: none; height: 6px; border: 0; border-radius: 999px; background: #2a2e33; overflow: hidden; }
+.system-metric meter::-webkit-meter-bar, .system-storage meter::-webkit-meter-bar { height: 6px; border: 0; border-radius: 999px; background: #2a2e33; }
+.system-metric meter::-webkit-meter-optimum-value, .system-storage meter::-webkit-meter-optimum-value { border-radius: 999px; background: #eeaf78; }
+.system-metric meter::-moz-meter-bar, .system-storage meter::-moz-meter-bar { border-radius: 999px; background: #eeaf78; }
+.system-storage small { color: var(--muted, #8c9099); }
 .system-text-button { padding: 5px 0; border: 0; background: none; color: #eeaf78; cursor: pointer; text-align: left; font: inherit; }
 .system-warnings { color: #e8bf78; font-size: 13px; }
 @media (max-width: 1100px) { .system-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -1023,6 +1057,13 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
 @media (max-width: 760px) {
   /* Clear the bottom navigation bar. */
   .toast { right: 16px; bottom: calc(74px + env(safe-area-inset-bottom)); }
+  /* The Codex toolbar shares the terminal header with its title; keep both buttons on one line. */
+  .codex-login-state, .codex-long { display: none; }
+  .codex-toolbar { gap: 6px; }
+  /* Long dialogs scroll from the top on phones; 16px inputs stop iOS zooming in on focus. */
+  .modal-backdrop { place-items: start center; overflow-y: auto; }
+  .new-session-modal { padding: 24px 20px; }
+  .new-session-modal input, .new-session-modal select { font-size: 16px; }
   .mobile-nav.visible { flex: 0 0 auto; display: flex; height: calc(62px + env(safe-area-inset-bottom)); padding: 0 6px env(safe-area-inset-bottom); border-top: 1px solid #24272c; background: #131417; position: relative; z-index: 32; }
   .mobile-nav button { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; border: 0; background: transparent; color: #9ba1a8; font-size: 12px; cursor: pointer; }
   .mobile-nav button.active { color: #ecedee; font-weight: 600; }
@@ -1515,4 +1556,27 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
 @media (prefers-reduced-motion: reduce) {
   .smithing-hammer, .smithing-sparks circle, .brand-mark.working, .forge-loader, .finish-toast { animation: none; }
   .smithing-sparks circle { opacity: 0; }
+}
+.codex-pair-code { margin: 12px 0; font: 600 32px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.12em; color: #ecedee; text-align: center; user-select: all; }
+.codex-pair-output { margin: 12px 0; padding: 10px 12px; max-height: 200px; overflow: auto; border: 1px solid #2a2e33; border-radius: 10px; background: #111315; color: #c9cdd2; font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+.codex-toolbar { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.codex-toolbar .toolbar-button { white-space: nowrap; }
+.codex-pair-modal a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
+.codex-login-state { color: #9ba1a8; font-size: 12px; }
+.codex-login-state.chatgpt { color: #7fcf9a; }
+.codex-dialog-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+
+@media (max-width: 360px) {
+  .new-session-label-long { display: none; }
+  .mobile-workspace-tabs button, .mobile-preview-link { padding: 0 2px; font-size: 12px; }
+  .mobile-session-toggle { padding: 0 7px; }
+}
+
+/* Tablets: the workspace actions wrapped inside each button ("Auto-start off"
+   on three lines) and pushed delete off the edge. Keep labels on one line and
+   let the bar grow a second row instead. */
+@media (min-width: 761px) and (max-width: 1050px) {
+  .topbar { height: auto; min-height: 62px; flex: 0 0 auto; flex-wrap: wrap; row-gap: 6px; padding-top: 8px; padding-bottom: 8px; }
+  .topbar-actions { flex-wrap: wrap; justify-content: flex-end; margin-left: auto; }
+  .topbar-actions .toolbar-button, .topbar-actions .primary-toolbar-button, .topbar-actions .ide-connect-button { white-space: nowrap; }
 }

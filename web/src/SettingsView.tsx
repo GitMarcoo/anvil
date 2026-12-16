@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { EnvironmentsPanel } from "./Environments";
 import { AccountPanel, UsersPanel } from "./AccountSettings";
 import { ConnectionsPanel, SignInProvidersPanel } from "./Connections";
+import { LinearPanel } from "./LinearSettings";
 import type { User } from "./Auth";
 import { UpdatesPanel } from "./UpdatesPanel";
 import { AlertsPanel } from "./FinishAlerts";
@@ -137,7 +138,7 @@ export function SettingsView({ user, onSignOut, onOpenEnvironments }: { user?: U
 
   return <section className="settings-view">
     <div className="system-heading">
-      <div><p className="eyebrow">CONFIGURATION</p><h1>Settings</h1><p>API keys for agents, Claude Code access, workspace templates, and connecting Claude Code to Anvil.</p></div>
+      <div><p className="eyebrow">CONFIGURATION</p><h1>Settings</h1><p>API keys for agents, Claude Code and Codex access, workspace templates, and connecting Claude Code to Anvil.</p></div>
       <div className="system-actions"><button className="toolbar-button" disabled={loading} onClick={() => void load(true)}>{loading ? "Loading…" : "Refresh"}</button></div>
     </div>
     {notice && <p className="task-notice" role="status">{notice}</p>}
@@ -145,6 +146,7 @@ export function SettingsView({ user, onSignOut, onOpenEnvironments }: { user?: U
 
     {user && onSignOut && <AccountPanel user={user} onSignOut={onSignOut} />}
     {user && <ConnectionsPanel />}
+    {user && <LinearPanel />}
     <AlertsPanel />
 
     <section className="system-panel" aria-labelledby="keys-title">
@@ -175,6 +177,16 @@ export function SettingsView({ user, onSignOut, onOpenEnvironments }: { user?: U
         <button type="button" role="switch" aria-checked={!!settings?.claudeRemoteControl} className={`settings-switch${settings?.claudeRemoteControl ? " on" : ""}`} disabled={!settings || remoteBusy || !!settings.sandboxError || !canManageServer} onClick={() => void toggleRemoteControl()}><span /></button>
       </div>
       {settings?.sandboxError && <p className="inline-error" role="alert">{settings.sandboxError}</p>}
+    </section>
+
+    <section className="system-panel" aria-labelledby="codex-title">
+      <div className="system-panel-heading"><h2 id="codex-title">Codex</h2></div>
+      <ol className="settings-steps">
+        <li>Set the <strong>OpenAI</strong> key above, or sign in with your ChatGPT account: start a session with <strong>Start with → Codex</strong> and press <strong>Sign in with ChatGPT</strong> above its terminal. Anvil shows a link and a code; no command to type.</li>
+        <li>The sign-in stays in that workspace’s sandbox, also after it restarts. Each new workspace asks once.</li>
+        <li>To continue on your phone, press <strong>Pair phone</strong> and enter the code in the ChatGPT app (Codex → Remote → Enter code manually). This needs the ChatGPT sign-in, not an API key.</li>
+      </ol>
+      <p className="system-note">If ChatGPT refuses the code, turn on device code sign-in in ChatGPT → Settings → Security (a workspace admin may need to allow it).</p>
     </section>
 
     {onOpenEnvironments ? <section className="system-panel" aria-labelledby="environments-title">
