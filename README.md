@@ -404,6 +404,8 @@ Runs missed while Anvil is down are skipped rather than replayed, and a run is s
 
 To work with Claude Code, set the Anthropic key or sign in with `/login` inside the session, then choose **Start with → Claude Code** for a new session. To continue that session from the Claude app on your Mac or phone, turn on **Remote Control** in Settings (the `claude.remoteControl` sandbox setting) and Claude Code sessions start with Remote Control already running (`claude --remote-control`). Remote Control needs a Claude subscription sign-in rather than an API key.
 
+To work with Codex, choose **Start with → Codex**. It uses the OpenAI key, or press **Sign in with ChatGPT** above the terminal: Anvil shows a link and a one-time code (ChatGPT's device code sign-in, so nothing has to reach the sandbox), then offers to restart Codex with the sign-in. The sign-in stays in the workspace's sandbox. Codex starts its remote control in the background; press **Pair phone** above the terminal for a short-lived code, then in the ChatGPT app open Codex → Remote → Enter code manually. Remote control needs a ChatGPT sign-in rather than an API key, and a Codex version with `codex remote-control` (update in the sandbox with `npm install -g @openai/codex@latest` if the button says it is missing).
+
 ## Using Anvil from Claude Code (MCP)
 
 Anvil serves an MCP endpoint at `/anvil/mcp`. Add it to Claude Code on your Mac:

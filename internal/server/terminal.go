@@ -284,6 +284,8 @@ func terminalStartCommand(session *Session, agent string, shell bool) string {
 		return sandbox.OpenCodeStorageSetup() + " && exec opencode"
 	case "claude":
 		return claudeStartCommand(instructionsPath)
+	case "codex":
+		return codexStartCommand(instructionsPath)
 	}
 	return "exec " + terminalShellQuote(agent)
 }
@@ -315,6 +317,41 @@ func claudeStartCommandWithPrompt(instructionsPath string, prompt string) string
 		`if printf '%s' "$anvil_claude_help" | grep -q '"auto"'; then set -- "$@" --permission-mode auto; fi; ` +
 		`exec claude "$@" --append-system-prompt "$(cat ` + terminalShellQuote(instructionsPath) + ` 2>/dev/null)"`
 }
+
+// codexStartCommand starts Codex with Anvil's sandbox instructions as developer
+// instructions. If Codex already has a conversation for this directory, for
+// example after the sandbox restarted, it resumes the latest one. Remote control
+// is started in the background so the ChatGPT app can pair with the sandbox
+// (see pairCodexRemote); it needs a ChatGPT sign-in and fails quietly without
+// one. Older Codex versions without these commands start normally.
+func codexStartCommand(instructionsPath string) string {
+	return codexStartCommandWithPrompt(instructionsPath, "")
+}
+
+// codexStartCommandWithPrompt is codexStartCommand that gives a new
+// conversation its first instruction (sessions started with a task).
+func codexStartCommandWithPrompt(instructionsPath string, prompt string) string {
+	first := "set --"
+	if strings.TrimSpace(prompt) != "" {
+		first = "set -- " + terminalShellQuote(prompt)
+	}
+	instructions := ""
+	if data, err := os.ReadFile(instructionsPath); err == nil && len(bytes.TrimSpace(data)) > 0 {
+		// A JSON string is a valid TOML basic string, which -c parses.
+		if encoded, err := json.Marshal(string(data)); err == nil {
+			instructions = " -c " + terminalShellQuote("developer_instructions="+string(encoded))
+		}
+	}
+	return codexRemoteControlStart + " " +
+		`anvil_codex_sessions="${CODEX_HOME:-$HOME/.codex}/sessions"; ` +
+		`if codex resume --help >/dev/null 2>&1 && grep -rqsF "\"cwd\":\"$(pwd)\"" "$anvil_codex_sessions"; then set -- resume --last; else ` + first + `; fi; ` +
+		`exec codex` + instructions + ` "$@"`
+}
+
+// codexRemoteControlStart turns on Codex remote control in the sandbox's Codex
+// app-server daemon without blocking the terminal.
+const codexRemoteControlStart = `if codex remote-control --help >/dev/null 2>&1; then ` +
+	`(codex app-server daemon enable-remote-control >/dev/null 2>&1; codex remote-control start >/dev/null 2>&1) </dev/null & fi;`
 
 func (s *Server) pumpTerminal(process *terminalProcess) {
 	buffer := make([]byte, 32*1024)
@@ -477,6 +514,7 @@ func appendScrollback(buffer []byte, data string) []byte {
 // closeSessionTerminals ends a session's terminal processes, for example when
 // its sandbox stops, restarts or is deleted.
 func (s *Server) closeSessionTerminals(id string) {
+	s.cancelCodexLogin(id)
 	s.terminalsMu.Lock()
 	var processes []*terminalProcess
 	for key, process := range s.terminals {

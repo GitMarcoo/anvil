@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -77,6 +78,9 @@ type Server struct {
 	diagnoseMu             sync.Mutex
 	systemCache            *systemSnapshot
 	systemCommand          sandbox.CommandRunner
+	codexCommand           sandbox.CommandRunner
+	codexLoginExec         func(context.Context, string) *exec.Cmd
+	codexLogins            sync.Map
 	systemHost             func(context.Context) hostStats
 	systemStorage          func(context.Context, []sandbox.InventoryEntry) map[string]sandboxStorage
 	lastDiagnose           time.Time

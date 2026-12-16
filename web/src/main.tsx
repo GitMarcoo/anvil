@@ -20,6 +20,7 @@ import { heatFor, SmithingMark, SparkBurst, sparksFor, useWorkingTab } from "./S
 import { announceFinish, FinishToasts, playFinishSound, type Finish } from "./FinishAlerts";
 import { loadWorkspaceTemplates, startChoiceFor, type WorkspaceTemplate } from "./WorkspaceTemplates";
 import { memorableName, sessionDisplayName } from "./sessionNames";
+import { CodexRemote } from "./CodexRemote";
 import { RepositoryPicker, type RepositoryOption, type RepositoryWarning } from "./RepositoryPicker";
 import "./styles.css";
 
@@ -411,6 +412,8 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
   const hasThreads = !!activeSession?.workspacePath && (activeSession.mode === "terminal" || activeSession.mode === "opencode-web");
   const { threads, limit: threadLimit, loaded: threadsLoaded, reload: reloadThreads } = useWorkspaceThreads(hasThreads ? activeSession?.id : undefined, pageVisible);
   const currentThread = threads.find((thread) => thread.id === activeThread);
+  // Bumped to reconnect the agent terminal after its agent was restarted.
+  const [agentTerminalRun, setAgentTerminalRun] = useState(0);
   useEffect(() => { if (activeThread && threadsLoaded && !currentThread) setActiveThread(""); }, [activeThread, threadsLoaded, currentThread]);
   const selectedModel = model.trim() || config?.defaultModel || "openai/gpt-5.5";
   const availableModelOptions = modelOptions.length > 0
@@ -1189,6 +1192,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
     switch (agent) {
       case "claude": return "docker/sandbox-templates:claude-code";
       case "gemini": return "docker/sandbox-templates:gemini";
+      case "codex": return "docker/sandbox-templates:codex";
       default: return "docker/sandbox-templates:opencode";
     }
   }
@@ -1344,7 +1348,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
             {view === "workspace" && activeSession && !renamingSession && <span className="breadcrumb-thread"><span aria-hidden="true">›</span>{currentThread ? currentThread.name : "Main"}</span>}
             {activeSession && view === "workspace" && <span className={`topbar-status ${activeSession.status}`}><i />{activeSession.status === "restoring" ? "starting" : activeSession.status === "stopped" && activeSession.sleepReason === "idle" ? "sleeping" : activeSession.status}</span>}
             {activeSession && view === "workspace" && sleepLabel(activeSession.sleepsAt) && <span className="sleep-badge" title="Sandboxes stop after a while without use; files and history are kept">{sleepLabel(activeSession.sleepsAt)}</span>}
-            {activeSession && view === "workspace" && activeSession.mode === "terminal" && <span className="agent-badge">{activeSession.agent === "claude" ? "Claude Code · Remote Control" : activeSession.agent === "gemini" ? "Gemini CLI" : "OpenCode terminal"}</span>}
+            {activeSession && view === "workspace" && activeSession.mode === "terminal" && <span className="agent-badge">{activeSession.agent === "claude" ? "Claude Code · Remote Control" : activeSession.agent === "codex" ? "Codex · Remote" : activeSession.agent === "gemini" ? "Gemini CLI" : "OpenCode terminal"}</span>}
             {activeSession?.model && view === "workspace" && <span className="model-badge" title="Model used by this session">{activeSession.model}</span>}
             {activeSession?.debugEnabled && view === "workspace" && <span className="debug-badge" title="Session commands have ANVIL_JDWP=1">JDWP enabled</span>}
           </div>
@@ -1482,10 +1486,11 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
                 ) : activeSession.status === "running" && (activeSession.mode === "terminal" || activeThread) ? (
                   <>
                     <div className="panel-toolbar chat-toolbar">
-                      <div className="panel-heading"><span className="panel-icon chat-icon">›_</span><div><strong>{activeThread ? `Session · ${currentThread?.name || activeThread}` : activeSession.agent === "claude" ? "Claude Code" : "Agent terminal"}</strong><small>{activeSession.agent === "claude" ? <>Remote Control starts automatically; continue in the Claude app</> : `Interactive ${activeSession.agent || "agent"} session`}</small></div></div>
+                      <div className="panel-heading"><span className="panel-icon chat-icon">›_</span><div><strong>{activeThread ? `Session · ${currentThread?.name || activeThread}` : activeSession.agent === "claude" ? "Claude Code" : activeSession.agent === "codex" ? "Codex" : "Agent terminal"}</strong><small>{activeSession.agent === "claude" ? <>Remote Control starts automatically; continue in the Claude app</> : activeSession.agent === "codex" ? <>Pair the ChatGPT app to continue on your phone</> : `Interactive ${activeSession.agent || "agent"} session`}</small></div></div>
+                      {((activeThread ? currentThread?.agent || activeSession.agent : activeSession.agent) === "codex") && <div className="codex-toolbar"><CodexRemote key={`${activeSession.id}-${activeThread}`} sessionId={activeSession.id} thread={activeThread || undefined} onRestarted={() => setAgentTerminalRun((run) => run + 1)} /></div>}
                     </div>
                     <div className="chat-content">
-                    <TerminalSurface key={`${activeSession.id}-agent-${activeThread}`} session={activeSession} shell={false} thread={activeThread || undefined} />
+                    <TerminalSurface key={`${activeSession.id}-agent-${activeThread}-${agentTerminalRun}`} session={activeSession} shell={false} thread={activeThread || undefined} />
                     </div>
                   </>
                 ) : activeSession.mode === "opencode-web" ? (
@@ -1614,14 +1619,15 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
             <div className="start-card-grid">
               {[
                 { key: "claude", name: "Claude Code", sub: "Terminal agent · Remote Control" },
+                { key: "codex", name: "Codex", sub: "Terminal agent · ChatGPT Remote" },
                 { key: "opencode-web", name: "Agent chat", sub: "OpenCode in the browser" },
                 { key: "terminal", name: "Other agent", sub: "OpenCode or Gemini CLI terminal" }
               ].map((choice) => {
-                const current = selectedTemplateId ? "" : sessionMode === "opencode-web" ? "opencode-web" : sessionAgent === "claude" ? "claude" : "terminal";
+                const current = selectedTemplateId ? "" : sessionMode === "opencode-web" ? "opencode-web" : sessionAgent === "claude" ? "claude" : sessionAgent === "codex" ? "codex" : "terminal";
                 return <button key={choice.key} type="button" className={`start-card${current === choice.key ? " selected" : ""}`} aria-pressed={current === choice.key} onClick={() => {
                   chooseWorkspaceTemplate("");
-                  if (choice.key === "claude") { setSessionMode("terminal"); setSessionAgent("claude"); }
-                  else if (choice.key === "terminal") { setSessionMode("terminal"); if (sessionAgent === "claude") setSessionAgent("opencode"); }
+                  if (choice.key === "claude" || choice.key === "codex") { setSessionMode("terminal"); setSessionAgent(choice.key); }
+                  else if (choice.key === "terminal") { setSessionMode("terminal"); if (sessionAgent === "claude" || sessionAgent === "codex") setSessionAgent("opencode"); }
                   else setSessionMode("opencode-web");
                 }}><strong>{choice.name}</strong><small>{choice.sub}</small></button>;
               })}
@@ -1640,7 +1646,8 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
           <small className="model-help">Sessions clone the latest pushed version of this branch. Uncommitted changes in another session are not copied.</small>
           {sessionMode === "terminal" && sessionAgent === "claude" && <small className="model-help">Uses the Anthropic key from Settings, or sign in with <code>/login</code>. Remote Control starts automatically, so you can continue in the Claude app on your Mac or phone.</small>}
           <label className="debug-toggle"><input type="checkbox" checked={enableJavaDebug} onChange={(event) => setEnableJavaDebug(event.target.checked)} /><span><strong>Enable JVM remote debugging</strong><small>Sets ANVIL_JDWP=1 for sandbox commands. Configure your app to start JDWP on 127.0.0.1:5005 only when this flag is set.</small></span></label>
-          {sessionMode === "terminal" && sessionAgent !== "claude" && <><label htmlFor="session-agent">Terminal agent</label><select id="session-agent" disabled={!!selectedTemplateId} value={sessionAgent} onChange={(event) => setSessionAgent(event.target.value)}><option value="opencode">OpenCode</option><option value="gemini">Gemini CLI</option></select></>}
+          {sessionMode === "terminal" && sessionAgent === "codex" && <small className="model-help">Uses the OpenAI key from Settings, or press <strong>Sign in with ChatGPT</strong> above the terminal once it opens. With a ChatGPT sign-in, <strong>Pair phone</strong> lets you continue in the ChatGPT app on your phone.</small>}
+          {sessionMode === "terminal" && sessionAgent !== "claude" && sessionAgent !== "codex" && <><label htmlFor="session-agent">Terminal agent</label><select id="session-agent" disabled={!!selectedTemplateId} value={sessionAgent} onChange={(event) => setSessionAgent(event.target.value)}><option value="opencode">OpenCode</option><option value="gemini">Gemini CLI</option></select></>}
           {(sessionMode === "opencode-web" || sessionAgent === "opencode") && <><label htmlFor="session-model">Provider and model</label><select id="session-model" value={selectedModel} onChange={(event) => setModel(event.target.value)}>{sessionModelGroups.map((group) => <optgroup label={group.providerName} key={group.providerId}>{group.options.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</optgroup>)}</select><small className="model-help">{modelOptions.length > 0 ? "Showing models from providers connected to OpenCode. Your choice is remembered." : "Choose Anvil’s configured default. Connected provider models appear here once an OpenCode workspace is available."}</small></>}
           <button className="action-button modal-submit" disabled={busy || !repo.trim()} type="button" onClick={() => void createSession()}>{busy ? "Starting sandbox…" : "Create workspace"}<span>↗</span></button>
         </section>

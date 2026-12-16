@@ -59,6 +59,26 @@ func TestClaudeTerminalGetsAnvilInstructions(t *testing.T) {
 	}
 }
 
+func TestCodexTerminalGetsAnvilInstructionsAndRemoteControl(t *testing.T) {
+	workspacePath := t.TempDir()
+	if err := os.MkdirAll(workspacePath+"/.git", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(workspacePath+"/.git/ANVIL_AGENT_INSTRUCTIONS.md", []byte("# Rules\nDon't push to \"main\".\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	session := &Session{ID: "session-1", Agent: "codex", WorkspacePath: workspacePath}
+	command := terminalStartCommand(session, "codex", false)
+	for _, want := range []string{"exec codex", "codex remote-control start", "resume --last", `developer_instructions="# Rules\nDon'\''t push to \"main\".\n"`} {
+		if !strings.Contains(command, want) {
+			t.Errorf("codex start command %q does not contain %q", command, want)
+		}
+	}
+	if withTask := codexStartCommandWithPrompt(workspacePath+"/.git/missing.md", "fix the build"); !strings.Contains(withTask, "set -- 'fix the build'") || strings.Contains(withTask, "developer_instructions") {
+		t.Errorf("codex start command with a task = %q", withTask)
+	}
+}
+
 func TestTerminalProcessReplaysOutputToReconnectingClient(t *testing.T) {
 	process := &terminalProcess{clients: map[*terminalClient]struct{}{}, done: make(chan struct{})}
 	first, replay := process.attach()

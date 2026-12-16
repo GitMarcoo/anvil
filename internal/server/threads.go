@@ -176,7 +176,7 @@ func (s *Server) createThread(w http.ResponseWriter, r *http.Request) {
 	if agent == "" {
 		agent = session.Agent
 	}
-	if agent != "claude" && agent != "opencode" && agent != "gemini" {
+	if agent != "claude" && agent != "opencode" && agent != "gemini" && agent != "codex" {
 		agent = "claude"
 	}
 	ctx := s.gitContext(r.Context(), session.OwnerID, session.ID, session.RepositoryURL)
@@ -363,6 +363,8 @@ func threadTerminalCommand(session *Session, id string, shell bool, thread *Thre
 		start = terminalStartCommand(session, agent, true)
 	case agent == "claude":
 		start = claudeStartCommandWithPrompt(filepath.Join(session.WorkspacePath, ".git", workspace.AgentInstructionsFilename), thread.Instruction)
+	case agent == "codex":
+		start = codexStartCommandWithPrompt(filepath.Join(session.WorkspacePath, ".git", workspace.AgentInstructionsFilename), thread.Instruction)
 	default:
 		start = terminalStartCommand(session, agent, false)
 	}
