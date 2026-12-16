@@ -92,7 +92,7 @@ export function CodexRemote({ sessionId, thread, onRestarted }: { sessionId: str
 
   return <>
     {status && stateLabel[status.state] && <small className={`codex-login-state ${status.state}`}>{stateLabel[status.state]}</small>}
-    {!signedIn && <button className="toolbar-button" type="button" title="Sign Codex in with your ChatGPT account" onClick={() => void (status?.state === "pending" ? setDialog("login") : signIn())}>Sign in with ChatGPT</button>}
+    {!signedIn && <button className="toolbar-button" type="button" title="Sign Codex in with your ChatGPT account" onClick={() => void (status?.state === "pending" ? setDialog("login") : signIn())}>Sign in<span className="codex-long"> with ChatGPT</span></button>}
     <button className="toolbar-button" type="button" title="Continue this Codex session from the ChatGPT app on your phone" onClick={() => void pair()}>Pair phone</button>
     {dialog && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}>
       <section className="new-session-modal codex-pair-modal" role="dialog" aria-modal="true" aria-labelledby="codex-dialog-title">

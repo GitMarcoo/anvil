@@ -728,7 +728,12 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
     const headers = new Headers(init.headers);
     if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
     const response = await fetch(path, { ...init, headers, signal: init.signal || AbortSignal.timeout(15000) });
-    if (!response.ok) throw new Error(await response.text());
+    if (!response.ok) {
+      const text = await response.text();
+      let message = text;
+      try { message = (JSON.parse(text) as { error?: string }).error || text; } catch { /* plain-text error */ }
+      throw new Error(message || `Request failed (${response.status})`);
+    }
     return response.json();
   }
 
@@ -1013,7 +1018,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
     try {
       await request(`/sessions/${session.id}`, { method: "DELETE" });
       if (activeSessionId === session.id) setActiveSessionId(null);
-      setMessage("Session deleted.");
+      setMessage("Workspace deleted.");
       await refresh();
     } catch (error) {
       setMessage(error instanceof Error ? `Delete failed: ${error.message}` : `Delete failed: ${String(error)}`);
@@ -1282,8 +1287,8 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
           <span><strong>Anvil</strong></span>
         </button>
 
-        <button className="new-session-button" type="button" onClick={() => openNewSession()}>
-          <span aria-hidden="true">＋</span> New workspace <kbd>⌘ K</kbd>
+        <button className="new-session-button" type="button" aria-label="New workspace" onClick={() => openNewSession()}>
+          <span aria-hidden="true">＋</span> <span className="new-session-label">New<span className="new-session-label-long"> workspace</span></span> <kbd>⌘ K</kbd>
         </button>
         <button className="mobile-session-toggle" type="button" aria-expanded={mobileSessionsOpen} onClick={() => setMobileSessionsOpen((open) => !open)}>{mobileSessionsOpen ? "Hide" : "Sessions"}</button>
 
@@ -1365,7 +1370,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
                 {activeSession.status === "running" && sleepLabel(activeSession.sleepsAt) && <button className="toolbar-button" type="button" title="Keep the sandbox running for two hours" onClick={() => void keepAwake(activeSession)}>Keep awake 2 h</button>}
                 {activeSession.status === "running" && <button className="toolbar-button" type="button" disabled={busy} title="Stop the sandbox now; files, branch and history are kept" onClick={() => void sleepNow(activeSession)}>Sleep now</button>}
                 <button className={`toolbar-button primary-toolbar-button publish-forge quick-dup${currentThread ? " thread-hidden" : ""}`} disabled={busy || !canPublish(activeSession)} type="button" onClick={() => void publishSession(activeSession.id)}>{pendingAction === "publish" ? <><SmithingMark working />Publishing…</> : "Publish changes"}{publishBurst ? <SparkBurst key={publishBurst} /> : null}</button>
-                <button className="icon-button delete-icon side-dup" disabled={busy} type="button" title={pendingAction === "delete" ? "Deleting…" : "Delete session"} aria-label={pendingAction === "delete" ? "Deleting session" : "Delete session"} aria-busy={pendingAction === "delete"} onClick={() => void deleteSession(activeSession)}>{pendingAction === "delete" ? <span className="loader small" /> : "⌫"}</button>
+                <button className="icon-button delete-icon side-dup" disabled={busy} type="button" title={pendingAction === "delete" ? "Deleting…" : "Delete workspace"} aria-label={pendingAction === "delete" ? "Deleting workspace" : "Delete workspace"} aria-busy={pendingAction === "delete"} onClick={() => void deleteSession(activeSession)}>{pendingAction === "delete" ? <span className="loader small" /> : "⌫"}</button>
               </>
             )}
             {config?.forgejoConfigured && <span className="forgejo-indicator"><i /> Forgejo</span>}
@@ -1426,12 +1431,12 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
         ) : activeSession ? (
           <section className="workspace-area">
             <div className="branch-toolbar">
-              <button className="mobile-branch-toggle" type="button" aria-expanded={mobileBranchControlsOpen} onClick={() => setMobileBranchControlsOpen((open) => !open)}>{mobileBranchControlsOpen ? "Hide workspace controls" : `Branch ${branchState?.current || "loading"} · Controls`}</button>
+              <button className="mobile-branch-toggle" type="button" aria-expanded={mobileBranchControlsOpen} onClick={() => setMobileBranchControlsOpen((open) => !open)}>{mobileBranchControlsOpen ? "Hide workspace controls" : `Branch ${branchState?.current || (branchError ? "unavailable" : "loading")} · Controls`}</button>
               <div className={`mobile-branch-controls${mobileBranchControlsOpen ? " mobile-open" : ""}`}>
                 <div className="branch-toolbar-main">
                   <span className="branch-toolbar-label">Branch</span>
                   <select aria-label="Current git branch" value={branchState?.current || ""} disabled={gitBusy || !branchState} onChange={(event) => void switchBranch(event.target.value)}>
-                    {!branchState?.current && <option value="">{branchState ? "Select a branch…" : "Loading branches…"}</option>}
+                    {!branchState?.current && <option value="">{branchState ? "Select a branch…" : branchError ? "Branches unavailable" : "Loading branches…"}</option>}
                     {branchState?.branches.map((branch) => <option key={branch.name} value={branch.name}>{branch.remote ? `Remote · ${branch.name}` : branch.name}</option>)}
                   </select>
                   <button type="button" disabled={!branchState || gitBusy} onClick={() => { setCreatingBranch((open) => !open); setBranchName(""); }}>＋ New branch</button>
@@ -1638,7 +1643,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
           <label htmlFor="repo-select">Repository</label>
           {!manualRepo && repositories.length > 0 ? <RepositoryPicker id="repo-select" repositories={repositories} value={repo} onChange={(nextRepo) => { setRepo(nextRepo); setSessionBaseBranch(""); setCreateAsMain(true); }} /> : <input id="repo-select" value={repo} onChange={(event) => { const nextRepo = event.target.value; setRepo(nextRepo); setSessionBaseBranch(""); setCreateAsMain(true); }} placeholder="ssh://git@host/owner/repo.git" />}
           {repositoryWarnings.map((warning) => <p className="repo-picker-warning" role="status" key={warning.source + warning.message}><strong>{warning.source}:</strong> {warning.message}</p>)}
-          <button className="manual-repo-toggle" type="button" onClick={() => setManualRepo((value) => !value)}>{manualRepo ? "Choose from repository list" : "Enter repository URL instead"}</button>
+          {repositories.length > 0 && <button className="manual-repo-toggle" type="button" onClick={() => setManualRepo((value) => !value)}>{manualRepo ? "Choose from repository list" : "Enter repository URL instead"}</button>}
           <label className="main-session-toggle"><input type="checkbox" checked={createAsMain} onChange={(event) => setCreateAsMain(event.target.checked)} /><span><strong>Keep as this repository’s Main sandbox</strong><small>One Main sandbox is pinned per repository. Replacing it keeps the previous session available under Disposable sessions.</small></span></label>
           <label className="main-session-toggle"><input type="checkbox" checked={autoStartNew} onChange={(event) => setAutoStartNew(event.target.checked)} /><span><strong>Start automatically when Anvil restarts</strong><small>If Anvil restarts while this sandbox is running, it is started again. Stopping it yourself keeps it stopped.</small></span></label>
           <label htmlFor="session-base-branch">Start from branch (optional)</label>
