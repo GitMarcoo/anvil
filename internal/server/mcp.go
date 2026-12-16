@@ -140,7 +140,7 @@ type idInput struct {
 type createSessionInput struct {
 	Repo       string `json:"repo" jsonschema:"repository clone URL, from list_repositories"`
 	BaseBranch string `json:"baseBranch,omitempty" jsonschema:"branch to start from; defaults to the repository default branch"`
-	Agent      string `json:"agent,omitempty" jsonschema:"opencode (chat, default) or claude (Claude Code terminal)"`
+	Agent      string `json:"agent,omitempty" jsonschema:"opencode (chat, default), claude (Claude Code terminal) or codex (Codex terminal)"`
 	Model      string `json:"model,omitempty" jsonschema:"provider/model for OpenCode sessions"`
 	IsMain     bool   `json:"isMain,omitempty" jsonschema:"keep as the repository's Main sandbox"`
 }
@@ -215,8 +215,8 @@ func (t *mcpTools) register(server *mcp.Server) {
 	mcp.AddTool(server, &mcp.Tool{Name: "create_session", Description: "Start a session: clones the repository into a new sandbox. Takes about 30 seconds; poll get_session until status is running.", Annotations: mutating("Create session", false)},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in createSessionInput) (*mcp.CallToolResult, any, error) {
 			body := CreateSessionRequest{RepositoryURL: in.Repo, BaseBranch: in.BaseBranch, Model: in.Model, IsMain: in.IsMain, KeepWorkspace: true, WorkspaceRoot: os.Getenv("ANVIL_WORKSPACE_ROOT"), Mode: "opencode-web"}
-			if in.Agent == "claude" {
-				body.Mode, body.Agent = "terminal", "claude"
+			if in.Agent == "claude" || in.Agent == "codex" {
+				body.Mode, body.Agent = "terminal", in.Agent
 			}
 			return t.result(ctx, http.MethodPost, "/sessions", body, nil)
 		})

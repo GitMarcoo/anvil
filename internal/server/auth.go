@@ -341,6 +341,14 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 				return
 			}
 			if user != nil && viaCookie && !sameOrigin(r) {
+				// Coming back from a sign-in provider (Linear, a git host) is a
+				// cross-site navigation. Pages anyone may load are served as
+				// to someone signed out instead of refused; the page then
+				// checks the sign-in itself with a same-site request.
+				if isPublicPath(r) && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+					next.ServeHTTP(w, r)
+					return
+				}
 				writeError(w, http.StatusForbidden, "cross-site request refused")
 				return
 			}

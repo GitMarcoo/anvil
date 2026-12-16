@@ -60,6 +60,7 @@ var envBases = map[string]string{
 	"claude":   "docker/sandbox-templates:claude-code",
 	"opencode": "docker/sandbox-templates:opencode",
 	"gemini":   "docker/sandbox-templates:gemini",
+	"codex":    "docker/sandbox-templates:codex",
 }
 
 var packageName = regexp.MustCompile(`^[A-Za-z0-9@][A-Za-z0-9@._+/:=<>~-]{0,127}$`)

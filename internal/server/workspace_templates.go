@@ -58,7 +58,7 @@ type workspaceTemplateRequest struct {
 	Guide       string     `json:"guide"`
 }
 
-var workspaceTemplateAgents = []string{"opencode", "claude", "gemini"}
+var workspaceTemplateAgents = []string{"opencode", "claude", "gemini", "codex"}
 
 // normalize trims the request and checks that it describes a session Anvil
 // can start. Agent chat always runs OpenCode.

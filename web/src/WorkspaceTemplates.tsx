@@ -30,6 +30,7 @@ const startChoices = [
   { value: "claude", label: "Claude Code · terminal", mode: "terminal", agent: "claude", baseImage: "docker/sandbox-templates:claude-code" },
   { value: "opencode-web", label: "Agent chat · OpenCode", mode: "opencode-web", agent: "opencode", baseImage: "docker/sandbox-templates:opencode" },
   { value: "opencode", label: "OpenCode · terminal", mode: "terminal", agent: "opencode", baseImage: "docker/sandbox-templates:opencode" },
+  { value: "codex", label: "Codex · terminal", mode: "terminal", agent: "codex", baseImage: "docker/sandbox-templates:codex" },
   { value: "gemini", label: "Gemini CLI · terminal", mode: "terminal", agent: "gemini", baseImage: "docker/sandbox-templates:gemini" }
 ] as const;
 

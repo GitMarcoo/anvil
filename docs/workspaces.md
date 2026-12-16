@@ -19,7 +19,7 @@ tools are in [accounts-and-connections.md](accounts-and-connections.md).
   `.git/anvil-sessions/<name>` (inside the folder the sandbox already mounts,
   and invisible to the Main checkout). The workspace's own checkout is Main.
   Main sandboxes and tasks are not merged into one list yet.
-- **Extra sessions run terminal agents** (Claude Code, OpenCode or Gemini
+- **Extra sessions run terminal agents** (Claude Code, Codex, OpenCode or Gemini
   CLI), also in agent-chat workspaces. The preview ports are shared by the
   whole workspace; there is no separate `PORT` per session yet.
 - **Limits:** at most 8 extra sessions per workspace. Instructions aren't
@@ -201,7 +201,7 @@ checkout you work in, so the two words don't collide.)
 
 ### What an environment contains
 
-- **Base**: the agent it runs (Claude Code, OpenCode or Gemini CLI). This is a
+- **Base**: the agent it runs (Claude Code, Codex, OpenCode or Gemini CLI). This is a
   Docker Sandboxes template, for example `docker/sandbox-templates:claude-code`.
 - **Tools**: picked from a catalog, with versions. Examples: Node 22, Go 1.25,
   Python 3.12, Java 21, Playwright with browsers, LibreOffice, Marp, PostgreSQL

@@ -9,7 +9,7 @@ export const environmentPrefillKey = "anvil.environmentPrefill";
 
 function message(error: unknown) { return error instanceof Error ? error.message : String(error); }
 const words = (text: string) => text.split(/[\s,]+/).map((item) => item.trim()).filter(Boolean);
-const agentLabels: Record<string, string> = { claude: "Claude Code", opencode: "OpenCode (agent chat)", gemini: "Gemini CLI" };
+const agentLabels: Record<string, string> = { claude: "Claude Code", opencode: "OpenCode (agent chat)", codex: "Codex", gemini: "Gemini CLI" };
 
 type BuilderDraft = { name: string; description: string; agent: string; tools: string[]; apt: string; npm: string; pip: string; setup: string; guide: string; customDockerfile: boolean; dockerfile: string };
 
