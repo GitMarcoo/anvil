@@ -21,6 +21,7 @@ The README covers running Anvil locally. Running agents needs Docker Sandboxes (
 
 - Keep a pull request to one change, with tests for new behavior.
 - `make test`, `make lint` and the web typecheck must pass. CI runs them too.
+- For a change users will notice, add a line under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md) (create that heading if it isn't there).
 - Don't include real tokens, hostnames or keys in code, tests or docs. Use `example.com` and made-up values.
 
 By contributing you agree that your contribution is licensed under the [Apache License 2.0](LICENSE).
