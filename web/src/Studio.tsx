@@ -98,6 +98,12 @@ type StudioActions = {
   onStartAgent: (workspace: StudioWorkspace, threadId?: string) => Promise<void>;
 };
 
+const waitingExplanation: Record<string, string> = {
+  permission: "It wants your permission before it goes on.",
+  question: "It asked you something and waits for your answer.",
+  error: "It stopped because of an error. Its screen shows what went wrong."
+};
+
 function AgentPanel({ agent, progress, onClose, displayName, repoName, canWake, onOpen, onWake, onStartAgent }: StudioActions & { agent: StudioAgent; progress: Progress; onClose: () => void }) {
   const { workspace, mood } = agent;
   const xp = xpOf(progress), level = levelFor(xp);
@@ -111,9 +117,9 @@ function AgentPanel({ agent, progress, onClose, displayName, repoName, canWake, 
     try { await action(); } catch (actionError) { setError(actionError instanceof Error ? actionError.message : String(actionError)); } finally { setBusy(false); }
   }
   const explanation: Record<Mood, string> = {
-    working: "", idle: agent.watchable ? "Waiting for its next instruction." : "This agent works in the workspace's chat. Open it to follow along.",
+    working: "", idle: agent.reported ? "Done, and ready for its next instruction." : agent.watchable ? "Nothing on its screen for 90 seconds, so it is probably done. This agent doesn't report its state to Anvil: look at its screen to be sure." : "This agent works in the workspace's chat. Open it to follow along.",
     off: "This agent hasn't been started yet.", starting: "The sandbox is starting.",
-    sleeping: "The sandbox is off. Files, branch and history are kept.", "needs-you": workspace.error || "The sandbox stopped with an error."
+    sleeping: "The sandbox is off. Files, branch and history are kept.", "needs-you": agent.waitingFor ? waitingExplanation[agent.waitingFor] || waitingExplanation.question : workspace.error || "The sandbox stopped with an error."
   };
   const facts: [string, ReactNode][] = [["Agent", kindLabels[agent.kind] || agent.kind], ["Workspace", displayName(workspace)]];
   if (workspace.repo) facts.push(["Repository", repoName(workspace.repo)]);
@@ -131,13 +137,13 @@ function AgentPanel({ agent, progress, onClose, displayName, repoName, canWake, 
     </div>
     {agent.task && <div className="studio-task"><h3>Task</h3><p>{agent.task}</p></div>}
     {explanation[mood] && <p className={`studio-explain${mood === "needs-you" ? " alert" : ""}`}>{explanation[mood]}</p>}
-    {agent.watchable && (mood === "working" || mood === "idle") && <WatchScreen key={agent.key} workspaceId={workspace.id} threadId={agent.threadId} />}
+    {agent.watchable && (mood === "working" || mood === "idle" || agent.waitingFor) && <WatchScreen key={agent.key} workspaceId={workspace.id} threadId={agent.threadId} />}
     <dl>{facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
     {error && <p className="inline-error" role="alert">{error}</p>}
     <footer>
       {canWake(workspace) && <button type="button" className="primary" disabled={busy} onClick={() => void run(() => onWake(workspace))}>{mood === "sleeping" ? "Wake" : "Restart sandbox"}</button>}
       {mood === "off" && agent.watchable && <button type="button" className="primary" disabled={busy} onClick={() => void run(() => onStartAgent(workspace, agent.threadId))}>{busy ? "Starting…" : "Start agent"}</button>}
-      <button type="button" className={mood === "working" || mood === "idle" ? "primary" : ""} onClick={() => onOpen(workspace, agent.threadId)}>{mood === "sleeping" && workspace.sleepReason === "idle" ? "Wake and open" : "Open workspace"}</button>
+      <button type="button" className={mood === "working" || mood === "idle" || agent.waitingFor ? "primary" : ""} onClick={() => onOpen(workspace, agent.threadId)}>{mood === "sleeping" && workspace.sleepReason === "idle" ? "Wake and open" : agent.waitingFor ? "Open and answer" : "Open workspace"}</button>
       {agent.pullRequestUrl && <a href={agent.pullRequestUrl} target="_blank" rel="noreferrer">Pull request ↗</a>}
     </footer>
   </aside>;
@@ -171,7 +177,7 @@ function useCheers(agents: StudioAgent[], ledger: Ledger, settled: boolean) {
       const news: string[] = [];
       if (now.merged > before.merged) { add(gained); news.push("got a pull request merged"); }
       else if (now.opened > before.opened) { add(gained); news.push("opened a pull request"); }
-      else if (before.mood === "working" && agent.mood === "idle") add("Done!");
+      else if (before.mood === "working" && agent.mood === "idle" && agent.reported) add("Done!");
       if (level > before.level) { add(`Level ${level}!`); news.push(`reached level ${level} · ${title}`); }
       if (news.length > 0) found[found.length - 1].banner = `${agent.name} ${news.join(" and ")}`;
     }

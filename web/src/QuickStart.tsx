@@ -148,6 +148,7 @@ export function QuickStart({ workspaces, loaded, repositories, request, template
     if (workspace.status === "failed" || workspace.status === "stale") return { text: workspace.error || "The sandbox could not start", tone: "bad" };
     const state = launch.thread ? workspace.threads?.find((thread) => thread.id === launch.thread)?.state : workspace.agentState;
     if (state === "working") return { text: "Agent is working", tone: "good" };
+    if (state === "waiting") return { text: "Agent needs you", tone: "busy" };
     if (state === "idle") return { text: "Agent is ready", tone: "good" };
     return { text: "Starting the agent…", tone: "busy" };
   }

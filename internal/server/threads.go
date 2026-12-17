@@ -35,9 +35,10 @@ type Thread struct {
 	Instruction    string    `json:"instruction,omitempty"`
 	PullRequestURL string    `json:"pullRequestUrl,omitempty"`
 	CreatedAt      time.Time `json:"createdAt"`
-	// Computed for responses: working (output in the last 90 seconds), idle
-	// (agent running) or not-started.
-	State string `json:"state,omitempty"`
+	// Computed for responses; see agentActivity.
+	State         string `json:"state,omitempty"`
+	WaitingFor    string `json:"waitingFor,omitempty"`
+	StateReported bool   `json:"stateReported,omitempty"`
 	// WorkingSince and OutputRate (bytes per second) are set while working.
 	WorkingSince time.Time `json:"workingSince,omitempty"`
 	OutputRate   float64   `json:"outputRate,omitempty"`
@@ -71,14 +72,19 @@ func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 // decorateThread fills in a thread's computed agent state.
 func (s *Server) decorateThread(sessionID string, thread *Thread) {
 	activity := s.terminalActivity(threadTerminalKey(sessionID, false, thread.ID))
-	thread.State, thread.WorkingSince, thread.OutputRate = activity.State, activity.WorkingSince, activity.OutputRate
+	thread.State, thread.WaitingFor, thread.StateReported = activity.State, activity.WaitingFor, activity.Reported
+	thread.WorkingSince, thread.OutputRate = activity.WorkingSince, activity.OutputRate
 }
 
 // agentActivity is what an agent terminal is doing, for the dashboard.
 type agentActivity struct {
-	// State is working (output in the last 90 seconds), idle (running) or
-	// not-started.
+	// State is working, waiting (for a person), idle (running) or not-started.
 	State string
+	// WaitingFor is why it waits: permission, question or error.
+	WaitingFor string
+	// Reported is set when the agent itself said so. Otherwise the state is a
+	// guess from its output: working means some in the last 90 seconds.
+	Reported bool
 	// WorkingSince is when the current stretch of work began; zero unless working.
 	WorkingSince time.Time
 	// OutputRate is recent output in bytes per second; zero unless working.
@@ -93,17 +99,36 @@ func (s *Server) terminalActivity(key string) agentActivity {
 	if process == nil || process.hasExited() {
 		return agentActivity{State: "not-started"}
 	}
+	report, reported := readAgentReport(process.statePath)
 	now := time.Now()
 	process.mu.Lock()
 	defer process.mu.Unlock()
+	if reported && report.state == "waiting" && report.at.Equal(process.answered) {
+		// Answered, but the agent hasn't said what it does now.
+		reported = false
+	}
+	if reported && report.state != "working" {
+		return agentActivity{State: report.state, WaitingFor: report.reason, Reported: true}
+	}
+	// A working agent keeps its screen moving. One that has gone quiet stopped
+	// without saying so, for example when an older version was interrupted.
 	if now.Sub(process.lastOutput) >= terminalWorkingWindow {
 		return agentActivity{State: "idle"}
 	}
-	return agentActivity{State: "working", WorkingSince: process.workingSince, OutputRate: math.Round(process.outputRate(now))}
+	since := process.workingSince
+	if reported && report.at.Before(now) {
+		since = report.at
+	}
+	return agentActivity{State: "working", Reported: reported, WorkingSince: since, OutputRate: math.Round(process.outputRate(now))}
 }
 
 func threadTerminalKey(sessionID string, shell bool, threadID string) string {
 	return terminalKey(sessionID, shell) + ":" + threadID
+}
+
+// threadAgentKind names the files and tmux session of a session's agent.
+func threadAgentKind(threadID string) string {
+	return "agent-" + threadID
 }
 
 func (s *Server) findThread(sessionID, threadID string) (*Session, *Thread) {
@@ -365,7 +390,7 @@ func threadTerminalCommand(session *Session, id string, shell bool, thread *Thre
 	if agent == "" {
 		agent = "claude"
 	}
-	kind := "agent-" + thread.ID
+	kind := threadAgentKind(thread.ID)
 	var start string
 	switch {
 	case shell:

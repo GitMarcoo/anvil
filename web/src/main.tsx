@@ -18,7 +18,7 @@ import { Studio } from "./Studio";
 import { useStudioProgress } from "./studioProgress";
 import { QuickStart } from "./QuickStart";
 import { WorkspaceSide } from "./WorkspaceSide";
-import { workingActivity, workspaceHint, workspaceState } from "./workspaceState";
+import { waitingText, workingActivity, workspaceHint, workspaceState } from "./workspaceState";
 import { heatFor, SmithingMark, SparkBurst, sparksFor, useWorkingTab } from "./SmithingMark";
 import { announceFinish, FinishToasts, playFinishSound, type Finish } from "./FinishAlerts";
 import { loadWorkspaceTemplates, startChoiceFor, type WorkspaceTemplate } from "./WorkspaceTemplates";
@@ -62,9 +62,11 @@ type Session = {
   lastActivityAt?: string;
   template?: string;
   agentState?: string;
+  agentWaitingFor?: string;
+  agentStateReported?: boolean;
   agentWorkingSince?: string;
   agentOutputRate?: number;
-  threads?: { id: string; name: string; branch: string; agent?: string; instruction?: string; state?: string; workingSince?: string; outputRate?: number; pullRequestUrl?: string }[];
+  threads?: { id: string; name: string; branch: string; agent?: string; instruction?: string; state?: string; waitingFor?: string; stateReported?: boolean; workingSince?: string; outputRate?: number; pullRequestUrl?: string }[];
 };
 
 type Usage = {
@@ -536,7 +538,8 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
     };
   }, [pageVisible, agentsWorking]);
 
-  // Finish alerts: an agent that was working went idle, or its sandbox failed.
+  // Finish alerts: an agent that was working went idle or
+  // waits for someone, or its sandbox failed.
   // Tracking starts with the first list from the server, so states cached from
   // an earlier visit don't raise alerts.
   const [finishes, setFinishes] = useState<Finish[]>([]);
@@ -551,14 +554,15 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
       const name = sessionDisplayName(session);
       const failed = session.status === "failed" || session.status === "stale";
       const agents = [
-        { key: session.id, threadId: undefined as string | undefined, name, detail: `${repositoryName(session.repo) || session.mode} · idle now`, working: session.agentState === "working" },
-        ...(session.threads || []).map((thread) => ({ key: `${session.id}:${thread.id}`, threadId: thread.id, name: thread.name, detail: `Session in ${name} · idle now`, working: thread.state === "working" }))
+        { key: session.id, threadId: undefined as string | undefined, name, place: repositoryName(session.repo) || session.mode, state: session.agentState, waitingFor: session.agentWaitingFor, reported: session.agentStateReported },
+        ...(session.threads || []).map((thread) => ({ key: `${session.id}:${thread.id}`, threadId: thread.id, name: thread.name, place: `Session in ${name}`, state: thread.state, waitingFor: thread.waitingFor, reported: thread.stateReported }))
       ];
       for (const agent of agents) {
-        next.set(agent.key, agent.working);
+        const working = agent.state === "working", waiting = session.status === "running" && agent.state === "waiting";
+        next.set(agent.key, working);
         // Stopping a sandbox by hand also ends the work; that is not news.
-        if (!previous?.get(agent.key) || agent.working || (!failed && session.status !== "running")) continue;
-        found.push({ key: `${agent.key}@${Date.now()}`, workspaceId: session.id, threadId: agent.threadId, name: agent.name, failed, detail: failed ? session.error || "The sandbox stopped with an error." : agent.detail });
+        if (!previous?.get(agent.key) || working || (!failed && session.status !== "running")) continue;
+        found.push({ key: `${agent.key}@${Date.now()}`, workspaceId: session.id, threadId: agent.threadId, name: agent.name, needsYou: failed || waiting, quiet: !agent.reported, detail: failed ? session.error || "The sandbox stopped with an error." : `${agent.place} · ${waiting ? waitingText(agent.waitingFor) : "idle now"}` });
       }
     }
     agentWorkingRef.current = next;
