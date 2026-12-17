@@ -14,6 +14,8 @@ import { SetupChecklist } from "./Onboarding";
 import { ThreadActions, WorkspaceSessions, sleepLabel, useWorkspaceThreads } from "./WorkspaceSessions";
 import { EnvironmentsPanel, environmentPrefillKey } from "./Environments";
 import { WorkspacesHome } from "./WorkspacesHome";
+import { Studio } from "./Studio";
+import { useStudioProgress } from "./studioProgress";
 import { QuickStart } from "./QuickStart";
 import { WorkspaceSide } from "./WorkspaceSide";
 import { workingActivity, workspaceHint, workspaceState } from "./workspaceState";
@@ -62,7 +64,7 @@ type Session = {
   agentState?: string;
   agentWorkingSince?: string;
   agentOutputRate?: number;
-  threads?: { id: string; name: string; branch: string; state?: string; workingSince?: string; outputRate?: number; pullRequestUrl?: string }[];
+  threads?: { id: string; name: string; branch: string; agent?: string; instruction?: string; state?: string; workingSince?: string; outputRate?: number; pullRequestUrl?: string }[];
 };
 
 type Usage = {
@@ -106,12 +108,12 @@ type PublicConfig = {
   idleTimeoutMinutes?: number;
 };
 
-type View = "start" | "workspace" | "home" | "tasks" | "environments" | "system" | "settings";
+type View = "start" | "workspace" | "home" | "studio" | "tasks" | "environments" | "system" | "settings";
 type WorkspaceTab = "agent" | "preview" | "terminal" | "api" | "editor" | "review";
 // "tabs" shows one panel at a time under the header's tab row; "split" keeps
 // the agent on the left and the tools on the right.
 type WorkspaceLayout = "tabs" | "split";
-const views: View[] = ["start", "workspace", "home", "tasks", "environments", "system", "settings"];
+const views: View[] = ["start", "workspace", "home", "studio", "tasks", "environments", "system", "settings"];
 
 // installedApp is true when Anvil runs from the iPhone Home Screen or as a Mac
 // or desktop app, where it opens on the Start screen.
@@ -512,7 +514,9 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
   }, [repo, sessions]);
 
   const workingCount = sessions.filter((session) => workspaceState(session) === "working").length;
-  const agentsWorking = sessions.some((session) => session.agentState === "working" || session.threads?.some((thread) => thread.state === "working"));
+  const workingAgents = sessions.reduce((sum, session) => sum + (session.agentState === "working" ? 1 : 0) + (session.threads || []).filter((thread) => thread.state === "working").length, 0);
+  const agentsWorking = workingAgents > 0;
+  const studioProgress = useStudioProgress(sessions, pageVisible);
   useWorkingTab(workingCount);
 
   // A background tab keeps polling, more slowly, while an agent works, so the
@@ -1303,7 +1307,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
     );
   };
 
-  const navItem = (target: View, label: string, icon: React.ReactNode, count?: number | null) => (
+  const navItem = (target: View, label: string, icon: React.ReactNode, count?: number | string | null) => (
     <button className={`sidebar-nav-item${view === target || (target === "home" && view === "workspace") ? " selected" : ""}`} type="button" aria-current={view === target ? "page" : undefined} onClick={() => openView(target)}>
       {icon}<span>{label}</span>{count != null && <small>{count}</small>}
     </button>
@@ -1327,6 +1331,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
         <nav className="sidebar-nav" aria-label="Pages">
           {navItem("start", "Start", <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>)}
           {navItem("home", "Workspaces", <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" /><path d="m7 9 3 3-3 3M13 15h4" /></svg>, sessions.length)}
+          {navItem("studio", "Studio", <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 21V4h18v17M3 12h18M12 4v8" /><path d="M7.5 21v-4h9v4" /></svg>, workingAgents ? `${workingAgents} working` : null)}
           {navItem("tasks", "Schedules", <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>, scheduleCount)}
           {navItem("environments", "Environments", <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true"><path d="M12 2 3 7v10l9 5 9-5V7z" /><path d="M3 7l9 5 9-5M12 12v10" /></svg>, workspaceTemplates.length || null)}
           {navItem("system", "System", <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4" /></svg>)}
@@ -1373,14 +1378,14 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
       <section className="main-shell">
         <header className={`topbar${view === "workspace" && activeSession ? " workspace-header" : ""}`} ref={topbarRef}>
           <div className="topbar-context">
-            <span className="topbar-kicker">{view === "start" ? "NEW SESSION" : view === "system" ? "MONITORING" : view === "tasks" ? "AUTOMATION" : view === "settings" || view === "environments" ? "CONFIGURATION" : view === "home" ? "WORKSPACES" : "WORKSPACE"}</span>
+            <span className="topbar-kicker">{view === "start" ? "NEW SESSION" : view === "system" ? "MONITORING" : view === "tasks" ? "AUTOMATION" : view === "settings" || view === "environments" ? "CONFIGURATION" : view === "home" ? "WORKSPACES" : view === "studio" ? "YOUR AGENTS" : "WORKSPACE"}</span>
             {view === "workspace" && activeSession ? (renamingSession ? (
               <form className="session-rename-form" onSubmit={(event) => { event.preventDefault(); void renameSession(activeSession.id, renameValue); }}>
                 <input aria-label="Session name" value={renameValue} autoFocus maxLength={80} placeholder={`Automatic (${memorableName(activeSession.id)})`} onChange={(event) => setRenameValue(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); renameActiveRef.current = false; setRenamingSession(false); } }} onBlur={() => void renameSession(activeSession.id, renameValue)} />
               </form>
             ) : (
               <button type="button" className="session-title-button" title="Rename workspace" onClick={() => { setRenameValue(activeSession.title || ""); renameActiveRef.current = true; setRenamingSession(true); }}><strong>{sessionDisplayName(activeSession)}</strong><span aria-hidden="true">✎</span></button>
-            )) : <strong>{view === "start" ? "Start" : view === "system" ? "System health" : view === "tasks" ? "Schedules" : view === "settings" ? "Settings" : view === "environments" ? "Environments" : view === "home" ? "All workspaces" : "Your coding workspace"}</strong>}
+            )) : <strong>{view === "start" ? "Start" : view === "system" ? "System health" : view === "tasks" ? "Schedules" : view === "settings" ? "Settings" : view === "environments" ? "Environments" : view === "home" ? "All workspaces" : view === "studio" ? "Studio" : "Your coding workspace"}</strong>}
             {view === "workspace" && activeSession && !renamingSession && <span className="breadcrumb-thread"><span aria-hidden="true">›</span>{currentThread ? currentThread.name : "Main"}</span>}
             {activeSession && view === "workspace" && <span className={`topbar-status ${activeSession.status}`}><i />{activeSession.status === "restoring" ? "starting" : activeSession.status === "stopped" && activeSession.sleepReason === "idle" ? "sleeping" : activeSession.status}</span>}
             {activeSession && view === "workspace" && sleepLabel(activeSession.sleepsAt) && <span className="sleep-badge" title="Sandboxes stop after a while without use; files and history are kept">{sleepLabel(activeSession.sleepsAt)}</span>}
@@ -1454,6 +1459,21 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
             envName={envLabel}
             onOpen={(workspace) => selectSession(workspace as Session)}
             onStart={(workspace) => { const session = workspace as Session; if (session.sleepReason !== "idle" && canRestart(session)) void restartSession(session.id); selectSession(session); }}
+            onNew={() => openNewSession()}
+          />
+        ) : view === "studio" ? (
+          <Studio
+            workspaces={sessions}
+            loaded={sessionsLoaded}
+            ledger={studioProgress.ledger}
+            settled={studioProgress.settled}
+            visible={pageVisible}
+            displayName={(workspace) => sessionDisplayName(workspace)}
+            repoName={repositoryName}
+            canWake={(workspace) => canRestart(workspace as Session)}
+            onOpen={(workspace, thread) => openFromStart(workspace.id, thread)}
+            onWake={(workspace) => restartSession(workspace.id)}
+            onStartAgent={async (workspace, thread) => { await request(`/sessions/${encodeURIComponent(workspace.id)}/agent/start`, { method: "POST", body: JSON.stringify({ thread }) }); await refresh(); }}
             onNew={() => openNewSession()}
           />
         ) : view === "tasks" ? (
@@ -1711,6 +1731,9 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
         </button>
         <button type="button" className={view === "workspace" ? "active" : ""} aria-current={view === "workspace" ? "page" : undefined} onClick={() => { setView("workspace"); setMobileSessionsOpen(true); }}>
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" /><path d="m7 9 3 3-3 3M13 15h4" /></svg>Sessions
+        </button>
+        <button type="button" className={view === "studio" ? "active" : ""} aria-current={view === "studio" ? "page" : undefined} onClick={() => openMobileView("studio")}>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 21V4h18v17M3 12h18M12 4v8" /><path d="M7.5 21v-4h9v4" /></svg>Studio
         </button>
         <button type="button" className={view === "tasks" ? "active" : ""} aria-current={view === "tasks" ? "page" : undefined} onClick={() => openMobileView("tasks")}>
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01" /></svg>Schedules

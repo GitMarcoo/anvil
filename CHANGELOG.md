@@ -6,6 +6,17 @@ A release pull request into `public` adds a `## vX.Y.Z` section here. That
 section becomes the notes of the Forgejo and GitHub releases, and its version is
 the tag the merge gets. Changes not released yet go under `## Unreleased`.
 
+## Unreleased
+
+### Added
+
+- **Studio.** A new page draws your agents as pixel-art people in an office:
+  each workspace is a room and each agent has its own cubicle. You can see who
+  is typing, idle, asleep or needs you. Click an agent for its task and its live
+  screen; looking never starts, resizes or types into the agent. Idle agents walk
+  to a shared lounge, and agents level up as they work and get pull requests
+  opened and merged (merges count for Forgejo and Gitea).
+
 ## v0.4.0
 
 ### Added

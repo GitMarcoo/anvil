@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math"
 	"os"
@@ -57,7 +58,9 @@ type terminalProcess struct {
 	// activityAt.
 	activity   float64
 	activityAt time.Time
-	done       chan struct{}
+	// size is the terminal's current size, which watchers draw it at.
+	size pty.Winsize
+	done chan struct{}
 }
 
 // terminalWorkingWindow is how recent output must be for an agent to count as
@@ -80,6 +83,18 @@ func (p *terminalProcess) outputRate(now time.Time) float64 {
 type terminalClient struct {
 	output chan string
 	once   sync.Once
+	// watching clients only look: they can't type or resize, are told the
+	// terminal's size, and don't keep the sandbox awake.
+	watching bool
+}
+
+// terminalDefaultSize is a terminal's size until a browser resizes it.
+var terminalDefaultSize = pty.Winsize{Cols: 120, Rows: 32}
+
+// terminalSizeMarker tells a watching browser the terminal's size, as an OSC
+// sequence like terminalExitedMarker.
+func terminalSizeMarker(size pty.Winsize) string {
+	return fmt.Sprintf("\x1b]777;anvil-size;%d;%d\x07", size.Cols, size.Rows)
 }
 
 func (c *terminalClient) close() {
@@ -124,6 +139,10 @@ func (s *Server) terminal(ws *websocket.Conn) {
 			return
 		}
 	}
+	if ws.Request().URL.Query().Get("watch") == "true" {
+		s.watchTerminal(ws, id, shell, thread)
+		return
+	}
 	process, err := s.attachTerminalProcess(session, id, shell, thread)
 	if err != nil {
 		_ = websocket.Message.Send(ws, "start terminal: "+err.Error())
@@ -132,21 +151,7 @@ func (s *Server) terminal(ws *websocket.Conn) {
 	client, replay := process.attach()
 	defer process.detach(client)
 
-	writerDone := make(chan struct{})
-	go func() {
-		defer close(writerDone)
-		if replay != "" {
-			if websocket.Message.Send(ws, replay) != nil {
-				return
-			}
-		}
-		for data := range client.output {
-			if websocket.Message.Send(ws, data) != nil {
-				return
-			}
-		}
-		_ = ws.Close()
-	}()
+	go sendTerminalOutput(ws, client, replay)
 
 	for {
 		var raw []byte
@@ -160,12 +165,55 @@ func (s *Server) terminal(ws *websocket.Conn) {
 				_, _ = io.WriteString(process.pty, message.Data)
 			case "resize":
 				if message.Cols > 0 && message.Rows > 0 {
-					_ = pty.Setsize(process.pty, &pty.Winsize{Cols: message.Cols, Rows: message.Rows})
+					process.resize(pty.Winsize{Cols: message.Cols, Rows: message.Rows})
 				}
 			}
 			continue
 		}
 		_, _ = process.pty.Write(raw)
+	}
+}
+
+// sendTerminalOutput writes a terminal's recent and new output to a browser
+// and closes the connection when the output ends.
+func sendTerminalOutput(ws *websocket.Conn, client *terminalClient, replay string) {
+	if replay != "" {
+		if websocket.Message.Send(ws, replay) != nil {
+			return
+		}
+	}
+	for data := range client.output {
+		if websocket.Message.Send(ws, data) != nil {
+			return
+		}
+	}
+	_ = ws.Close()
+}
+
+// watchTerminal shows a running terminal without touching it. Opening a
+// terminal normally starts its agent and resizes it, and the redraw counts as
+// work; watching does neither, so looking at an agent never changes its state.
+func (s *Server) watchTerminal(ws *websocket.Conn, id string, shell bool, thread *Thread) {
+	key := terminalKey(id, shell)
+	if thread != nil {
+		key = threadTerminalKey(id, shell, thread.ID)
+	}
+	s.terminalsMu.Lock()
+	process := s.terminals[key]
+	s.terminalsMu.Unlock()
+	if process == nil || process.hasExited() {
+		_ = websocket.Message.Send(ws, terminalExitedMarker)
+		return
+	}
+	client, replay := process.watch()
+	defer process.detach(client)
+	go sendTerminalOutput(ws, client, replay)
+	// Nothing a watcher sends is used; reading only notices when it leaves.
+	for {
+		var ignored []byte
+		if websocket.Message.Receive(ws, &ignored) != nil {
+			return
+		}
 	}
 }
 
@@ -196,11 +244,12 @@ func (s *Server) ensureTerminalProcess(session *Session, id string, shell bool, 
 	if thread != nil {
 		command = threadTerminalCommand(session, id, shell, thread)
 	}
-	terminal, err := pty.StartWithSize(command, &pty.Winsize{Cols: 120, Rows: 32})
+	size := terminalDefaultSize
+	terminal, err := pty.StartWithSize(command, &size)
 	if err != nil {
 		return nil, false, err
 	}
-	process := &terminalProcess{key: key, pty: terminal, command: command, clients: map[*terminalClient]struct{}{}, done: make(chan struct{})}
+	process := &terminalProcess{key: key, pty: terminal, command: command, size: size, clients: map[*terminalClient]struct{}{}, done: make(chan struct{})}
 	s.terminals[key] = process
 	go s.pumpTerminal(process)
 	return process, true, nil
@@ -405,10 +454,23 @@ func (s *Server) pumpTerminal(process *terminalProcess) {
 }
 
 func (p *terminalProcess) attach() (*terminalClient, string) {
-	client := &terminalClient{output: make(chan string, 1024)}
+	return p.addClient(false)
+}
+
+// watch attaches a client that only looks. Its replay starts with the
+// terminal's size.
+func (p *terminalProcess) watch() (*terminalClient, string) {
+	return p.addClient(true)
+}
+
+func (p *terminalProcess) addClient(watching bool) (*terminalClient, string) {
+	client := &terminalClient{output: make(chan string, 1024), watching: watching}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	replay := string(p.scrollback)
+	if watching {
+		replay = terminalSizeMarker(p.size) + replay
+	}
 	if p.exited {
 		client.close()
 		return client, replay
@@ -422,6 +484,22 @@ func (p *terminalProcess) detach(client *terminalClient) {
 	delete(p.clients, client)
 	p.mu.Unlock()
 	client.close()
+}
+
+// resize changes the terminal's size and tells the clients watching it.
+func (p *terminalProcess) resize(size pty.Winsize) {
+	_ = pty.Setsize(p.pty, &size)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.size == size {
+		return
+	}
+	p.size = size
+	for client := range p.clients {
+		if client.watching {
+			client.send(terminalSizeMarker(size))
+		}
+	}
 }
 
 func (p *terminalProcess) broadcast(data string) {

@@ -108,6 +108,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /me/connections/{id}", s.deleteConnection)
 	mux.HandleFunc("POST /me/connections/{id}/test", s.testConnection)
 	mux.HandleFunc("GET /me/activity", s.listAuditEvents)
+	mux.HandleFunc("GET /me/pull-requests", s.listPullRequestStates)
 	mux.HandleFunc("GET /admin/sign-in-providers", s.adminListProviders)
 	mux.HandleFunc("POST /admin/sign-in-providers", s.adminSaveProvider)
 	mux.HandleFunc("PATCH /admin/sign-in-providers/{id}", s.adminSaveProvider)

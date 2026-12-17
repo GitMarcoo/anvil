@@ -1,10 +1,16 @@
 package server
 
 import (
+	"io"
+	"log/slog"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/creack/pty"
+	"golang.org/x/net/websocket"
 )
 
 func TestTerminalExecArgsProvidesOpenCodeConfigToInteractiveShell(t *testing.T) {
@@ -196,5 +202,83 @@ func TestTerminalOutputRateDecays(t *testing.T) {
 	process := &terminalProcess{activity: 400, activityAt: now}
 	if got := process.outputRate(now.Add(terminalActivityHalfLife)); got < 199 || got > 201 {
 		t.Fatalf("rate after one half-life = %v, want 200", got)
+	}
+}
+
+func TestWatchingATerminalNeverTouchesIt(t *testing.T) {
+	ptmx, tty, err := pty.Open()
+	if err != nil {
+		t.Skipf("no pty: %v", err)
+	}
+	defer ptmx.Close()
+	defer tty.Close()
+	srv := NewWithSessions(nil, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	srv.setSession(&Session{ID: "w1", Status: "running", Mode: "terminal", Agent: "claude", WorkspacePath: t.TempDir(), Sandbox: &Sandbox{Name: "anvil-w1"}})
+	web := httptest.NewServer(srv.Handler())
+	defer web.Close()
+	watch := func() *websocket.Conn {
+		ws, err := websocket.Dial("ws"+strings.TrimPrefix(web.URL, "http")+"/terminal/w1?watch=true", "", web.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = ws.SetDeadline(time.Now().Add(5 * time.Second))
+		return ws
+	}
+	receive := func(ws *websocket.Conn) string {
+		var got string
+		if err := websocket.Message.Receive(ws, &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	// An agent that isn't running stays that way.
+	ws := watch()
+	if got := receive(ws); got != terminalExitedMarker {
+		t.Fatalf("watching a stopped agent sent %q", got)
+	}
+	ws.Close()
+	if len(srv.terminals) != 0 {
+		t.Fatal("watching started the agent")
+	}
+
+	process := &terminalProcess{key: "w1:agent", pty: ptmx, size: terminalDefaultSize, clients: map[*terminalClient]struct{}{}, done: make(chan struct{})}
+	process.broadcast("hello")
+	srv.terminalsMu.Lock()
+	srv.terminals = map[string]*terminalProcess{"w1:agent": process}
+	srv.terminalsMu.Unlock()
+	if err := pty.Setsize(ptmx, &terminalDefaultSize); err != nil {
+		t.Fatal(err)
+	}
+
+	ws = watch()
+	defer ws.Close()
+	if got := receive(ws); got != terminalSizeMarker(terminalDefaultSize)+"hello" {
+		t.Fatalf("replay = %q", got)
+	}
+	if srv.hasAttachedTerminal("w1") {
+		t.Fatal("a watcher keeps the sandbox awake")
+	}
+	for _, message := range []string{`{"type":"resize","cols":40,"rows":10}`, `{"type":"input","data":"rm -rf\n"}`} {
+		if err := websocket.Message.Send(ws, message); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Someone typing in the full terminal resizes it; the watcher follows. Its
+	// own messages above were sent first, so they would show up by now.
+	process.resize(pty.Winsize{Cols: 90, Rows: 20})
+	if got := receive(ws); got != terminalSizeMarker(pty.Winsize{Cols: 90, Rows: 20}) {
+		t.Fatalf("after resize got %q", got)
+	}
+	process.broadcast("more")
+	if got := receive(ws); got != "more" {
+		t.Fatalf("live output = %q", got)
+	}
+	if rows, cols, err := pty.Getsize(ptmx); err != nil || rows != 20 || cols != 90 {
+		t.Fatalf("size = %dx%d, %v", cols, rows, err)
+	}
+	_ = tty.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+	if n, err := tty.Read(make([]byte, 64)); err == nil {
+		t.Fatalf("a watcher typed %d bytes into the terminal", n)
 	}
 }

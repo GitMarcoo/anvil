@@ -105,7 +105,8 @@ func (s *Server) trackActivity(next http.Handler) http.Handler {
 	})
 }
 
-// hasAttachedTerminal reports whether a browser has a terminal of the session open.
+// hasAttachedTerminal reports whether a browser has a terminal of the session
+// open. Browsers that only watch (the Studio page) don't count.
 func (s *Server) hasAttachedTerminal(id string) bool {
 	s.terminalsMu.Lock()
 	defer s.terminalsMu.Unlock()
@@ -114,7 +115,10 @@ func (s *Server) hasAttachedTerminal(id string) bool {
 			continue
 		}
 		process.mu.Lock()
-		attached := len(process.clients) > 0 && !process.exited
+		attached := false
+		for client := range process.clients {
+			attached = attached || (!client.watching && !process.exited)
+		}
 		process.mu.Unlock()
 		if attached {
 			return true
