@@ -82,6 +82,7 @@ func executeRun(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) 
 		BaseBranch:    baseBranch,
 		WorkingBranch: workingBranch,
 		WorkspacePath: repositoryPath,
+		Agent:         cfg.Agent,
 		Template:      cfg.Template,
 		Model:         cfg.Model,
 		ExecutionMode: cfg.ExecutionMode,

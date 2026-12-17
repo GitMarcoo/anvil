@@ -3,7 +3,7 @@ import type { Terminal } from "@xterm/xterm";
 import { sleepLabel } from "./WorkspaceSessions";
 import { SparkBurst } from "./SmithingMark";
 import { Cubicle, hash, walls } from "./StudioArt";
-import { agentsOf, kindLabels, shortRepo, statusText, type Mood, type StudioAgent, type StudioWorkspace } from "./studioAgents";
+import { agentsOf, kindLabels, shortRepo, statusText, type Mood, type StudioAgent, type StudioRun, type StudioWorkspace } from "./studioAgents";
 import { Lounge, People, useOutings } from "./StudioLounge";
 import { levelFor, noProgress, workedMinutes, xpOf, type Ledger, type Progress } from "./studioProgress";
 
@@ -107,6 +107,8 @@ type StudioActions = {
   onOpen: (workspace: StudioWorkspace, threadId?: string) => void;
   onWake: (workspace: StudioWorkspace) => Promise<void>;
   onStartAgent: (workspace: StudioWorkspace, threadId?: string) => Promise<void>;
+  // onOpenRuns shows scheduled and one-off runs on the Schedules page.
+  onOpenRuns: () => void;
   // renderAgent is the workspace page's own chat or terminal for an agent, to
   // talk to it without leaving the Studio.
   renderAgent: (workspace: StudioWorkspace, threadId: string | undefined, kind: string) => ReactNode;
@@ -144,7 +146,19 @@ const waitingExplanation: Record<string, string> = {
   error: "It stopped because of an error. Its screen shows what went wrong."
 };
 
-function AgentPanel({ agent, progress, onClose, width, onWidth, expanded, onExpand, displayName, repoName, canWake, onOpen, onWake, onStartAgent, renderAgent }: StudioActions & PanelSize & { agent: StudioAgent; progress: Progress; onClose: () => void }) {
+// runNote explains a scheduled or one-off run, which has no screen to watch.
+function runNote(run: StudioRun) {
+  switch (run.status) {
+    case "queued": return "Waiting for its turn: Anvil runs one task at a time.";
+    case "running": return `${run.message || "The agent is working"}. A run works on its own in its own sandbox, so there is no screen to watch; it reports back here when it is done.`;
+    case "failed": return run.error || "The run failed.";
+    case "cancelled": return "This run was cancelled.";
+  }
+  if (run.pullRequestUrl) return `Finished and opened a pull request${run.changedFiles ? ` changing ${run.changedFiles} file${run.changedFiles === 1 ? "" : "s"}` : ""}.`;
+  return run.result === "no_changes" ? "Finished without changing anything, so there is no pull request." : run.branch ? `Finished and pushed ${run.branch}.` : "Finished.";
+}
+
+function AgentPanel({ agent, progress, onClose, width, onWidth, expanded, onExpand, displayName, repoName, canWake, onOpen, onWake, onStartAgent, onOpenRuns, renderAgent }: StudioActions & PanelSize & { agent: StudioAgent; progress: Progress; onClose: () => void }) {
   const { workspace, mood } = agent;
   const xp = xpOf(progress), level = levelFor(xp);
   const count = (items: string[]) => `${items.length} pull request${items.length === 1 ? "" : "s"}`;
@@ -163,11 +177,13 @@ function AgentPanel({ agent, progress, onClose, width, onWidth, expanded, onExpa
     off: "This agent hasn't been started yet.", starting: "The sandbox is starting.",
     sleeping: "The sandbox is off. Files, branch and history are kept.", "needs-you": agent.waitingFor ? waitingExplanation[agent.waitingFor] || waitingExplanation.question : workspace.error || "The sandbox stopped with an error."
   };
-  const facts: [string, ReactNode][] = [["Agent", kindLabels[agent.kind] || agent.kind], ["Workspace", displayName(workspace)]];
-  if (workspace.repo) facts.push(["Repository", repoName(workspace.repo)]);
+  const facts: [string, ReactNode][] = [["Agent", kindLabels[agent.kind] || agent.kind], agent.run ? ["Started by", agent.run.scheduleId ? `Schedule “${agent.name}”` : "A one-off run"] : ["Workspace", displayName(workspace)]];
+  const repo = agent.run ? agent.run.repo : workspace.repo;
+  if (repo) facts.push(["Repository", repoName(repo)]);
   if (agent.branch) facts.push(["Branch", <code key="branch">{agent.branch}</code>]);
-  if (workspace.status === "running" && sleepLabel(workspace.sleepsAt)) facts.push(["Sandbox", sleepLabel(workspace.sleepsAt)]);
-  const running = mood === "working" || mood === "idle" || !!agent.waitingFor;
+  if (!agent.run && workspace.status === "running" && sleepLabel(workspace.sleepsAt)) facts.push(["Sandbox", sleepLabel(workspace.sleepsAt)]);
+  const note = agent.run ? runNote(agent.run) : explanation[mood];
+  const running = !agent.run && (mood === "working" || mood === "idle" || !!agent.waitingFor);
   // OpenCode and Claude Code agents have a chat, which never touches the
   // terminal; the others are watched, and replying opens their terminal.
   const chatting = running && (!agent.watchable || agent.kind === "claude");
@@ -184,17 +200,20 @@ function AgentPanel({ agent, progress, onClose, width, onWidth, expanded, onExpa
       <button type="button" className="studio-expand" aria-pressed={expanded} onClick={() => onExpand(!expanded)}>{expanded ? "Shrink" : "Expand"}</button>
       <button type="button" className="studio-close" aria-label="Close" onClick={onClose}>×</button>
     </header>
-    {explanation[mood] && <p className={`studio-explain${mood === "needs-you" ? " alert" : ""}`}>{explanation[mood]}</p>}
+    {note && <p className={`studio-explain${mood === "needs-you" ? " alert" : ""}`}>{note}</p>}
     {live ? <div className="studio-live">{renderAgent(workspace, agent.threadId, agent.kind)}</div>
       : running && <WatchScreen key={agent.key} workspaceId={workspace.id} threadId={agent.threadId} />}
     {error && <p className="inline-error" role="alert">{error}</p>}
-    <footer>
+    {agent.run ? <footer>
+      <button type="button" className={agent.run.pullRequestUrl ? "" : "primary"} onClick={onOpenRuns}>See runs in Schedules</button>
+      {agent.pullRequestUrl && <a className="primary" href={agent.pullRequestUrl} target="_blank" rel="noreferrer">Pull request ↗</a>}
+    </footer> : <footer>
       {canWake(workspace) && <button type="button" className="primary" disabled={busy} onClick={() => void run(() => onWake(workspace))}>{mood === "sleeping" ? "Wake" : "Restart sandbox"}</button>}
       {mood === "off" && agent.watchable && <button type="button" className="primary" disabled={busy} onClick={() => void run(() => onStartAgent(workspace, agent.threadId))}>{busy ? "Starting…" : "Start agent"}</button>}
       {running && !chatting && <button type="button" className={replying ? "" : "primary"} onClick={() => setReplying(!replying)}>{replying ? "Back to watching" : agent.waitingFor ? "Answer here" : "Reply here"}</button>}
       <button type="button" onClick={() => onOpen(workspace, agent.threadId)}>{mood === "sleeping" && workspace.sleepReason === "idle" ? "Wake and open" : "Open workspace"}</button>
       {agent.pullRequestUrl && <a href={agent.pullRequestUrl} target="_blank" rel="noreferrer">Pull request ↗</a>}
-    </footer>
+    </footer>}
     <details className="studio-details" key={running ? "screen" : "facts"} open={!running}>
       <summary>Task and details</summary>
       <div>
@@ -270,10 +289,10 @@ export function Studio({ workspaces, loaded, ledger, settled, visible, onNew, ..
     try { return clampWidth(Number(window.localStorage.getItem(panelWidthKey)) || 55); } catch { return 55; }
   });
   const floorRef = useRef<HTMLDivElement | null>(null);
-  // Pinned rooms first, then the oldest. Rooms don't move when an agent gets
-  // busy, so people can remember who sits where.
+  // Pinned rooms first, then the oldest, and scheduled runs last. Rooms don't
+  // move when an agent gets busy, so people can remember who sits where.
   const rooms = [...workspaces]
-    .sort((left, right) => Number(!!right.isMain) - Number(!!left.isMain) || (left.createdAt || "").localeCompare(right.createdAt || "") || left.id.localeCompare(right.id))
+    .sort((left, right) => Number(!!left.runs) - Number(!!right.runs) || Number(!!right.isMain) - Number(!!left.isMain) || (left.createdAt || "").localeCompare(right.createdAt || "") || left.id.localeCompare(right.id))
     .map((workspace) => ({ workspace, agents: agentsOf(workspace) }));
   const agents = rooms.flatMap((room) => room.agents);
   const selected = agents.find((agent) => agent.key === selectedKey);
@@ -318,7 +337,7 @@ export function Studio({ workspaces, loaded, ledger, settled, visible, onNew, ..
       <div className="studio-floor" ref={floorRef}>
         {rooms.length > 0 && <Lounge outings={outings} visible={visible} />}
         {rooms.map(({ workspace, agents: team }) => {
-          const name = actions.displayName(workspace), repo = shortRepo(workspace.repo || "");
+          const name = workspace.runs ? workspace.title || "Scheduled runs" : actions.displayName(workspace), repo = shortRepo(workspace.repo || "");
           const dark = !["running", "creating", "restoring", "failed", "stale"].includes(workspace.status);
           return <section key={workspace.id} className={`studio-room${dark ? " dark" : ""}`} aria-label={name} style={{ "--desks": Math.min(team.length, 4) } as CSSProperties}>
             <h2 title={name}>{workspace.isMain && <span role="img" aria-label="Pinned">★</span>}<span>{name}</span>{repo && repo !== name && !name.startsWith(`${repo} ·`) && <small>{repo}</small>}</h2>

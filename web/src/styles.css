@@ -836,6 +836,8 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
 .task-composer-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
 .task-composer-grid label { margin: 0 0 7px; }
 .task-composer-grid input { width: 100%; }
+.task-composer-grid.thirds { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.task-composer-grid select { width: 100%; }
 .task-composer textarea.task-validation { min-height: 52px; font-family: var(--mono); font-size: 13px; }
 .task-composer label.task-checkbox { display: flex; align-items: center; gap: 8px; margin: 14px 0 0; color: #bec1c6; font-size: 13px; font-weight: 500; }
 .task-checkbox input { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); }
@@ -884,7 +886,7 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
 .model-help code { font-family: var(--mono); }
 
 @media (max-width: 700px) {
-  .task-composer-grid { grid-template-columns: 1fr; }
+  .task-composer-grid, .task-composer-grid.thirds { grid-template-columns: 1fr; }
   .task-card { flex-wrap: wrap; }
   .task-card-actions { width: 100%; justify-content: flex-start; padding-left: 17px; }
   .settings-view { padding: 20px 16px; }

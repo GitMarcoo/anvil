@@ -293,3 +293,15 @@ func TestVSCodeServerAvailable(t *testing.T) {
 		t.Fatal("VS Code server was not detected")
 	}
 }
+
+func TestBuildSBXArgsForClaudeCode(t *testing.T) {
+	spec := Spec{Agent: "claude", Template: "docker/sandbox-templates:claude-code", WorkspacePath: "/repo", Command: []string{"claude", "-p", "go"}}
+	want := []string{"create", "--name", "anvil-task-1", "--template", "docker/sandbox-templates:claude-code", "claude", "/repo"}
+	if got := buildSBXCreateArgs("anvil-task-1", spec); !reflect.DeepEqual(got, want) {
+		t.Fatalf("create args = %#v, want %#v", got, want)
+	}
+	// OpenCode's config has no business in a Claude Code sandbox.
+	if got, want := buildSBXExecArgs("anvil-task-1", spec), []string{"exec", "anvil-task-1", "--", "claude", "-p", "go"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("exec args = %#v, want %#v", got, want)
+	}
+}

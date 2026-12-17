@@ -22,6 +22,13 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
   confirmed problems with a test for each, and opens a pull request. What it
   can't safely fix is listed in `.anvil/security-report.md` in the same pull
   request.
+- **Claude Code for schedules.** Pick **Agent → Claude Code** (and Opus, Sonnet
+  or Haiku) for a schedule or a one-off run. It runs headless in a Claude Code
+  sandbox and needs the Anthropic key from Settings. The API takes
+  `"agent": "claude"`, and `anvil run` takes `--agent claude`.
+- **Scheduled runs in the Studio.** Runs that are going, and those that ended in
+  the last three hours, get a desk in a **Scheduled runs** room, with their
+  status, result and pull request.
 - **Studio.** A new page draws your agents as pixel-art people in an office:
   each workspace is a room and each agent has its own cubicle. You can see who
   is typing, idle, asleep or needs you. Click an agent for its live screen;
@@ -29,6 +36,13 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
   type to it in the same floating panel, which you can drag wider or expand. Idle agents walk
   to a shared lounge, and agents level up as they work and get pull requests
   opened and merged (merges count for Forgejo and Gitea).
+
+### Removed
+
+- **Native app for iPhone, iPad and Mac** (`apps/apple`) and the GitHub
+  workflow that built `Anvil-macOS.zip`. Install the dashboard as an app
+  instead (Safari → Add to Home Screen or Add to Dock, or the install icon in
+  Chrome and Edge). `POST /auth/app-session` stays.
 
 ## v0.4.1
 
