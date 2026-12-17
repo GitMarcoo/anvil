@@ -409,6 +409,8 @@ Over the API, `POST /sessions` takes `startAgent` and `instruction`, `POST /sess
 
 Automated tasks can run on a schedule. In the dashboard, choose a frequency under **When** in the task composer (hourly, daily, weekdays, weekly or a custom cron expression); the schedule uses your browser's time zone. The Schedules list shows the next and last run and lets you run, pause or delete a schedule. Over the API, `POST /schedules` takes `cron`, `timezone`, optional `name` and a task request under `task`.
 
+**Security & bug audit** under **Start from** in the New schedule form fills in a weekly audit (Mondays at 06:00, up to an hour; change anything before saving). The agent runs the project's dependency scanners, reviews the code, fixes each confirmed problem with a test and opens a pull request. Problems that need a decision are listed in `.anvil/security-report.md` in the same pull request. When it finds nothing, there is no pull request. Add your test commands under **Validation commands** so a fix that breaks them is never published, and allow the scanners' databases (such as `vuln.go.dev` and `registry.npmjs.org`) in the sandbox network policy. Like every scheduled task, it runs with OpenCode and the model you pick.
+
 Runs missed while Anvil is down are skipped rather than replayed, and a run is skipped while the previous run of the same schedule is still active. Tokens are not stored with a schedule; runs use the server's configuration. Task runs record their repository, prompt, branch, commit and pull request link.
 
 ## API Keys and Claude Code
