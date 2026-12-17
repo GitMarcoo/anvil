@@ -5,10 +5,10 @@ import (
 	"strings"
 )
 
-// appSession is POST /auth/app-session. The native Anvil app signs in with a
-// personal access token; its Dashboard tab is the web dashboard, which signs
-// in with a cookie. This turns the token into an ordinary dashboard sign-in
-// for the app's web view, so the user signs in once. Only an access token in
+// appSession is POST /auth/app-session. An app that wraps the dashboard in a
+// web view signs in with a personal access token, while the dashboard signs in
+// with a cookie. This turns the token into an ordinary dashboard sign-in for
+// that web view, so the user signs in once. Only an access token in
 // the Authorization header is accepted, never a cookie: a page on another
 // site cannot use it to start a session.
 func (s *Server) appSession(w http.ResponseWriter, r *http.Request) {

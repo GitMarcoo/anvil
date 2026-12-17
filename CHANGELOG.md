@@ -23,6 +23,13 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
   to a shared lounge, and agents level up as they work and get pull requests
   opened and merged (merges count for Forgejo and Gitea).
 
+### Removed
+
+- **Native app for iPhone, iPad and Mac** (`apps/apple`) and the GitHub
+  workflow that built `Anvil-macOS.zip`. Install the dashboard as an app
+  instead (Safari → Add to Home Screen or Add to Dock, or the install icon in
+  Chrome and Edge). `POST /auth/app-session` stays.
+
 ## v0.4.1
 
 Includes everything in v0.4.0, which has no GitHub release.
