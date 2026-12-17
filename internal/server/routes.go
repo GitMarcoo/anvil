@@ -57,6 +57,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /sessions/{id}/codex/login", s.getCodexLogin)
 	mux.HandleFunc("POST /sessions/{id}/codex/login", s.startCodexLogin)
 	mux.HandleFunc("POST /sessions/{id}/codex/restart", s.restartCodex)
+	mux.HandleFunc("POST /sessions/{id}/agent/start", s.startAgentHandler)
 	mux.HandleFunc("GET /sessions/{id}/threads", s.listThreads)
 	mux.HandleFunc("POST /sessions/{id}/threads", s.createThread)
 	mux.HandleFunc("DELETE /sessions/{id}/threads/{thread}", s.deleteThread)

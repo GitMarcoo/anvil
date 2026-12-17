@@ -143,6 +143,7 @@ type createSessionInput struct {
 	Agent      string `json:"agent,omitempty" jsonschema:"opencode (chat, default), claude (Claude Code terminal) or codex (Codex terminal)"`
 	Model      string `json:"model,omitempty" jsonschema:"provider/model for OpenCode sessions"`
 	IsMain     bool   `json:"isMain,omitempty" jsonschema:"keep as the repository's Main sandbox"`
+	Task       string `json:"task,omitempty" jsonschema:"for claude and codex: the agent's first message; the agent starts as soon as the sandbox is ready, so it can be followed in the Claude or ChatGPT app"`
 }
 
 type sendMessageInput struct {
@@ -212,11 +213,13 @@ func (t *mcpTools) register(server *mcp.Server) {
 		func(ctx context.Context, _ *mcp.CallToolRequest, in idInput) (*mcp.CallToolResult, any, error) {
 			return t.result(ctx, http.MethodGet, "/sessions/"+url.PathEscape(in.ID), nil, nil)
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "create_session", Description: "Start a session: clones the repository into a new sandbox. Takes about 30 seconds; poll get_session until status is running.", Annotations: mutating("Create session", false)},
+	mcp.AddTool(server, &mcp.Tool{Name: "create_session", Description: "Start a session: clones the repository into a new sandbox. Takes about 30 seconds; poll get_session until status is running. Claude Code and Codex sessions start their agent right away, with task as its first message.", Annotations: mutating("Create session", false)},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in createSessionInput) (*mcp.CallToolResult, any, error) {
 			body := CreateSessionRequest{RepositoryURL: in.Repo, BaseBranch: in.BaseBranch, Model: in.Model, IsMain: in.IsMain, KeepWorkspace: true, WorkspaceRoot: os.Getenv("ANVIL_WORKSPACE_ROOT"), Mode: "opencode-web"}
 			if in.Agent == "claude" || in.Agent == "codex" {
-				body.Mode, body.Agent = "terminal", in.Agent
+				// The agent starts on the server, without a browser, so the
+				// session shows up in the Claude or ChatGPT app.
+				body.Mode, body.Agent, body.StartAgent, body.Instruction = "terminal", in.Agent, true, strings.TrimSpace(in.Task)
 			}
 			return t.result(ctx, http.MethodPost, "/sessions", body, nil)
 		})

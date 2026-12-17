@@ -392,6 +392,17 @@ The new-session dialog lets you choose an OpenCode `provider/model` identifier. 
 
 OpenCode session/message storage is redirected into `.git/anvil-opencode-data` in the workspace clone, so chat history survives sandbox removal and restart while the workspace is retained. Existing sandbox storage is copied there the first time the updated runtime starts, when it is still available.
 
+## Anvil app on iPhone, iPad and Mac
+
+The dashboard installs as an app, with its own icon and window and no browser bars. Opened as an app, it starts on the **Start** screen: type what the agent should do, pick a repository (a new workspace) or an existing workspace (a new session on its own branch, which wakes a sleeping workspace first), pick Claude Code, Codex, OpenCode or Gemini, and press **Start**. Anvil starts the sandbox and the agent on the server, so it begins working without the terminal being open anywhere. Claude Code sessions then show up in the Claude app under Code (with Remote Control on); for Codex, open the session and press **Pair phone**. The task is the first message for Claude Code and Codex; OpenCode and Gemini start without it. The **Start** screen is also in the dashboard's sidebar and bottom bar.
+
+- **iPhone or iPad:** open Anvil in Safari, tap Share → **Add to Home Screen**.
+- **Mac:** in Safari, File → **Add to Dock** (macOS Sonoma or later). In Chrome or Edge, use the install icon in the address bar.
+
+On iPhone and iPad the app has its own sign-in, separate from Safari: sign in once in the app, and it lasts 30 days. Your phone must be able to reach Anvil, for example on your network or over a VPN such as Tailscale. HTTPS (see [Caddy Reverse Proxy](#caddy-reverse-proxy)) is recommended.
+
+Over the API, `POST /sessions` takes `startAgent` and `instruction`, `POST /sessions/<id>/threads` takes `start`, and `POST /sessions/<id>/agent/start` starts the agent of a running workspace (or of one of its sessions, with `{"thread": "<id>"}`).
+
 ## Scheduled Tasks
 
 Automated tasks can run on a schedule. In the dashboard, choose a frequency under **When** in the task composer (hourly, daily, weekdays, weekly or a custom cron expression); the schedule uses your browser's time zone. The Schedules list shows the next and last run and lets you run, pause or delete a schedule. Over the API, `POST /schedules` takes `cron`, `timezone`, optional `name` and a task request under `task`.
@@ -414,7 +425,7 @@ Anvil serves an MCP endpoint at `/anvil/mcp`. Add it to Claude Code on your Mac:
 claude mcp add --transport http anvil http://anvil.example.com:8080/anvil/mcp
 ```
 
-Claude Code can then list repositories; create, stop, restart and delete sessions; send messages to a session's OpenCode agent and read the replies; inspect a session's changes; and create, cancel and schedule tasks. From a phone, open a Mac Claude Code session through Remote Control: it uses the same tools.
+Claude Code can then list repositories; create, stop, restart and delete sessions (a Claude Code or Codex session can be created with a `task`, and its agent starts right away); send messages to a session's OpenCode agent and read the replies; inspect a session's changes; and create, cancel and schedule tasks. From a phone, open a Mac Claude Code session through Remote Control: it uses the same tools.
 
 The endpoint needs a personal access token (Settings → Your account → New access token). Add `--header "Authorization: Bearer $ANVIL_ACCESS_TOKEN"` to the command; the tools then act as you and only see your work. The older shared `ANVIL_MCP_TOKEN` is still accepted and acts as the first administrator.
 

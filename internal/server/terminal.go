@@ -172,6 +172,14 @@ func (s *Server) terminal(ws *websocket.Conn) {
 // attachTerminalProcess returns the session's running terminal, starting it
 // if there is none or the previous one has exited.
 func (s *Server) attachTerminalProcess(session *Session, id string, shell bool, thread *Thread) (*terminalProcess, error) {
+	process, _, err := s.ensureTerminalProcess(session, id, shell, thread, "")
+	return process, err
+}
+
+// ensureTerminalProcess is attachTerminalProcess that also reports whether it
+// started the process. prompt is the Main agent's first message, used only
+// when this call starts it (a thread's comes from its Instruction).
+func (s *Server) ensureTerminalProcess(session *Session, id string, shell bool, thread *Thread, prompt string) (*terminalProcess, bool, error) {
 	key := terminalKey(id, shell)
 	if thread != nil {
 		key = threadTerminalKey(id, shell, thread.ID)
@@ -182,23 +190,27 @@ func (s *Server) attachTerminalProcess(session *Session, id string, shell bool, 
 		s.terminals = map[string]*terminalProcess{}
 	}
 	if existing := s.terminals[key]; existing != nil && !existing.hasExited() {
-		return existing, nil
+		return existing, false, nil
 	}
-	command := terminalCommand(session, id, shell)
+	command := terminalCommandWithPrompt(session, id, shell, prompt)
 	if thread != nil {
 		command = threadTerminalCommand(session, id, shell, thread)
 	}
 	terminal, err := pty.StartWithSize(command, &pty.Winsize{Cols: 120, Rows: 32})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	process := &terminalProcess{key: key, pty: terminal, command: command, clients: map[*terminalClient]struct{}{}, done: make(chan struct{})}
 	s.terminals[key] = process
 	go s.pumpTerminal(process)
-	return process, nil
+	return process, true, nil
 }
 
 func terminalCommand(session *Session, id string, shell bool) *exec.Cmd {
+	return terminalCommandWithPrompt(session, id, shell, "")
+}
+
+func terminalCommandWithPrompt(session *Session, id string, shell bool, prompt string) *exec.Cmd {
 	agent := session.Agent
 	if agent == "" {
 		agent = "opencode"
@@ -208,6 +220,15 @@ func terminalCommand(session *Session, id string, shell bool) *exec.Cmd {
 		kind = "shell"
 	}
 	startCommand := terminalStartCommand(session, agent, shell)
+	if !shell && strings.TrimSpace(prompt) != "" {
+		instructionsPath := filepath.Join(session.WorkspacePath, ".git", workspace.AgentInstructionsFilename)
+		switch agent {
+		case "claude":
+			startCommand = claudeStartCommandWithPrompt(instructionsPath, prompt)
+		case "codex":
+			startCommand = codexStartCommandWithPrompt(instructionsPath, prompt)
+		}
+	}
 	launch := startCommand
 	if scriptPath, confPath, err := writeTerminalFiles(session.WorkspacePath, kind, startCommand); err == nil {
 		launch = terminalLaunchCommand(kind, scriptPath, confPath)

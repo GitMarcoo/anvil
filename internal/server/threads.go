@@ -148,6 +148,9 @@ func (s *Server) createThread(w http.ResponseWriter, r *http.Request) {
 		BaseBranch  string `json:"baseBranch"`
 		Agent       string `json:"agent"`
 		Instruction string `json:"instruction"`
+		// Start starts the session's agent right away instead of when its
+		// terminal is first opened.
+		Start bool `json:"start"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -208,6 +211,13 @@ func (s *Server) createThread(w http.ResponseWriter, r *http.Request) {
 	thread := Thread{ID: slug, Name: name, Branch: branch, Path: path, Agent: agent, Instruction: strings.TrimSpace(req.Instruction), CreatedAt: time.Now().UTC()}
 	s.updateSession(session.ID, func(current *Session) { current.Threads = append(current.Threads, thread) })
 	thread.State = "not-started"
+	if req.Start {
+		if err := s.startAgent(session.ID, thread.ID, ""); err != nil {
+			s.logger.Warn("start session agent", "session_id", session.ID, "thread", thread.ID, "error", err)
+		} else {
+			thread.State = "idle"
+		}
+	}
 	writeJSON(w, http.StatusCreated, thread)
 }
 

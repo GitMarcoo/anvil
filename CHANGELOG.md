@@ -6,6 +6,20 @@ A release pull request into `public` adds a `## vX.Y.Z` section here. That
 section becomes the notes of the Forgejo and GitHub releases, and its version is
 the tag the merge gets. Changes not released yet go under `## Unreleased`.
 
+## Unreleased
+
+### Added
+
+- **Anvil app for iPhone, iPad and Mac.** Add Anvil to your Home Screen or Dock
+  and it opens as its own app, on the new **Start** screen.
+- **Start screen.** Type a task, pick a repository or an existing workspace and
+  an agent, and press **Start**. The sandbox and agent start on the server, so a
+  Claude Code session shows up in the Claude app without opening the dashboard.
+- Agents can start without a browser: `startAgent` and `instruction` on
+  `POST /sessions`, `start` on `POST /sessions/<id>/threads`, and
+  `POST /sessions/<id>/agent/start`. The MCP `create_session` tool takes a
+  `task` for Claude Code and Codex.
+
 ## v0.3.0
 
 ### Added
