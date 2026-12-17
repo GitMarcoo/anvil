@@ -18,6 +18,12 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
 - **Start screen.** Type a task, pick a repository or an existing workspace and
   an agent, and press **Start**. The sandbox and agent start on the server, so a
   Claude Code session shows up in the Claude app without opening the dashboard.
+- **Claude Code and Codex sessions open in their own app.** The dashboard's Chat
+  panel shows **Open in Claude app** (or ChatGPT pairing for Codex) instead of
+  the terminal, which stays one tap away. Each Remote Control session is named
+  after its workspace, such as "Anvil · Fix login", so it is easy to find in
+  the Claude app. In the native app, tapping a Claude Code workspace or
+  session opens it in the Claude app. New: `GET /sessions/<id>/agent/link`.
 - Agents can start without a browser: `startAgent` and `instruction` on
   `POST /sessions`, `start` on `POST /sessions/<id>/threads`, and
   `POST /sessions/<id>/agent/start`. The MCP `create_session` tool takes a

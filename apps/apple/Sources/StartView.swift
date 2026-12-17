@@ -6,6 +6,7 @@ import SwiftUI
 @MainActor
 struct StartView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
     @AppStorage("start.target") private var target = "new"
     @AppStorage("start.repo") private var repo = ""
     @AppStorage("start.workspace") private var workspaceID = ""
@@ -152,9 +153,8 @@ struct StartView: View {
                     }
                     Spacer()
                     if status.tone != .bad {
-                        Button("Open") {
-                            model.openTarget = DashboardTarget(workspace: launch.workspaceID, thread: launch.threadID)
-                            model.tab = .dashboard
+                        Button(launch.agent == .claude ? "Open in Claude" : "Open") {
+                            Task { await model.open(workspace: launch.workspaceID, thread: launch.threadID, agent: launch.agent.rawValue) { openURL($0) } }
                         }
                         .buttonStyle(.bordered)
                     }

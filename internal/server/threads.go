@@ -372,7 +372,7 @@ func threadTerminalCommand(session *Session, id string, shell bool, thread *Thre
 		kind = "shell-" + thread.ID
 		start = terminalStartCommand(session, agent, true)
 	case agent == "claude":
-		start = claudeStartCommandWithPrompt(filepath.Join(session.WorkspacePath, ".git", workspace.AgentInstructionsFilename), thread.Instruction)
+		start = claudeStartCommandWithPrompt(filepath.Join(session.WorkspacePath, ".git", workspace.AgentInstructionsFilename), thread.Instruction, claudeRemoteName(session, thread))
 	case agent == "codex":
 		start = codexStartCommandWithPrompt(filepath.Join(session.WorkspacePath, ".git", workspace.AgentInstructionsFilename), thread.Instruction)
 	default:

@@ -14,6 +14,18 @@ struct AnvilThread: Decodable, Identifiable, Hashable {
     let id: String
     let name: String
     let state: String?
+    let agent: String?
+}
+
+/// Where a session is continued: for Claude Code, its Remote Control session in
+/// the Claude app (url once Anvil found it, otherwise the app's session list).
+struct AnvilAgentLink: Decodable {
+    let agent: String
+    let name: String?
+    let url: String?
+    let listUrl: String?
+
+    var openURL: URL? { URL(string: url ?? listUrl ?? "") }
 }
 
 struct AnvilWorkspace: Decodable, Identifiable, Hashable {
@@ -181,6 +193,12 @@ struct AnvilClient {
 
     func restart(_ workspace: String) async throws {
         _ = try await request("/sessions/\(escape(workspace))/restart", method: "POST")
+    }
+
+    /// Where the workspace's (or session's) agent is continued.
+    func agentLink(workspace: String, thread: String? = nil) async throws -> AnvilAgentLink {
+        let query = thread.map { "?thread=\(escape($0))" } ?? ""
+        return try await get("/sessions/\(escape(workspace))/agent/link\(query)", as: AnvilAgentLink.self)
     }
 
     /// Signs the app's web view in to the dashboard: Anvil turns the access

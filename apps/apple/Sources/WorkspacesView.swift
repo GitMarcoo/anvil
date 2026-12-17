@@ -1,10 +1,11 @@
 import SwiftUI
 
-// Your workspaces and their sessions, newest activity first. Tapping one opens
-// it in the Dashboard tab.
+// Your workspaces and their sessions, newest activity first. Tapping a Claude
+// Code one opens it in the Claude app; others open in the Dashboard tab.
 @MainActor
 struct WorkspacesView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
 
     private var sorted: [AnvilWorkspace] {
         model.workspaces.sorted { ($0.lastActivityAt ?? $0.createdAt ?? "") > ($1.lastActivityAt ?? $1.createdAt ?? "") }
@@ -33,9 +34,9 @@ struct WorkspacesView: View {
     }
 
     private func row(workspace: AnvilWorkspace, thread: AnvilThread?) -> some View {
-        Button {
-            model.openTarget = DashboardTarget(workspace: workspace.id, thread: thread?.id)
-            model.tab = .dashboard
+        let agent = model.agent(of: workspace, thread: thread)
+        return Button {
+            Task { await model.open(workspace: workspace.id, thread: thread?.id, agent: agent) { openURL($0) } }
         } label: {
             HStack(spacing: 12) {
                 Circle().fill(color(for: thread == nil ? workspace.state : threadState(thread!))).frame(width: 8, height: 8)
@@ -49,11 +50,25 @@ struct WorkspacesView: View {
                 Spacer()
                 Text((thread == nil ? workspace.state : threadState(thread!)).rawValue)
                     .font(.caption).foregroundStyle(.secondary)
+                if agent == Agent.claude.rawValue {
+                    Image(systemName: "arrow.up.right.square").foregroundStyle(Color.anvilAccent)
+                        .accessibilityLabel("Opens in the Claude app")
+                }
             }
             .padding(.leading, thread == nil ? 0 : 20)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            if agent == Agent.claude.rawValue {
+                Button("Open in Claude app", systemImage: "arrow.up.right.square") {
+                    Task { await model.open(workspace: workspace.id, thread: thread?.id, agent: agent) { openURL($0) } }
+                }
+            }
+            Button("Show in Dashboard", systemImage: "rectangle.on.rectangle") {
+                model.showInDashboard(workspace: workspace.id, thread: thread?.id)
+            }
+        }
     }
 
     private func threadState(_ thread: AnvilThread) -> WorkspaceState {

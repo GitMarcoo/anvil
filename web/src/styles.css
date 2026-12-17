@@ -1651,3 +1651,29 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
   .qs-narrow-hide { display: none; }
   .qs-agents button { font-size: 12px; }
 }
+
+/* Claude Code and Codex sessions: continue in the agent's own app. */
+.agent-view-toggle { flex: 0 0 auto; display: inline-flex; margin-left: 8px; padding: 2px; border: 1px solid var(--line-strong); border-radius: 8px; background: rgba(255, 255, 255, .02); }
+.codex-toolbar + .agent-view-toggle { margin-left: 8px; }
+.chat-toolbar .panel-heading + .agent-view-toggle { margin-left: auto; }
+.agent-view-toggle button { min-height: 27px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: #9a9ea6; font-size: 12.5px; cursor: pointer; }
+.agent-view-toggle button[aria-pressed="true"] { background: #2b2d31; color: #eceef1; }
+.agent-link { position: absolute; inset: 0; overflow-y: auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 28px 22px; text-align: center; background: radial-gradient(ellipse at 50% 34%, rgba(242, 153, 74, .07), transparent 55%), #101113; }
+.agent-link-mark { width: 44px; height: 44px; display: grid; place-items: center; border: 1px solid rgba(242, 153, 74, .25); border-radius: 13px; background: rgba(242, 153, 74, .09); color: var(--accent); font-size: 20px; }
+.agent-link h3 { margin: 2px 0 0; color: #eceef1; font-size: 19px; font-weight: 650; letter-spacing: -.01em; }
+.agent-link p { max-width: 430px; margin: 0; color: #a3a7ae; font-size: 14.5px; line-height: 1.6; }
+.agent-link p strong { color: #dcdde0; font-weight: 600; }
+.agent-link-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin-top: 6px; }
+.agent-link-actions.codex .toolbar-button { min-height: 40px; padding: 0 16px; font-size: 14px; }
+.agent-link-open { display: inline-flex; align-items: center; justify-content: center; min-height: 46px; padding: 0 24px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 15.5px; font-weight: 700; text-decoration: none; }
+.agent-link-open:hover { background: var(--accent-strong); }
+.agent-link-actions .toolbar-button { min-height: 40px; }
+.agent-link-note { max-width: 430px; color: #7f848c; font-size: 12.5px; line-height: 1.55; }
+.agent-link-note.error { color: #f0a3a3; }
+.agent-link-note code { padding: 1px 5px; border-radius: 5px; background: #222428; color: #d6d8dc; }
+.agent-link-secondary { margin-top: 4px; padding: 6px 10px; border: 0; background: transparent; color: #9a9ea6; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.agent-link-secondary:hover { color: #d6d8dc; }
+@media (max-width: 760px) {
+  .agent-link { justify-content: flex-start; padding-top: 36px; }
+  .agent-link-open { width: 100%; max-width: 340px; min-height: 50px; }
+}

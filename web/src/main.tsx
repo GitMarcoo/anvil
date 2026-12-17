@@ -22,6 +22,7 @@ import { announceFinish, FinishToasts, playFinishSound, type Finish } from "./Fi
 import { loadWorkspaceTemplates, startChoiceFor, type WorkspaceTemplate } from "./WorkspaceTemplates";
 import { memorableName, sessionDisplayName } from "./sessionNames";
 import { CodexRemote } from "./CodexRemote";
+import { AgentLink, AgentViewToggle, storeAgentView, storedAgentView, type AgentView } from "./AgentLink";
 import { RepositoryPicker, type RepositoryOption, type RepositoryWarning } from "./RepositoryPicker";
 import "./styles.css";
 
@@ -424,8 +425,14 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
   const hasThreads = !!activeSession?.workspacePath && (activeSession.mode === "terminal" || activeSession.mode === "opencode-web");
   const { threads, limit: threadLimit, loaded: threadsLoaded, reload: reloadThreads } = useWorkspaceThreads(hasThreads ? activeSession?.id : undefined, pageVisible);
   const currentThread = threads.find((thread) => thread.id === activeThread);
+  // The agent in the Chat panel: an extra session's own agent (Claude Code by
+  // default), otherwise the workspace's.
+  const chatAgent = activeThread ? currentThread?.agent || activeSession?.agent || "claude" : activeSession?.agent || "";
+  const chatHasApp = chatAgent === "claude" || chatAgent === "codex";
   // Bumped to reconnect the agent terminal after its agent was restarted.
   const [agentTerminalRun, setAgentTerminalRun] = useState(0);
+  const [agentView, setAgentViewState] = useState<AgentView>(storedAgentView);
+  const changeAgentView = (view: AgentView) => { setAgentViewState(view); storeAgentView(view); };
   useEffect(() => { if (activeThread && threadsLoaded && !currentThread) setActiveThread(""); }, [activeThread, threadsLoaded, currentThread]);
   const selectedModel = model.trim() || config?.defaultModel || "openai/gpt-5.5";
   const availableModelOptions = modelOptions.length > 0
@@ -1529,10 +1536,13 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
                   <>
                     <div className="panel-toolbar chat-toolbar">
                       <div className="panel-heading"><span className="panel-icon chat-icon">›_</span><div><strong>{activeThread ? `Session · ${currentThread?.name || activeThread}` : activeSession.agent === "claude" ? "Claude Code" : activeSession.agent === "codex" ? "Codex" : "Agent terminal"}</strong><small>{activeSession.agent === "claude" ? <>Remote Control starts automatically; continue in the Claude app</> : activeSession.agent === "codex" ? <>Pair the ChatGPT app to continue on your phone</> : `Interactive ${activeSession.agent || "agent"} session`}</small></div></div>
-                      {((activeThread ? currentThread?.agent || activeSession.agent : activeSession.agent) === "codex") && <div className="codex-toolbar"><CodexRemote key={`${activeSession.id}-${activeThread}`} sessionId={activeSession.id} thread={activeThread || undefined} onRestarted={() => setAgentTerminalRun((run) => run + 1)} /></div>}
+                      {chatAgent === "codex" && agentView === "terminal" && <div className="codex-toolbar"><CodexRemote key={`${activeSession.id}-${activeThread}`} sessionId={activeSession.id} thread={activeThread || undefined} onRestarted={() => setAgentTerminalRun((run) => run + 1)} /></div>}
+                      {chatHasApp && <AgentViewToggle view={agentView} onChange={changeAgentView} />}
                     </div>
                     <div className="chat-content">
-                    <TerminalSurface key={`${activeSession.id}-agent-${activeThread}-${agentTerminalRun}`} session={activeSession} shell={false} thread={activeThread || undefined} />
+                    {chatHasApp && agentView === "app"
+                      ? <AgentLink key={`${activeSession.id}-${activeThread}`} sessionId={activeSession.id} thread={activeThread || undefined} agent={chatAgent as "claude" | "codex"} onShowTerminal={() => changeAgentView("terminal")} onRestarted={() => setAgentTerminalRun((run) => run + 1)} />
+                      : <TerminalSurface key={`${activeSession.id}-agent-${activeThread}-${agentTerminalRun}`} session={activeSession} shell={false} thread={activeThread || undefined} />}
                     </div>
                   </>
                 ) : activeSession.mode === "opencode-web" ? (

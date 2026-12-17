@@ -224,7 +224,7 @@ func terminalCommandWithPrompt(session *Session, id string, shell bool, prompt s
 		instructionsPath := filepath.Join(session.WorkspacePath, ".git", workspace.AgentInstructionsFilename)
 		switch agent {
 		case "claude":
-			startCommand = claudeStartCommandWithPrompt(instructionsPath, prompt)
+			startCommand = claudeStartCommandWithPrompt(instructionsPath, prompt, claudeRemoteName(session, nil))
 		case "codex":
 			startCommand = codexStartCommandWithPrompt(instructionsPath, prompt)
 		}
@@ -304,7 +304,7 @@ func terminalStartCommand(session *Session, agent string, shell bool) string {
 	case "opencode":
 		return sandbox.OpenCodeStorageSetup() + " && exec opencode"
 	case "claude":
-		return claudeStartCommand(instructionsPath)
+		return claudeStartCommand(instructionsPath, claudeRemoteName(session, nil))
 	case "codex":
 		return codexStartCommand(instructionsPath)
 	}
@@ -319,22 +319,26 @@ func terminalStartCommand(session *Session, agent string, shell bool) string {
 // session runs in auto permission mode, overriding the bypassPermissions
 // default that the sandbox template's settings.json sets. Older Claude Code
 // versions without these flags would refuse to start, so each is only passed
-// when supported.
-func claudeStartCommand(instructionsPath string) string {
-	return claudeStartCommandWithPrompt(instructionsPath, "")
+// when supported. The Remote Control session is named after the Anvil
+// workspace (and session), so it is easy to find in the Claude app; versions
+// too old to take a name get an unnamed one.
+func claudeStartCommand(instructionsPath, remoteName string) string {
+	return claudeStartCommandWithPrompt(instructionsPath, "", remoteName)
 }
 
 // claudeStartCommandWithPrompt is claudeStartCommand that gives a new
 // conversation its first instruction (sessions started with a task).
-func claudeStartCommandWithPrompt(instructionsPath string, prompt string) string {
+func claudeStartCommandWithPrompt(instructionsPath, prompt, remoteName string) string {
 	first := "set --"
 	if strings.TrimSpace(prompt) != "" {
 		first = "set -- " + terminalShellQuote(prompt)
 	}
-	return `anvil_claude_projects="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$(pwd | sed 's/[^A-Za-z0-9]/-/g')"; ` +
+	return `anvil_rc_name=` + terminalShellQuote(remoteName) + `; ` +
+		`anvil_claude_projects="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$(pwd | sed 's/[^A-Za-z0-9]/-/g')"; ` +
 		`if ls "$anvil_claude_projects"/*.jsonl >/dev/null 2>&1; then set -- --continue; else ` + first + `; fi; ` +
 		`anvil_claude_help="$(claude --help 2>/dev/null)"; ` +
-		`if printf '%s' "$anvil_claude_help" | grep -q -- --remote-control; then set -- "$@" --remote-control; fi; ` +
+		`if printf '%s' "$anvil_claude_help" | grep -q -- --remote-control; then ` +
+		`if [ -n "$anvil_rc_name" ] && printf '%s' "$anvil_claude_help" | grep -q -- --remote-control-session-name-prefix; then set -- "$@" --remote-control "$anvil_rc_name"; else set -- "$@" --remote-control; fi; fi; ` +
 		`if printf '%s' "$anvil_claude_help" | grep -q '"auto"'; then set -- "$@" --permission-mode auto; fi; ` +
 		`exec claude "$@" --append-system-prompt "$(cat ` + terminalShellQuote(instructionsPath) + ` 2>/dev/null)"`
 }

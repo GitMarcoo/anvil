@@ -192,4 +192,36 @@ final class AppModel {
     }
 
     enum Tone { case busy, good, bad }
+
+    /// The agent of a workspace, or of one of its sessions (Claude Code unless
+    /// the session or workspace says otherwise, as on the server).
+    func agent(of workspace: AnvilWorkspace, thread: AnvilThread?) -> String {
+        if let thread { return thread.agent ?? workspace.agent ?? Agent.claude.rawValue }
+        return workspace.agent ?? ""
+    }
+
+    /// The Claude app link for a Claude Code workspace or session, or nil when
+    /// it is shown in the dashboard instead (Codex pairs from there).
+    func appURL(workspace: String, thread: String?, agent: String) async -> URL? {
+        guard agent == Agent.claude.rawValue, let client else { return nil }
+        if let link = try? await client.agentLink(workspace: workspace, thread: thread), let url = link.openURL {
+            return url
+        }
+        return URL(string: "https://claude.ai/code")
+    }
+
+    /// Opens a workspace or session: Claude Code in the Claude app, everything
+    /// else in the Dashboard tab.
+    func open(workspace: String, thread: String?, agent: String, openURL: (URL) -> Void) async {
+        if let url = await appURL(workspace: workspace, thread: thread, agent: agent) {
+            openURL(url)
+        } else {
+            showInDashboard(workspace: workspace, thread: thread)
+        }
+    }
+
+    func showInDashboard(workspace: String, thread: String?) {
+        openTarget = DashboardTarget(workspace: workspace, thread: thread)
+        tab = .dashboard
+    }
 }
