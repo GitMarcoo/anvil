@@ -6,6 +6,15 @@ A release pull request into `public` adds a `## vX.Y.Z` section here. That
 section becomes the notes of the Forgejo and GitHub releases, and its version is
 the tag the merge gets. Changes not released yet go under `## Unreleased`.
 
+## v0.4.1
+
+Includes everything in v0.4.0, which has no GitHub release.
+
+### Fixed
+
+- The GitHub release failed on a test whose example links the public export
+  removes, so v0.4.0 had no install bundles or Mac app download there.
+
 ## v0.4.0
 
 ### Added
