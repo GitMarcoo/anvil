@@ -41,7 +41,8 @@ team (a free Apple ID works for your own devices). Then:
 
 On GitHub, the **Apple app** workflow (`.github/workflows/apple.yml`) builds the
 app for the iOS Simulator and for macOS on every change to `apps/apple`, and
-uploads an ad-hoc signed **Anvil-macOS.zip** as a build artifact. Unzip it, move
+uploads an ad-hoc signed **Anvil-macOS.zip** as a build artifact. For a
+release tag the zip is also attached to that GitHub release. Unzip it, move
 Anvil.app to Applications, and open it with right-click → Open the first time
 (it isn't notarized). Installing on an iPhone still needs Xcode and your Apple
 ID, or TestFlight with a paid developer account.
