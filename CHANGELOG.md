@@ -6,7 +6,7 @@ A release pull request into `public` adds a `## vX.Y.Z` section here. That
 section becomes the notes of the Forgejo and GitHub releases, and its version is
 the tag the merge gets. Changes not released yet go under `## Unreleased`.
 
-## Unreleased
+## v0.4.0
 
 ### Added
 
@@ -14,7 +14,9 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
   and it opens as its own app, on the new **Start** screen.
 - **Native app for iPhone, iPad and Mac** in `apps/apple` (SwiftUI, built
   with Xcode): Start screen, workspace list and the full dashboard, signed in
-  with a personal access token.
+  with a personal access token. Each GitHub release has an ad-hoc signed
+  `Anvil-macOS.zip` (not notarized: open it with right-click → Open the first
+  time); on iPhone, build it in Xcode with your Apple ID.
 - **Start screen.** Type a task, pick a repository or an existing workspace and
   an agent, and press **Start**. The sandbox and agent start on the server, so a
   Claude Code session shows up in the Claude app without opening the dashboard.
