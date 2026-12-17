@@ -39,6 +39,7 @@ type TaskStore interface {
 }
 
 type Server struct {
+	pullRequestStates      pullRequestStateCache
 	executor               Executor
 	creator                SessionCreator
 	remover                SessionRemover

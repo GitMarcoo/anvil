@@ -15,25 +15,26 @@ const stateLabel = { working: "working", idle: "idle", "not-started": "not start
 // useWorkspaceThreads loads a workspace's extra sessions and keeps them fresh
 // while the page is visible.
 export function useWorkspaceThreads(workspaceId: string | undefined, pageVisible: boolean) {
-  const [threads, setThreads] = useState<WorkspaceThread[]>([]);
+  // The list remembers whose it is: right after switching workspaces the old
+  // one is still here, and must not make a session of the new one look closed.
+  const [list, setList] = useState<{ workspaceId: string; threads: WorkspaceThread[] } | null>(null);
   const [limit, setLimit] = useState(8);
-  const [loaded, setLoaded] = useState(false);
 
   async function load() {
     if (!workspaceId) return;
     try {
       const result = await authRequest<{ sessions: WorkspaceThread[]; limit: number }>(`/sessions/${encodeURIComponent(workspaceId)}/threads`);
-      setThreads(result.sessions); setLimit(result.limit); setLoaded(true);
+      setList({ workspaceId, threads: result.sessions }); setLimit(result.limit);
     } catch { /* the workspace list shows connection problems */ }
   }
-  useEffect(() => { setThreads([]); setLoaded(false); }, [workspaceId]);
   useEffect(() => {
     if (!workspaceId || !pageVisible) return;
     void load();
     const timer = window.setInterval(() => void load(), 8000);
     return () => window.clearInterval(timer);
   }, [workspaceId, pageVisible]);
-  return { threads, limit, loaded, reload: load };
+  const loaded = !!workspaceId && list?.workspaceId === workspaceId;
+  return { threads: loaded ? list.threads : [], limit, loaded, reload: load };
 }
 
 // WorkspaceSessions lists Main (the workspace's own checkout) and its extra
