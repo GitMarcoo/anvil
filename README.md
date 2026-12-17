@@ -38,7 +38,7 @@ Anvil has its own user accounts, stored in its SQLite database. Each person only
 
 - **Sandboxes sleep on their own** after `ANVIL_IDLE_TIMEOUT` (30 minutes) without use; files and history stay, and opening the workspace wakes it. The header shows "Sleeps in …" and **Keep awake 2 h**.
 - **Several sessions per workspace:** "+ New session" above the panels starts another agent on its own branch and git worktree in the same sandbox. Each can be merged into Main or get its own pull request.
-- **Studio** shows every workspace as a room and every agent at its own cubicle, with what it is doing. Click an agent to see its task and watch its screen without disturbing it.
+- **Studio** shows every workspace as a room and every agent at its own cubicle, with what it is doing. Click an agent to watch its screen without disturbing it, or press **Reply here** to type to it. The panel floats over the office: drag it wider, expand it over the whole page, or click the office to close it.
 - **Schedules follow up:** while a schedule's last pull request is open, the next run continues that branch, reads the review comments and CI results first, and pushes to the same pull request. It can also skip, or always start fresh.
 - **Environments** (Settings → Environments): pick an agent and tools; Anvil generates a Dockerfile, builds it with the host's Docker, versions it, and adds the environment's agent guide to the agent's instructions. **Save as environment** on a running workspace captures what was installed there.
 - Design and status: [docs/workspaces.md](docs/workspaces.md).

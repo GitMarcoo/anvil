@@ -173,7 +173,7 @@ function writeBrowserCache<T>(key: string, value: T) {
   }
 }
 
-function TerminalSurface({ session, shell, thread }: { session: Session; shell: boolean; thread?: string }) {
+function TerminalSurface({ session, shell, thread, autoFocus }: { session: Pick<Session, "id">; shell: boolean; thread?: string; autoFocus?: boolean }) {
   const elementRef = useRef<HTMLDivElement | null>(null);
   const terminalRef = useRef<Terminal | null>(null);
   // Starting a shell in the sandbox takes several seconds; show that instead of a blank screen.
@@ -203,6 +203,7 @@ function TerminalSurface({ session, shell, thread }: { session: Session; shell: 
     terminal.open(element);
     fit.fit();
     terminalRef.current = terminal;
+    if (autoFocus) terminal.focus();
 
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     const params = new URLSearchParams();
@@ -1478,6 +1479,9 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
             onOpen={(workspace, thread) => openFromStart(workspace.id, thread)}
             onWake={(workspace) => restartSession(workspace.id)}
             onStartAgent={async (workspace, thread) => { await request(`/sessions/${encodeURIComponent(workspace.id)}/agent/start`, { method: "POST", body: JSON.stringify({ thread }) }); await refresh(); }}
+            renderAgent={(workspace, thread) => workspace.mode === "opencode-web" && !thread
+              ? <OpenCodeChat key={workspace.id} session={workspace} model={selectedModel} models={modelOptions} onModelChange={setModel} onModelsChange={setModelOptions} readOnly={workspace.status !== "running" || !(workspace as Session).sandbox?.webURL} />
+              : <TerminalSurface key={`${workspace.id}-${thread || ""}`} session={workspace} shell={false} thread={thread} autoFocus />}
             onNew={() => openNewSession()}
           />
         ) : view === "tasks" ? (
