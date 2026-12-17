@@ -15,6 +15,13 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
   confirmed problems with a test for each, and opens a pull request. What it
   can't safely fix is listed in `.anvil/security-report.md` in the same pull
   request.
+- **Claude Code for schedules.** Pick **Agent → Claude Code** (and Opus, Sonnet
+  or Haiku) for a schedule or a one-off run. It runs headless in a Claude Code
+  sandbox and needs the Anthropic key from Settings. The API takes
+  `"agent": "claude"`, and `anvil run` takes `--agent claude`.
+- **Scheduled runs in the Studio.** Runs that are going, and those that ended in
+  the last three hours, get a desk in a **Scheduled runs** room, with their
+  status, result and pull request.
 - **Studio.** A new page draws your agents as pixel-art people in an office:
   each workspace is a room and each agent has its own cubicle. You can see who
   is typing, idle, asleep or needs you. Click an agent for its live screen;

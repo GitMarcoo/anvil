@@ -15,6 +15,8 @@ type Task struct {
 	BaseBranch    string
 	WorkingBranch string
 	WorkspacePath string
+	// Agent is the coding agent that runs the task: opencode or claude.
+	Agent         string
 	Template      string
 	Model         string
 	ExecutionMode string

@@ -15,6 +15,7 @@ import { ThreadActions, WorkspaceSessions, sleepLabel, useWorkspaceThreads } fro
 import { EnvironmentsPanel, environmentPrefillKey } from "./Environments";
 import { WorkspacesHome } from "./WorkspacesHome";
 import { Studio } from "./Studio";
+import { scheduledRoom } from "./studioAgents";
 import { useStudioProgress } from "./studioProgress";
 import { QuickStart } from "./QuickStart";
 import { WorkspaceSide } from "./WorkspaceSide";
@@ -519,7 +520,12 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
   const workingCount = sessions.filter((session) => workspaceState(session) === "working").length;
   const workingAgents = sessions.reduce((sum, session) => sum + (session.agentState === "working" ? 1 : 0) + (session.threads || []).filter((thread) => thread.state === "working").length, 0);
   const agentsWorking = workingAgents > 0;
-  const studioProgress = useStudioProgress(sessions, pageVisible);
+  // Studio shows the workspaces, and recent scheduled and one-off runs in a room of their own.
+  const studioWorkspaces = React.useMemo(() => {
+    const room = scheduledRoom(tasks);
+    return room ? [...sessions, room] : sessions;
+  }, [sessions, tasks]);
+  const studioProgress = useStudioProgress(studioWorkspaces, pageVisible);
   useWorkingTab(workingCount);
 
   // A background tab keeps polling, more slowly, while an agent works, so the
@@ -1468,7 +1474,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
           />
         ) : view === "studio" ? (
           <Studio
-            workspaces={sessions}
+            workspaces={studioWorkspaces}
             loaded={sessionsLoaded}
             ledger={studioProgress.ledger}
             settled={studioProgress.settled}
@@ -1482,6 +1488,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
             renderAgent={(workspace, thread) => workspace.mode === "opencode-web" && !thread
               ? <OpenCodeChat key={workspace.id} session={workspace} model={selectedModel} models={modelOptions} onModelChange={setModel} onModelsChange={setModelOptions} readOnly={workspace.status !== "running" || !(workspace as Session).sandbox?.webURL} />
               : <TerminalSurface key={`${workspace.id}-${thread || ""}`} session={workspace} shell={false} thread={thread} autoFocus />}
+            onOpenRuns={() => openView("tasks")}
             onNew={() => openNewSession()}
           />
         ) : view === "tasks" ? (

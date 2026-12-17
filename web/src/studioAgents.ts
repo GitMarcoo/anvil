@@ -1,8 +1,18 @@
 import { waitingText, type WorkspaceLike } from "./workspaceState";
 
+// A StudioRun is a scheduled or one-off task run: it has its own short-lived
+// sandbox and no terminal to watch.
+export type StudioRun = {
+  id: string; status: string; phase?: string; message?: string; error?: string; result?: string; prompt?: string; repo?: string;
+  agent?: string; scheduleId?: string; scheduleName?: string; createdAt?: string; startedAt?: string; endedAt?: string;
+  branch?: string; pullRequestUrl?: string; changedFiles?: number;
+};
+
 export type StudioWorkspace = Omit<WorkspaceLike, "threads"> & {
   id: string; title?: string; repo?: string; mode: string; agent?: string; isMain?: boolean; createdAt?: string;
   publishBranch?: string; pullRequestUrl?: string;
+  // runs is set on the Scheduled runs room, which isn't a real workspace.
+  runs?: StudioRun[];
   threads?: { id: string; name: string; branch: string; agent?: string; instruction?: string; state?: string; waitingFor?: string; stateReported?: boolean; workingSince?: string; outputRate?: number; pullRequestUrl?: string }[];
 };
 
@@ -20,6 +30,8 @@ export type StudioAgent = {
   // waitingFor is why a running agent needs you; unset when its sandbox failed.
   waitingFor?: string;
   task?: string; branch?: string; since?: string; rate?: number; pullRequestUrl?: string;
+  // run is set for an agent doing a scheduled or one-off run.
+  run?: StudioRun;
 };
 
 export const moodLabels: Record<Mood, string> = { working: "Working", "needs-you": "Needs you", starting: "Starting", idle: "Idle", off: "Not started", sleeping: "Sleeping" };
@@ -33,8 +45,48 @@ function moodFor(workspace: StudioWorkspace, state?: string): Mood {
   return state === "working" ? "working" : state === "idle" ? "idle" : "off";
 }
 
+export const scheduledRoomId = "scheduled-runs";
+const recentRunHours = 3, maxRuns = 6;
+
+// scheduledRoom puts runs that are going, and those that ended in the last few
+// hours, in a room of their own. It is undefined when there are none.
+export function scheduledRoom(runs: StudioRun[], now = Date.now()): StudioWorkspace | undefined {
+  const active = (run: StudioRun) => run.status === "queued" || run.status === "running";
+  const recent = runs
+    .filter((run) => active(run) || now - Date.parse(run.endedAt || run.createdAt || "") < recentRunHours * 3600000)
+    .sort((left, right) => Number(active(right)) - Number(active(left)) || (right.createdAt || "").localeCompare(left.createdAt || ""))
+    .slice(0, maxRuns)
+    // Oldest first, so a run keeps its desk while newer ones arrive.
+    .sort((left, right) => (left.createdAt || "").localeCompare(right.createdAt || ""));
+  if (recent.length === 0) return undefined;
+  return { id: scheduledRoomId, title: "Scheduled runs", mode: "scheduled", status: recent.some(active) ? "running" : "stopped", runs: recent };
+}
+
+function runMood(run: StudioRun): Mood {
+  if (run.status === "running") return "working";
+  if (run.status === "queued") return "starting";
+  if (run.status === "failed") return "needs-you";
+  return run.status === "completed" ? "idle" : "off";
+}
+
+// runText says what a run is doing or how it ended.
+export function runText(run: StudioRun) {
+  switch (run.status) {
+    case "queued": return "Queued";
+    case "running": return run.phase === "cancelling" ? "Cancelling" : `Running · ${duration(minutesSince(run.startedAt))}`;
+    case "failed": return "Run failed";
+    case "cancelled": return "Cancelled";
+  }
+  if (run.pullRequestUrl) return "Opened a pull request";
+  return run.result === "no_changes" ? "Done, no changes" : "Done";
+}
+
 // agentsOf lists a workspace's agents: Main, then one per extra session.
 export function agentsOf(workspace: StudioWorkspace): StudioAgent[] {
+  if (workspace.runs) return workspace.runs.map((run) => ({
+    key: `run:${run.id}`, workspace, name: run.scheduleName || (run.scheduleId ? "Scheduled run" : "One-off run"), kind: run.agent || "opencode",
+    mood: runMood(run), watchable: false, reported: true, task: run.prompt, branch: run.branch, since: run.startedAt, pullRequestUrl: run.pullRequestUrl, run
+  }));
   // OpenCode's web chat has no agent terminal, so Anvil can't tell whether it
   // is busy; it is shown as "In chat" while its sandbox runs.
   const chat = workspace.mode === "opencode-web";
@@ -70,6 +122,7 @@ export function duration(minutes: number) {
 }
 
 export function statusText(agent: StudioAgent) {
+  if (agent.run) return runText(agent.run);
   if (agent.waitingFor) return waitingText(agent.waitingFor);
   // Quiet is all Anvil knows about an agent that doesn't report.
   if (agent.mood === "idle" && !agent.reported) return agent.watchable ? "Gone quiet" : "In chat";
