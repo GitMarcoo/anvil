@@ -192,8 +192,10 @@ type Session struct {
 	KeepAwakeUntil time.Time `json:"keepAwakeUntil,omitempty"`
 	// Computed for responses.
 	LastActivityAt time.Time `json:"lastActivityAt,omitempty"`
-	// AgentState is the Main agent terminal's state: working, idle or not-started.
-	AgentState string `json:"agentState,omitempty"`
+	// AgentState is the Main agent terminal's state; see agentActivity.
+	AgentState         string `json:"agentState,omitempty"`
+	AgentWaitingFor    string `json:"agentWaitingFor,omitempty"`
+	AgentStateReported bool   `json:"agentStateReported,omitempty"`
 	// AgentWorkingSince and AgentOutputRate (bytes per second) are set while
 	// the Main agent is working.
 	AgentWorkingSince time.Time `json:"agentWorkingSince,omitempty"`

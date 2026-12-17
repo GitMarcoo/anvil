@@ -60,7 +60,11 @@ type terminalProcess struct {
 	activityAt time.Time
 	// size is the terminal's current size, which watchers draw it at.
 	size pty.Winsize
-	done chan struct{}
+	// statePath is where the agent reports its state; empty for shells.
+	statePath string
+	// answered is the time of the waiting report someone has since answered.
+	answered time.Time
+	done     chan struct{}
 }
 
 // terminalWorkingWindow is how recent output must be for an agent to count as
@@ -162,6 +166,7 @@ func (s *Server) terminal(ws *websocket.Conn) {
 		if json.Unmarshal(raw, &message) == nil && message.Type != "" {
 			switch message.Type {
 			case "input":
+				process.noteInput(message.Data)
 				_, _ = io.WriteString(process.pty, message.Data)
 			case "resize":
 				if message.Cols > 0 && message.Rows > 0 {
@@ -170,6 +175,7 @@ func (s *Server) terminal(ws *websocket.Conn) {
 			}
 			continue
 		}
+		process.noteInput(string(raw))
 		_, _ = process.pty.Write(raw)
 	}
 }
@@ -250,6 +256,13 @@ func (s *Server) ensureTerminalProcess(session *Session, id string, shell bool, 
 		return nil, false, err
 	}
 	process := &terminalProcess{key: key, pty: terminal, command: command, size: size, clients: map[*terminalClient]struct{}{}, done: make(chan struct{})}
+	if !shell {
+		kind := "agent"
+		if thread != nil {
+			kind = threadAgentKind(thread.ID)
+		}
+		process.statePath = agentStatePath(session.WorkspacePath, kind)
+	}
 	s.terminals[key] = process
 	go s.pumpTerminal(process)
 	return process, true, nil
@@ -313,7 +326,14 @@ func writeTerminalFiles(workspacePath string, kind string, startCommand string) 
 		return "", "", err
 	}
 	scriptPath := filepath.Join(dir, kind+".sh")
-	script := "cd " + terminalShellQuote(workspacePath) + " || exit 1\n" + startCommand + "\n"
+	setup := ""
+	if strings.HasPrefix(kind, "agent") {
+		var err error
+		if setup, err = writeAgentStateFiles(workspacePath, kind); err != nil {
+			return "", "", err
+		}
+	}
+	script := setup + "cd " + terminalShellQuote(workspacePath) + " || exit 1\n" + startCommand + "\n"
 	if err := os.WriteFile(scriptPath, []byte(script), 0o644); err != nil {
 		return "", "", err
 	}
@@ -351,7 +371,7 @@ func terminalStartCommand(session *Session, agent string, shell bool) string {
 	instructionsPath := filepath.Join(session.WorkspacePath, ".git", workspace.AgentInstructionsFilename)
 	switch agent {
 	case "opencode":
-		return sandbox.OpenCodeStorageSetup() + " && exec opencode"
+		return sandbox.OpenCodeStorageSetup() + " && " + openCodeStateSetup(session.WorkspacePath) + " && exec opencode"
 	case "claude":
 		return claudeStartCommand(instructionsPath, claudeRemoteName(session, nil))
 	case "codex":
@@ -389,6 +409,7 @@ func claudeStartCommandWithPrompt(instructionsPath, prompt, remoteName string) s
 		`if printf '%s' "$anvil_claude_help" | grep -q -- --remote-control; then ` +
 		`if [ -n "$anvil_rc_name" ] && printf '%s' "$anvil_claude_help" | grep -q -- --remote-control-session-name-prefix; then set -- "$@" --remote-control "$anvil_rc_name"; else set -- "$@" --remote-control; fi; fi; ` +
 		`if printf '%s' "$anvil_claude_help" | grep -q '"auto"'; then set -- "$@" --permission-mode auto; fi; ` +
+		claudeStateSetup +
 		`exec claude "$@" --append-system-prompt "$(cat ` + terminalShellQuote(instructionsPath) + ` 2>/dev/null)"`
 }
 
@@ -419,6 +440,7 @@ func codexStartCommandWithPrompt(instructionsPath string, prompt string) string 
 	return codexRemoteControlStart + " " +
 		`anvil_codex_sessions="${CODEX_HOME:-$HOME/.codex}/sessions"; ` +
 		`if codex resume --help >/dev/null 2>&1 && grep -rqsF "\"cwd\":\"$(pwd)\"" "$anvil_codex_sessions"; then set -- resume --last; else ` + first + `; fi; ` +
+		codexStateSetup +
 		`exec codex` + instructions + ` "$@"`
 }
 

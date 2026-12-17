@@ -1,7 +1,13 @@
 import { useEffect, useState } from "react";
 
-// A finished run: an agent that was working went idle, or its sandbox failed.
-export type Finish = { key: string; workspaceId: string; threadId?: string; name: string; detail: string; failed: boolean };
+// A finished run: an agent that was working went idle or waits for someone, or
+// its sandbox failed.
+export type Finish = { key: string; workspaceId: string; threadId?: string; name: string; detail: string; needsYou: boolean; quiet?: boolean };
+
+// An agent that doesn't report its state only went quiet, as far as Anvil knows.
+function finishTitle(finish: Finish) {
+  return finish.needsYou ? `${finish.name} needs you` : finish.quiet ? `${finish.name} went quiet` : `${finish.name} finished`;
+}
 
 // Alert preferences live in this browser only, like the other per-person
 // conveniences (layout, IDE host).
@@ -50,7 +56,7 @@ export function announceFinish(finish: Finish, onOpen: () => void) {
   playFinishSound();
   if (!document.hidden || !readFlag(notifyKey) || typeof Notification === "undefined" || Notification.permission !== "granted") return;
   try {
-    const notification = new Notification(finish.failed ? `${finish.name} needs you` : `${finish.name} finished`, { body: finish.detail, icon: "/ui/favicon.svg", tag: finish.key });
+    const notification = new Notification(finishTitle(finish), { body: finish.detail, icon: "/ui/favicon.svg", tag: finish.key });
     notification.onclick = () => { window.focus(); onOpen(); notification.close(); };
   } catch { /* notifications unavailable */ }
 }
@@ -70,8 +76,8 @@ function FinishToast({ finish, onOpen, onDismiss }: { finish: Finish; onOpen: (f
     return () => window.clearTimeout(timer);
   }, [finish.key, onDismiss]);
   return <div className="finish-toast">
-    <span className={`status-dot ${finish.failed ? "state-needs-you" : "state-active"}`} />
-    <span><strong>{finish.failed ? `${finish.name} needs you` : `${finish.name} finished`}</strong><small>{finish.detail}</small></span>
+    <span className={`status-dot ${finish.needsYou ? "state-needs-you" : "state-active"}`} />
+    <span><strong>{finishTitle(finish)}</strong><small>{finish.detail}</small></span>
     <button type="button" className="finish-open" onClick={() => { onOpen(finish); onDismiss(finish.key); }}>Open</button>
     <button type="button" className="finish-dismiss" aria-label={`Dismiss ${finish.name}`} onClick={() => onDismiss(finish.key)}>×</button>
   </div>;
@@ -95,7 +101,7 @@ export function AlertsPanel() {
 
   return <section className="system-panel" aria-labelledby="alerts-title">
     <div className="system-panel-heading"><h2 id="alerts-title">When an agent finishes</h2><span>For this browser</span></div>
-    <p className="system-note">Anvil shows a message with an Open button when an agent goes quiet for 90 seconds or its sandbox fails.</p>
+    <p className="system-note">Anvil shows a message with an Open button when an agent finishes, needs your answer, or its sandbox fails. Gemini CLI can’t tell Anvil when it is done, so it counts after 90 quiet seconds.</p>
     <div className="settings-toggle">
       <div><strong>Play a sound</strong><small>A short anvil clink.</small></div>
       <div className="settings-toggle-actions">
