@@ -1,16 +1,17 @@
 import { useEffect, useState } from "react";
 import { authRequest } from "./Auth";
+import { waitingText } from "./workspaceState";
 import { heatFor, SmithingMark, sparksFor } from "./SmithingMark";
 
 export type WorkspaceThread = {
   id: string; name: string; branch: string; agent?: string; instruction?: string;
-  pullRequestUrl?: string; createdAt: string; state?: "working" | "idle" | "not-started";
+  pullRequestUrl?: string; createdAt: string; state?: "working" | "waiting" | "idle" | "not-started"; waitingFor?: string; stateReported?: boolean;
   workingSince?: string; outputRate?: number;
 };
 
 function message(error: unknown) { return error instanceof Error ? error.message : String(error); }
 
-const stateLabel = { working: "working", idle: "idle", "not-started": "not started" };
+const stateLabel = { working: "working", waiting: "needs you", idle: "idle", "not-started": "not started" };
 
 // useWorkspaceThreads loads a workspace's extra sessions and keeps them fresh
 // while the page is visible.
@@ -48,7 +49,7 @@ export function WorkspaceSessions({ workspaceId, threads, limit, running, mainBr
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const working = threads.filter((thread) => thread.state === "working").length + (mainState === "working" ? 1 : 0);
-  const mainLabel = !running ? "stopped" : mainState === "working" ? "working" : "running";
+  const mainLabel = !running ? "stopped" : mainState === "working" ? "working" : mainState === "waiting" ? "needs you" : "running";
 
   async function create() {
     setBusy(true); setError("");
@@ -65,10 +66,10 @@ export function WorkspaceSessions({ workspaceId, threads, limit, running, mainBr
     <div className="ws-column-heading"><h2>Sessions</h2><span>{working > 0 ? `${working} of ${threads.length + 1} working` : `${threads.length + 1} total`}</span></div>
     <div className="workspace-sessions-row" role="tablist" aria-label="Sessions in this workspace">
       <button type="button" role="tab" aria-selected={!active} className={`ws-chip${!active ? " active" : ""}`} onClick={() => onSelect("")}>
-        <SmithingMark working={mainState === "working"} heat={heatFor(mainWorkingSince)} sparks={sparksFor(mainOutputRate ?? 0)} fallback={<span className={`status-dot ${running ? "running" : ""}`} />} /><span className="ws-chip-name">Main</span><small className="ws-chip-state">{mainLabel}</small>{mainBranch ? <small className="ws-chip-branch">{mainBranch}</small> : null}
+        <SmithingMark working={mainState === "working"} heat={heatFor(mainWorkingSince)} sparks={sparksFor(mainOutputRate ?? 0)} fallback={<span className={`status-dot ${!running ? "" : mainState === "waiting" ? "state-needs-you" : "running"}`} />} /><span className="ws-chip-name">Main</span><small className="ws-chip-state">{mainLabel}</small>{mainBranch ? <small className="ws-chip-branch">{mainBranch}</small> : null}
       </button>
-      {threads.map((thread) => <button key={thread.id} type="button" role="tab" aria-selected={active === thread.id} className={`ws-chip${active === thread.id ? " active" : ""}`} onClick={() => onSelect(thread.id)} title={`${thread.branch} · ${stateLabel[thread.state || "not-started"]}`}>
-        <SmithingMark working={thread.state === "working"} heat={heatFor(thread.workingSince)} sparks={sparksFor(thread.outputRate ?? 0)} fallback={<span className={`status-dot ${thread.state === "idle" ? "running" : ""}`} />} /><span className="ws-chip-name">{thread.name}</span><small className="ws-chip-state">{stateLabel[thread.state || "not-started"]}</small><small className="ws-chip-branch">{thread.branch}</small>
+      {threads.map((thread) => <button key={thread.id} type="button" role="tab" aria-selected={active === thread.id} className={`ws-chip${active === thread.id ? " active" : ""}`} onClick={() => onSelect(thread.id)} title={`${thread.branch} · ${thread.state === "waiting" ? waitingText(thread.waitingFor) : stateLabel[thread.state || "not-started"]}`}>
+        <SmithingMark working={thread.state === "working"} heat={heatFor(thread.workingSince)} sparks={sparksFor(thread.outputRate ?? 0)} fallback={<span className={`status-dot ${thread.state === "waiting" ? "state-needs-you" : thread.state === "idle" ? "running" : ""}`} />} /><span className="ws-chip-name">{thread.name}</span><small className="ws-chip-state">{stateLabel[thread.state || "not-started"]}</small><small className="ws-chip-branch">{thread.branch}</small>
       </button>)}
       {threads.length < limit && <button type="button" className="ws-chip ws-chip-add" disabled={!running} title={running ? "Start another session with its own branch" : "Start the workspace first"} onClick={() => setCreating((open) => !open)}>+ New session</button>}
     </div>

@@ -1,0 +1,199 @@
+package server
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func TestAgentReportsDecideItsState(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent.state")
+	process := &terminalProcess{clients: map[*terminalClient]struct{}{}, done: make(chan struct{}), statePath: path}
+	s := &Server{terminals: map[string]*terminalProcess{"ws:agent": process}}
+	began := time.Now().Add(-10 * time.Minute)
+	report := func(text string, at time.Time) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(when, state, waitingFor string, reported bool) agentActivity {
+		t.Helper()
+		got := s.terminalActivity("ws:agent")
+		if got.State != state || got.WaitingFor != waitingFor || got.Reported != reported {
+			t.Fatalf("%s = %+v, want %s %q reported %v", when, got, state, waitingFor, reported)
+		}
+		return got
+	}
+
+	process.broadcast("redraw")
+	check("no report", "working", "", false)
+	report("idle", began)
+	check("a redraw while idle", "idle", "", true)
+	report("working", began)
+	if got := check("working", "working", "", true); !got.WorkingSince.Equal(began) {
+		t.Fatalf("working since %v, want %v", got.WorkingSince, began)
+	}
+	report("waiting error", began)
+	check("stopped on an error", "waiting", "error", true)
+
+	report("waiting permission", began)
+	process.noteInput("\x1b[B")
+	check("after an arrow key", "waiting", "permission", true)
+	process.noteInput("1")
+	check("after answering", "working", "", false)
+	report("waiting permission", began.Add(time.Minute))
+	check("the next prompt", "waiting", "permission", true)
+
+	report("waiting question", began.Add(2*time.Minute))
+	process.noteInput("blue")
+	check("typing an answer", "waiting", "question", true)
+	process.noteInput("\x1b")
+	check("leaving the question", "working", "", false)
+
+	report("working", began)
+	process.mu.Lock()
+	process.lastOutput = time.Now().Add(-2 * terminalWorkingWindow)
+	process.mu.Unlock()
+	check("quiet although it said working", "idle", "", false)
+}
+
+func TestAgentReportIgnoresAnythingUnexpected(t *testing.T) {
+	dir := t.TempDir()
+	for name, text := range map[string]string{"empty": "", "unknown": "dancing", "reason": "waiting <b>"} {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := readAgentReport(path); ok {
+			t.Errorf("%s accepted as %+v", name, got)
+		}
+	}
+	good := filepath.Join(dir, "good")
+	if err := os.WriteFile(good, []byte("idle\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link, pipe := filepath.Join(dir, "link"), filepath.Join(dir, "pipe")
+	if err := os.Symlink(good, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(pipe, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Opening a pipe nobody writes to must not hang.
+	for _, path := range []string{"", link, pipe, dir} {
+		if _, ok := readAgentReport(path); ok {
+			t.Errorf("%q accepted", path)
+		}
+	}
+	if _, ok := readAgentReport(good); !ok {
+		t.Error("regular report refused")
+	}
+}
+
+func TestAgentStateScriptAndClaudeHooks(t *testing.T) {
+	workspace := filepath.Join(t.TempDir(), "it's 100% #1")
+	if err := os.MkdirAll(filepath.Join(workspace, ".git", "anvil-terminal"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writeAgentStateFiles(workspace, "agent"); err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		Hooks map[string][]struct {
+			Matcher string
+			Hooks   []struct{ Command string }
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(workspace, ".git", "anvil-terminal", "agent.claude.json"))
+	if err != nil || json.Unmarshal(data, &settings) != nil {
+		t.Fatalf("settings = %s, %v", data, err)
+	}
+	path := agentStatePath(workspace, "agent")
+	fire := func(event string) agentReport {
+		t.Helper()
+		out, err := exec.Command("sh", "-c", settings.Hooks[event][0].Hooks[0].Command).CombinedOutput()
+		if err != nil || len(out) != 0 {
+			t.Fatalf("%s hook printed %q, %v", event, out, err)
+		}
+		report, _ := readAgentReport(path)
+		return report
+	}
+	if got := fire("UserPromptSubmit"); got.state != "working" {
+		t.Fatalf("after a prompt = %+v", got)
+	}
+	began := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(path, began, began); err != nil {
+		t.Fatal(err)
+	}
+	if got := fire("PostToolUse"); !got.at.Equal(began) {
+		t.Fatalf("a tool call restarted the stretch of work: %v, want %v", got.at, began)
+	}
+	if got := fire("PreToolUse"); got.reason != "question" {
+		t.Fatalf("after a question = %+v", got)
+	}
+	if got := fire("Notification"); got.reason != "question" {
+		t.Fatalf("the late notice replaced the question: %+v", got)
+	}
+	if got := fire("Stop"); got.state != "idle" {
+		t.Fatalf("after stopping = %+v", got)
+	}
+	if got := fire("Notification"); got.reason != "permission" {
+		t.Fatalf("after a permission notice = %+v", got)
+	}
+	// A failing hook could block the person's prompt.
+	if err := os.RemoveAll(filepath.Join(workspace, ".git", "anvil-terminal")); err != nil {
+		t.Fatal(err)
+	}
+	fire("UserPromptSubmit")
+}
+
+func TestCodexStateComesFromItsOutput(t *testing.T) {
+	if _, err := exec.LookPath("perl"); err != nil {
+		t.Skip("perl is not installed")
+	}
+	path := filepath.Join(t.TempDir(), "agent.state")
+	command := exec.Command("perl", "agentstate/codex.pl", path)
+	input, err := command.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct{ output, state, reason string }{
+		{strings.Repeat("text ", 200) + "\x1b]7501;state=working:app=codex\x1b\\", "working", ""},
+		{"x\x1b]7501;state=blo", "working", ""},
+		{"cked:app=codex:kind=permission:id=a/b\x1b\\y", "waiting", "permission"},
+		{"\x1b]7501;state=new:app=codex\x07", "waiting", "permission"},
+		{"\x1b]7501;state=error:app=codex\x07", "waiting", "error"},
+		{"\x1b]7501;state=working:app=codex\x07\x1b]7501;state=done:app=codex\x07", "idle", ""},
+	} {
+		if _, err := input.Write([]byte(step.output)); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		var got agentReport
+		for time.Now().Before(deadline) {
+			if got, _ = readAgentReport(path); got.state == step.state && got.reason == step.reason {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if got.state != step.state || got.reason != step.reason {
+			t.Fatalf("after %q = %+v, want %s %s", step.output, got, step.state, step.reason)
+		}
+	}
+	_ = input.Close()
+	if err := command.Wait(); err != nil {
+		t.Fatal(err)
+	}
+}
