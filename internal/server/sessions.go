@@ -446,6 +446,12 @@ func (s *Server) runSessionCreate(id string, req CreateSessionRequest) {
 	}
 	if err != nil {
 		s.logger.Error("session create failed", "session_id", id, "error", err)
+		return
+	}
+	if req.StartAgent && !deleted {
+		if startErr := s.startAgent(id, "", req.Instruction); startErr != nil {
+			s.logger.Warn("start agent after create", "session_id", id, "error", startErr)
+		}
 	}
 }
 

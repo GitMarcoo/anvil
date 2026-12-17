@@ -172,6 +172,14 @@ func (s *Server) terminal(ws *websocket.Conn) {
 // attachTerminalProcess returns the session's running terminal, starting it
 // if there is none or the previous one has exited.
 func (s *Server) attachTerminalProcess(session *Session, id string, shell bool, thread *Thread) (*terminalProcess, error) {
+	process, _, err := s.ensureTerminalProcess(session, id, shell, thread, "")
+	return process, err
+}
+
+// ensureTerminalProcess is attachTerminalProcess that also reports whether it
+// started the process. prompt is the Main agent's first message, used only
+// when this call starts it (a thread's comes from its Instruction).
+func (s *Server) ensureTerminalProcess(session *Session, id string, shell bool, thread *Thread, prompt string) (*terminalProcess, bool, error) {
 	key := terminalKey(id, shell)
 	if thread != nil {
 		key = threadTerminalKey(id, shell, thread.ID)
@@ -182,23 +190,27 @@ func (s *Server) attachTerminalProcess(session *Session, id string, shell bool, 
 		s.terminals = map[string]*terminalProcess{}
 	}
 	if existing := s.terminals[key]; existing != nil && !existing.hasExited() {
-		return existing, nil
+		return existing, false, nil
 	}
-	command := terminalCommand(session, id, shell)
+	command := terminalCommandWithPrompt(session, id, shell, prompt)
 	if thread != nil {
 		command = threadTerminalCommand(session, id, shell, thread)
 	}
 	terminal, err := pty.StartWithSize(command, &pty.Winsize{Cols: 120, Rows: 32})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	process := &terminalProcess{key: key, pty: terminal, command: command, clients: map[*terminalClient]struct{}{}, done: make(chan struct{})}
 	s.terminals[key] = process
 	go s.pumpTerminal(process)
-	return process, nil
+	return process, true, nil
 }
 
 func terminalCommand(session *Session, id string, shell bool) *exec.Cmd {
+	return terminalCommandWithPrompt(session, id, shell, "")
+}
+
+func terminalCommandWithPrompt(session *Session, id string, shell bool, prompt string) *exec.Cmd {
 	agent := session.Agent
 	if agent == "" {
 		agent = "opencode"
@@ -208,6 +220,15 @@ func terminalCommand(session *Session, id string, shell bool) *exec.Cmd {
 		kind = "shell"
 	}
 	startCommand := terminalStartCommand(session, agent, shell)
+	if !shell && strings.TrimSpace(prompt) != "" {
+		instructionsPath := filepath.Join(session.WorkspacePath, ".git", workspace.AgentInstructionsFilename)
+		switch agent {
+		case "claude":
+			startCommand = claudeStartCommandWithPrompt(instructionsPath, prompt, claudeRemoteName(session, nil))
+		case "codex":
+			startCommand = codexStartCommandWithPrompt(instructionsPath, prompt)
+		}
+	}
 	launch := startCommand
 	if scriptPath, confPath, err := writeTerminalFiles(session.WorkspacePath, kind, startCommand); err == nil {
 		launch = terminalLaunchCommand(kind, scriptPath, confPath)
@@ -283,7 +304,7 @@ func terminalStartCommand(session *Session, agent string, shell bool) string {
 	case "opencode":
 		return sandbox.OpenCodeStorageSetup() + " && exec opencode"
 	case "claude":
-		return claudeStartCommand(instructionsPath)
+		return claudeStartCommand(instructionsPath, claudeRemoteName(session, nil))
 	case "codex":
 		return codexStartCommand(instructionsPath)
 	}
@@ -298,22 +319,26 @@ func terminalStartCommand(session *Session, agent string, shell bool) string {
 // session runs in auto permission mode, overriding the bypassPermissions
 // default that the sandbox template's settings.json sets. Older Claude Code
 // versions without these flags would refuse to start, so each is only passed
-// when supported.
-func claudeStartCommand(instructionsPath string) string {
-	return claudeStartCommandWithPrompt(instructionsPath, "")
+// when supported. The Remote Control session is named after the Anvil
+// workspace (and session), so it is easy to find in the Claude app; versions
+// too old to take a name get an unnamed one.
+func claudeStartCommand(instructionsPath, remoteName string) string {
+	return claudeStartCommandWithPrompt(instructionsPath, "", remoteName)
 }
 
 // claudeStartCommandWithPrompt is claudeStartCommand that gives a new
 // conversation its first instruction (sessions started with a task).
-func claudeStartCommandWithPrompt(instructionsPath string, prompt string) string {
+func claudeStartCommandWithPrompt(instructionsPath, prompt, remoteName string) string {
 	first := "set --"
 	if strings.TrimSpace(prompt) != "" {
 		first = "set -- " + terminalShellQuote(prompt)
 	}
-	return `anvil_claude_projects="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$(pwd | sed 's/[^A-Za-z0-9]/-/g')"; ` +
+	return `anvil_rc_name=` + terminalShellQuote(remoteName) + `; ` +
+		`anvil_claude_projects="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$(pwd | sed 's/[^A-Za-z0-9]/-/g')"; ` +
 		`if ls "$anvil_claude_projects"/*.jsonl >/dev/null 2>&1; then set -- --continue; else ` + first + `; fi; ` +
 		`anvil_claude_help="$(claude --help 2>/dev/null)"; ` +
-		`if printf '%s' "$anvil_claude_help" | grep -q -- --remote-control; then set -- "$@" --remote-control; fi; ` +
+		`if printf '%s' "$anvil_claude_help" | grep -q -- --remote-control; then ` +
+		`if [ -n "$anvil_rc_name" ] && printf '%s' "$anvil_claude_help" | grep -q -- --remote-control-session-name-prefix; then set -- "$@" --remote-control "$anvil_rc_name"; else set -- "$@" --remote-control; fi; fi; ` +
 		`if printf '%s' "$anvil_claude_help" | grep -q '"auto"'; then set -- "$@" --permission-mode auto; fi; ` +
 		`exec claude "$@" --append-system-prompt "$(cat ` + terminalShellQuote(instructionsPath) + ` 2>/dev/null)"`
 }
