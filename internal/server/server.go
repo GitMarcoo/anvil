@@ -255,6 +255,12 @@ type CreateSessionRequest struct {
 	WorkspaceRoot string   `json:"workspaceRoot,omitempty"`
 	PublishPorts  []string `json:"publishPorts,omitempty"`
 	KeepWorkspace bool     `json:"keepWorkspace,omitempty"`
+	// StartAgent starts a terminal workspace's agent as soon as the sandbox
+	// is ready, without waiting for a browser to open its terminal, so it can
+	// be followed from the Claude or ChatGPT app. Instruction is the agent's
+	// first message (Claude Code and Codex).
+	StartAgent  bool   `json:"startAgent,omitempty"`
+	Instruction string `json:"instruction,omitempty"`
 }
 
 type CreateTaskRequest struct {

@@ -6,6 +6,30 @@ A release pull request into `public` adds a `## vX.Y.Z` section here. That
 section becomes the notes of the Forgejo and GitHub releases, and its version is
 the tag the merge gets. Changes not released yet go under `## Unreleased`.
 
+## Unreleased
+
+### Added
+
+- **Anvil app for iPhone, iPad and Mac.** Add Anvil to your Home Screen or Dock
+  and it opens as its own app, on the new **Start** screen.
+- **Native app for iPhone, iPad and Mac** in `apps/apple` (SwiftUI, built
+  with Xcode): Start screen, workspace list and the full dashboard, signed in
+  with a personal access token.
+- **Start screen.** Type a task, pick a repository or an existing workspace and
+  an agent, and press **Start**. The sandbox and agent start on the server, so a
+  Claude Code session shows up in the Claude app without opening the dashboard.
+- **Claude Code and Codex sessions open in their own app.** The dashboard's Chat
+  panel shows **Open in Claude app** (or ChatGPT pairing for Codex) instead of
+  the terminal, which stays one tap away. Each Remote Control session is named
+  after its workspace, such as "Anvil · Fix login", so it is easy to find in
+  the Claude app. In the native app, tapping a Claude Code workspace or
+  session opens it in the Claude app. New: `GET /sessions/<id>/agent/link`.
+- Agents can start without a browser: `startAgent` and `instruction` on
+  `POST /sessions`, `start` on `POST /sessions/<id>/threads`, and
+  `POST /sessions/<id>/agent/start`. The MCP `create_session` tool takes a
+  `task` for Claude Code and Codex. `POST /auth/app-session` turns an access
+  token into a dashboard sign-in for the app's web view.
+
 ## v0.3.0
 
 ### Added

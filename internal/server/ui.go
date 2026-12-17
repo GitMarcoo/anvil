@@ -12,6 +12,11 @@ import (
 	"time"
 )
 
+func init() {
+	// The installable app's manifest (web/public/manifest.webmanifest).
+	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
+}
+
 // spaFileServer serves the built UI. Vite fingerprints files under assets/, so
 // they are cached by browsers indefinitely, while index.html is revalidated so a
 // deploy is picked up on the next load. Text assets are gzipped once and kept in
@@ -94,7 +99,7 @@ func (c *gzipCache) get(path string, info os.FileInfo) ([]byte, bool) {
 }
 
 func compressibleType(contentType string) bool {
-	for _, prefix := range []string{"text/", "application/javascript", "application/json", "image/svg+xml"} {
+	for _, prefix := range []string{"text/", "application/javascript", "application/json", "application/manifest+json", "image/svg+xml"} {
 		if strings.HasPrefix(contentType, prefix) {
 			return true
 		}

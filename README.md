@@ -392,6 +392,18 @@ The new-session dialog lets you choose an OpenCode `provider/model` identifier. 
 
 OpenCode session/message storage is redirected into `.git/anvil-opencode-data` in the workspace clone, so chat history survives sandbox removal and restart while the workspace is retained. Existing sandbox storage is copied there the first time the updated runtime starts, when it is still available.
 
+## Anvil app on iPhone, iPad and Mac
+
+The dashboard installs as an app, with its own icon and window and no browser bars. Opened as an app, it starts on the **Start** screen: type what the agent should do, pick a repository (a new workspace) or an existing workspace (a new session on its own branch, which wakes a sleeping workspace first), pick Claude Code, Codex, OpenCode or Gemini, and press **Start**. Anvil starts the sandbox and the agent on the server, so it begins working without the terminal being open anywhere. Claude Code sessions then show up in the Claude app under Code (with Remote Control on); for Codex, open the session and press **Pair phone**. The task is the first message for Claude Code and Codex; OpenCode and Gemini start without it. The **Start** screen is also in the dashboard's sidebar and bottom bar.
+
+- **iPhone or iPad:** open Anvil in Safari, tap Share → **Add to Home Screen**.
+- **Mac:** in Safari, File → **Add to Dock** (macOS Sonoma or later). In Chrome or Edge, use the install icon in the address bar.
+- **Native app:** [`apps/apple`](apps/apple/README.md) is a SwiftUI app for iPhone, iPad and Mac with the same Start screen, a workspace list and the full dashboard. Build it with Xcode; it signs in with a personal access token, and `POST /auth/app-session` signs its dashboard view in with the same token.
+
+On iPhone and iPad the app has its own sign-in, separate from Safari: sign in once in the app, and it lasts 30 days. Your phone must be able to reach Anvil, for example on your network or over a VPN such as Tailscale. HTTPS (see [Caddy Reverse Proxy](#caddy-reverse-proxy)) is recommended.
+
+Over the API, `POST /sessions` takes `startAgent` and `instruction`, `POST /sessions/<id>/threads` takes `start`, and `POST /sessions/<id>/agent/start` starts the agent of a running workspace (or of one of its sessions, with `{"thread": "<id>"}`).
+
 ## Scheduled Tasks
 
 Automated tasks can run on a schedule. In the dashboard, choose a frequency under **When** in the task composer (hourly, daily, weekdays, weekly or a custom cron expression); the schedule uses your browser's time zone. The Schedules list shows the next and last run and lets you run, pause or delete a schedule. Over the API, `POST /schedules` takes `cron`, `timezone`, optional `name` and a task request under `task`.
@@ -404,6 +416,8 @@ Runs missed while Anvil is down are skipped rather than replayed, and a run is s
 
 To work with Claude Code, set the Anthropic key or sign in with `/login` inside the session, then choose **Start with → Claude Code** for a new session. To continue that session from the Claude app on your Mac or phone, turn on **Remote Control** in Settings (the `claude.remoteControl` sandbox setting) and Claude Code sessions start with Remote Control already running (`claude --remote-control`). Remote Control needs a Claude subscription sign-in rather than an API key.
 
+The workspace's Chat panel then shows **Open in Claude app** instead of the terminal: the Remote Control session is named after the workspace (for example "Anvil · Fix login", plus the session name for extra sessions), and the button opens it directly once Remote Control has connected, or the Claude app's session list before that. Codex sessions show their ChatGPT sign-in and **Pair phone** there instead. **Terminal** in the panel's toolbar switches back to the agent's terminal (for `/login`, for example); the choice is remembered in that browser. `GET /sessions/<id>/agent/link` returns the same link for other clients, such as the native app, which opens Claude Code workspaces in the Claude app when you tap them.
+
 To work with Codex, choose **Start with → Codex**. It uses the OpenAI key, or press **Sign in with ChatGPT** above the terminal: Anvil shows a link and a one-time code (ChatGPT's device code sign-in, so nothing has to reach the sandbox), then offers to restart Codex with the sign-in. The sign-in stays in the workspace's sandbox. Codex starts its remote control in the background; press **Pair phone** above the terminal for a short-lived code, then in the ChatGPT app open Codex → Remote → Enter code manually. Remote control needs a ChatGPT sign-in rather than an API key, and a Codex version with `codex remote-control` (update in the sandbox with `npm install -g @openai/codex@latest` if the button says it is missing).
 
 ## Using Anvil from Claude Code (MCP)
@@ -414,7 +428,7 @@ Anvil serves an MCP endpoint at `/anvil/mcp`. Add it to Claude Code on your Mac:
 claude mcp add --transport http anvil http://anvil.example.com:8080/anvil/mcp
 ```
 
-Claude Code can then list repositories; create, stop, restart and delete sessions; send messages to a session's OpenCode agent and read the replies; inspect a session's changes; and create, cancel and schedule tasks. From a phone, open a Mac Claude Code session through Remote Control: it uses the same tools.
+Claude Code can then list repositories; create, stop, restart and delete sessions (a Claude Code or Codex session can be created with a `task`, and its agent starts right away); send messages to a session's OpenCode agent and read the replies; inspect a session's changes; and create, cancel and schedule tasks. From a phone, open a Mac Claude Code session through Remote Control: it uses the same tools.
 
 The endpoint needs a personal access token (Settings → Your account → New access token). Add `--header "Authorization: Bearer $ANVIL_ACCESS_TOKEN"` to the command; the tools then act as you and only see your work. The older shared `ANVIL_MCP_TOKEN` is still accepted and acts as the first administrator.
 

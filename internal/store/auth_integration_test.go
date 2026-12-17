@@ -281,3 +281,25 @@ func TestAccountsLoginIsRateLimited(t *testing.T) {
 	}
 	attacker.expect(http.StatusTooManyRequests, http.MethodPost, "/auth/login", map[string]string{"email": "admin@example.com", "password": "correct horse battery"})
 }
+
+func TestAppSessionTurnsAnAccessTokenIntoADashboardSignIn(t *testing.T) {
+	h := newAuthHarness(t, nil)
+	admin := setupAdmin(t, h)
+	token := admin.expect(http.StatusCreated, http.MethodPost, "/me/tokens", map[string]any{"name": "iPhone", "password": "correct horse battery"})["token"].(string)
+
+	// A browser sign-in alone can't start one (no token).
+	admin.expect(http.StatusUnauthorized, http.MethodPost, "/auth/app-session", nil)
+	// A bad token is refused.
+	bad := h.browser()
+	bad.token = "anv_not-a-real-token"
+	bad.expect(http.StatusUnauthorized, http.MethodPost, "/auth/app-session", nil)
+
+	// The app's web view: the token gives it a cookie, then it works without the token.
+	app := h.browser()
+	app.token = token
+	if me := app.expect(http.StatusOK, http.MethodPost, "/auth/app-session", nil); me["email"] != "admin@example.com" {
+		t.Fatalf("app-session user = %v", me)
+	}
+	app.token = ""
+	app.expect(http.StatusOK, http.MethodGet, "/sessions", nil)
+}
