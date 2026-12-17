@@ -1,0 +1,38 @@
+name: Apple app
+
+# Builds the SwiftUI app in apps/apple for the iOS Simulator and for macOS,
+# and uploads an ad-hoc signed Anvil.app for the Mac as an artifact.
+on:
+  push:
+    branches: [public]
+    paths: ['apps/apple/**', '.github/workflows/apple.yml']
+  pull_request:
+    paths: ['apps/apple/**', '.github/workflows/apple.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate the Xcode project
+        working-directory: apps/apple
+        run: xcodegen
+      - name: Build for the iOS Simulator
+        working-directory: apps/apple
+        run: xcodebuild -project Anvil.xcodeproj -scheme Anvil -destination 'generic/platform=iOS Simulator' -configuration Debug -derivedDataPath build/ios CODE_SIGNING_ALLOWED=NO build
+      - name: Build the Mac app
+        working-directory: apps/apple
+        run: xcodebuild -project Anvil.xcodeproj -scheme Anvil -destination 'generic/platform=macOS' -configuration Release -derivedDataPath build/mac CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= build
+      - name: Package the Mac app
+        working-directory: apps/apple/build/mac/Build/Products/Release
+        run: ditto -c -k --keepParent Anvil.app Anvil-macOS.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Anvil-macOS
+          path: apps/apple/build/mac/Build/Products/Release/Anvil-macOS.zip

@@ -22,6 +22,8 @@ targets:
     type: application
     platform: auto
     supportedDestinations: [iOS, macOS]
+    # A shared scheme, so xcodebuild can build it (CI).
+    scheme: {}
     sources:
       - path: Sources
       - path: Resources/Assets.xcassets
