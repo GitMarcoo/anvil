@@ -5,7 +5,9 @@ import "time"
 const WorkspacePath = "/workspace"
 
 type Spec struct {
-	ID            string
+	ID string
+	// Agent is the sbx agent the sandbox is created for; empty means OpenCode.
+	Agent         string
 	Template      string
 	Command       []string
 	WorkspacePath string

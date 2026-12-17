@@ -62,7 +62,10 @@ const openAPISpec = `{
           "sandbox": {"$ref": "#/components/schemas/Sandbox"},
           "createdAt": {"type": "string", "format": "date-time"},
           "startedAt": {"type": "string", "format": "date-time"},
-          "endedAt": {"type": "string", "format": "date-time"}
+          "endedAt": {"type": "string", "format": "date-time"},
+          "agent": {"type": "string", "enum": ["opencode", "claude"]},
+          "scheduleId": {"type": "string"},
+          "scheduleName": {"type": "string", "description": "Name of the schedule that started the run."}
         }
       },
       "TaskEvent": {
@@ -100,8 +103,9 @@ const openAPISpec = `{
           "repo": {"type": "string", "format": "uri", "description": "HTTPS or SSH repository URL."},
           "task": {"type": "string", "description": "Complete autonomous coding instruction. Do not rely on follow-up questions."},
           "baseBranch": {"type": "string"},
-          "template": {"type": "string"},
-          "model": {"type": "string"},
+          "agent": {"type": "string", "enum": ["opencode", "claude"], "default": "opencode", "description": "Coding agent. claude runs Claude Code headless in a Claude Code sandbox."},
+          "template": {"type": "string", "description": "Sandbox template. Defaults to the agent's template."},
+          "model": {"type": "string", "description": "provider/model for opencode; for claude a Claude Code model such as sonnet or opus (provider/model values are ignored)."},
           "executionMode": {"type": "string", "enum": ["run", "session"], "default": "run"},
           "timeout": {"type": "string", "example": "30m"},
           "workspaceRoot": {"type": "string"},

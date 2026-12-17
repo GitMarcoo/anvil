@@ -50,6 +50,7 @@ func taskRunConfig(req CreateTaskRequest) (config.RunConfig, error) {
 		Task:               req.Task,
 		TaskID:             "",
 		BaseBranch:         req.BaseBranch,
+		Agent:              req.Agent,
 		Template:           req.Template,
 		Model:              req.Model,
 		ExecutionMode:      req.ExecutionMode,
@@ -102,6 +103,7 @@ func (s *Server) submitTaskFor(req CreateTaskRequest, scheduleID string, ownerID
 		Repo:       cfg.RepositoryURL,
 		Prompt:     cfg.Task,
 		BaseBranch: cfg.BaseBranch,
+		Agent:      cfg.Agent,
 		Model:      cfg.Model,
 		ScheduleID: scheduleID,
 	}}

@@ -21,7 +21,15 @@ const (
 	DefaultServeAddress  = ":8080"
 	DefaultDBPath        = "/var/lib/anvil/anvil.db"
 	DefaultExecutionMode = "run"
+	DefaultAgent         = "opencode"
 )
+
+// RunAgents are the agents a task can run, with the sandbox template each
+// uses when none is given.
+var RunAgents = map[string]string{
+	"opencode": "docker/sandbox-templates:opencode",
+	"claude":   "docker/sandbox-templates:claude-code",
+}
 
 type ServeFlags struct {
 	Address string
@@ -42,6 +50,7 @@ type RunFlags struct {
 	RepositoryURL      string
 	Task               string
 	BaseBranch         string
+	Agent              string
 	Template           string
 	Model              string
 	ExecutionMode      string
@@ -67,6 +76,7 @@ type RunConfig struct {
 	RepositoryURL      string
 	Task               string
 	BaseBranch         string
+	Agent              string
 	Template           string
 	Model              string
 	ExecutionMode      string
@@ -98,6 +108,7 @@ func LoadRunConfig(flags RunFlags) (RunConfig, error) {
 		RepositoryURL:      flags.RepositoryURL,
 		Task:               strings.TrimSpace(flags.Task),
 		BaseBranch:         strings.TrimSpace(flags.BaseBranch),
+		Agent:              strings.ToLower(firstNonEmpty(flags.Agent, DefaultAgent)),
 		Template:           firstNonEmpty(flags.Template, os.Getenv("ANVIL_TEMPLATE")),
 		Model:              firstNonEmpty(flags.Model, os.Getenv("ANVIL_MODEL"), DefaultModel),
 		ExecutionMode:      firstNonEmpty(flags.ExecutionMode, os.Getenv("ANVIL_EXECUTION_MODE"), DefaultExecutionMode),
@@ -141,6 +152,19 @@ func LoadRunConfig(flags RunFlags) (RunConfig, error) {
 	}
 	if cfg.TaskID != "" && !gitSafeTaskID(cfg.TaskID) {
 		return RunConfig{}, fmt.Errorf("task id is unsafe")
+	}
+	if _, ok := RunAgents[cfg.Agent]; !ok {
+		return RunConfig{}, fmt.Errorf("unsupported agent %q: use opencode or claude", cfg.Agent)
+	}
+	if cfg.Agent == "claude" {
+		// ANVIL_TEMPLATE and ANVIL_MODEL are for OpenCode. Claude Code takes
+		// its own model names (sonnet, opus, claude-…), never provider/model.
+		cfg.Template = firstNonEmpty(flags.Template, RunAgents["claude"])
+		if strings.Contains(flags.Model, "/") {
+			cfg.Model = ""
+		} else {
+			cfg.Model = strings.TrimSpace(flags.Model)
+		}
 	}
 	if cfg.ExecutionMode != "run" && cfg.ExecutionMode != "session" {
 		return RunConfig{}, fmt.Errorf("unsupported execution mode %q", cfg.ExecutionMode)

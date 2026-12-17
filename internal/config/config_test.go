@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -95,5 +96,42 @@ func TestLoadServeConfigDBPath(t *testing.T) {
 	cfg = LoadServeConfig(ServeFlags{DBPath: "/flag/anvil.db"})
 	if cfg.DBPath != "/flag/anvil.db" {
 		t.Fatalf("DBPath = %q", cfg.DBPath)
+	}
+}
+
+func TestLoadRunConfigAgent(t *testing.T) {
+	t.Setenv("ANVIL_TEMPLATE", "registry.example.com/opencode-tools:1")
+	t.Setenv("ANVIL_MODEL", "openai/gpt-5.5")
+	base := RunFlags{RepositoryURL: "https://forgejo.example.com/marco/example-api.git", Task: "do work"}
+
+	cfg, err := LoadRunConfig(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Agent != "opencode" || cfg.Template != "registry.example.com/opencode-tools:1" || cfg.Model != "openai/gpt-5.5" {
+		t.Fatalf("default agent config = %q %q %q", cfg.Agent, cfg.Template, cfg.Model)
+	}
+
+	// OpenCode's template and provider/model never reach Claude Code.
+	claude := base
+	claude.Agent, claude.Model = "Claude", "openai/gpt-5.5"
+	if cfg, err = LoadRunConfig(claude); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Agent != "claude" || cfg.Template != "docker/sandbox-templates:claude-code" || cfg.Model != "" {
+		t.Fatalf("claude config = %q %q %q", cfg.Agent, cfg.Template, cfg.Model)
+	}
+	claude.Model, claude.Template = "sonnet", "registry.example.com/claude-tools:2"
+	if cfg, err = LoadRunConfig(claude); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Model != "sonnet" || cfg.Template != "registry.example.com/claude-tools:2" {
+		t.Fatalf("claude model and template = %q %q", cfg.Model, cfg.Template)
+	}
+
+	unknown := base
+	unknown.Agent = "gemini"
+	if _, err := LoadRunConfig(unknown); err == nil || !strings.Contains(err.Error(), "unsupported agent") {
+		t.Fatalf("unknown agent error = %v", err)
 	}
 }
