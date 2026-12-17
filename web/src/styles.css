@@ -1453,8 +1453,8 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
 .schedule-editor-head h2 { margin: 0 auto 0 0; color: #ecedee; font-size: 18px; }
 .schedule-editor-head button { min-height: 32px; padding: 0 12px; border: 1px solid #2a2e33; border-radius: 8px; background: #1b1d21; color: #e6e7e9; font-size: 13px; cursor: pointer; }
 .task-composer label.task-checkbox.schedule-enabled { margin: 0; }
-.schedule-when, .schedule-follow-up { margin: 16px 0 0; padding: 0; border: 0; }
-.schedule-when legend, .schedule-follow-up legend { margin-bottom: 8px; padding: 0; color: #bec1c6; font-size: 13px; font-weight: 600; }
+.schedule-when, .schedule-follow-up, .schedule-template { margin: 16px 0 0; padding: 0; border: 0; }
+.schedule-when legend, .schedule-follow-up legend, .schedule-template legend { margin-bottom: 8px; padding: 0; color: #bec1c6; font-size: 13px; font-weight: 600; }
 .segmented { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .segmented button { min-height: 34px; padding: 0 12px; border: 1px solid #2a2e33; border-radius: 999px; background: transparent; color: #c9cdd2; font-size: 13px; cursor: pointer; }
 .segmented button.active { border-color: transparent; background: #ecedee; color: #0e0f11; font-weight: 600; }
@@ -1677,3 +1677,5 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
   .agent-link { justify-content: flex-start; padding-top: 36px; }
   .agent-link-open { width: 100%; max-width: 340px; min-height: 50px; }
 }
+.schedule-template { margin-bottom: 14px; }
+.schedule-template .task-base-branch-help { display: block; margin-top: 8px; }

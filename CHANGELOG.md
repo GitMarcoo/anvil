@@ -6,6 +6,16 @@ A release pull request into `public` adds a `## vX.Y.Z` section here. That
 section becomes the notes of the Forgejo and GitHub releases, and its version is
 the tag the merge gets. Changes not released yet go under `## Unreleased`.
 
+## Unreleased
+
+### Added
+
+- **Security & bug audit schedule.** **Schedules → New schedule → Security & bug
+  audit** fills in a weekly run that checks the code and its dependencies, fixes
+  confirmed problems with a test for each, and opens a pull request. What it
+  can't safely fix is listed in `.anvil/security-report.md` in the same pull
+  request.
+
 ## v0.4.1
 
 Includes everything in v0.4.0, which has no GitHub release.
