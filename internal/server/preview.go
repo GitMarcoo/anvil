@@ -148,6 +148,7 @@ func (s *Server) proxyPreviewWithID(w http.ResponseWriter, r *http.Request, id s
 		req.URL.RawQuery = r.URL.RawQuery
 		req.Host = target.Host
 		req.Header.Del("Accept-Encoding")
+		withoutAnvilSignIn(req)
 	}
 	proxy.ModifyResponse = func(resp *http.Response) error {
 		if location := resp.Header.Get("Location"); prefix != "" && port != sandbox.VSCodePort && strings.HasPrefix(location, "/") {
@@ -181,6 +182,22 @@ func (s *Server) proxyPreviewWithID(w http.ResponseWriter, r *http.Request, id s
 
 func isRewritablePreviewResponse(contentType string) bool {
 	return strings.Contains(contentType, "text/html") || strings.Contains(contentType, "text/css") || strings.Contains(contentType, "javascript")
+}
+
+// withoutAnvilSignIn removes the caller's Anvil sign-in from a request
+// proxied into a sandbox: code there must never get the session cookie or an
+// access token, which would let it act as the person.
+func withoutAnvilSignIn(req *http.Request) {
+	if strings.HasPrefix(req.Header.Get("Authorization"), "Bearer "+accessTokenPrefix) {
+		req.Header.Del("Authorization")
+	}
+	cookies := req.Cookies()
+	req.Header.Del("Cookie")
+	for _, cookie := range cookies {
+		if cookie.Name != sessionCookieName {
+			req.AddCookie(cookie)
+		}
+	}
 }
 
 func shouldRewritePreviewResponse(port string, prefix string, contentType string) bool {

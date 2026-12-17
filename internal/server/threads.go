@@ -324,6 +324,10 @@ func (s *Server) publishThread(w http.ResponseWriter, r *http.Request) {
 		req.CommitMessage = thread.Name
 	}
 	req.CreatePR = true
+	if err := s.sessionForgejo(r.Context(), session, &req); err != nil {
+		writeError(w, http.StatusForbidden, err.Error())
+		return
+	}
 	s.gitOps.Lock()
 	result, err := s.publisher(s.gitContext(r.Context(), session.OwnerID, session.ID, session.RepositoryURL), view, req, s.logger.With("session_id", session.ID, "thread", thread.ID))
 	s.gitOps.Unlock()

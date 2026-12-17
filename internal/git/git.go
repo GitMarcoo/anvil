@@ -124,6 +124,11 @@ func (c *Client) DetectDefaultBranch(ctx context.Context, repositoryPath string)
 }
 
 func (c *Client) Checkout(ctx context.Context, repositoryPath, branch string) error {
+	// A branch that starts with "-" would be read as an option, such as
+	// --pathspec-from-file, which prints the lines of any file in its errors.
+	if strings.HasPrefix(branch, "-") {
+		return fmt.Errorf("invalid branch name %q", branch)
+	}
 	return run(ctx, repositoryPath, "checkout", branch)
 }
 

@@ -138,7 +138,9 @@ func (l *Linear) webhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A resent copy carries the same signature; Linear's SDK skips those too.
-	if l.seenDelivery(r.Header.Get("Linear-Signature")) {
+	// The signature is remembered as validSignature reads it, so a copy whose
+	// signature differs only in case or spacing is a repeat too.
+	if l.seenDelivery(strings.ToLower(strings.TrimSpace(r.Header.Get("Linear-Signature")))) {
 		l.logger.Info("ignored a repeated Linear webhook", "type", payload.Type, "action", payload.Action)
 		writeJSON(w, http.StatusOK, map[string]string{"status": "duplicate"})
 		return

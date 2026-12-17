@@ -83,7 +83,16 @@ func (t *mcpTools) call(ctx context.Context, method, path string, body any) (int
 		reader = bytes.NewReader(nil)
 	}
 	if t.user != nil {
-		ctx = withUser(ctx, t.user)
+		// The MCP server outlives changes to its account, such as an admin
+		// made a member, so the tools act as the account is now.
+		user, err := t.server.auth.store.UserByID(ctx, t.user.ID)
+		if err != nil {
+			return 0, nil, fmt.Errorf("look up account: %w", err)
+		}
+		if user.Disabled {
+			return 0, nil, fmt.Errorf("account is disabled")
+		}
+		ctx = withUser(ctx, user)
 	}
 	req := httptest.NewRequestWithContext(ctx, method, path, reader)
 	req.Header.Set("Content-Type", "application/json")
