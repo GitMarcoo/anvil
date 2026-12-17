@@ -308,7 +308,8 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
     const cached = readBrowserCache<Session[]>("sessions");
     return cached?.find((session) => session.status === "running")?.id || cached?.[0]?.id || null;
   });
-  const [activeThread, setActiveThread] = useState("");
+  // ?thread= opens one of the workspace's sessions (links from the Anvil app).
+  const [activeThread, setActiveThread] = useState(() => new URLSearchParams(window.location.search).get("thread") || "");
   const [view, setView] = useState<View>(() => {
     const params = new URLSearchParams(window.location.search);
     const requested = params.get("view") as View | null;

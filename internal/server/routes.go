@@ -82,6 +82,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /auth/setup", s.setupFirstAdmin)
 	mux.HandleFunc("POST /auth/login", s.login)
 	mux.HandleFunc("POST /auth/logout", s.logout)
+	mux.HandleFunc("POST /auth/app-session", s.appSession)
 	mux.HandleFunc("GET /auth/invites/{token}", s.getInvite)
 	mux.HandleFunc("POST /auth/signup", s.signup)
 	mux.HandleFunc("GET /me", s.getMe)

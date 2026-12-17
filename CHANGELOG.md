@@ -12,13 +12,17 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
 
 - **Anvil app for iPhone, iPad and Mac.** Add Anvil to your Home Screen or Dock
   and it opens as its own app, on the new **Start** screen.
+- **Native app for iPhone, iPad and Mac** in `apps/apple` (SwiftUI, built
+  with Xcode): Start screen, workspace list and the full dashboard, signed in
+  with a personal access token.
 - **Start screen.** Type a task, pick a repository or an existing workspace and
   an agent, and press **Start**. The sandbox and agent start on the server, so a
   Claude Code session shows up in the Claude app without opening the dashboard.
 - Agents can start without a browser: `startAgent` and `instruction` on
   `POST /sessions`, `start` on `POST /sessions/<id>/threads`, and
   `POST /sessions/<id>/agent/start`. The MCP `create_session` tool takes a
-  `task` for Claude Code and Codex.
+  `task` for Claude Code and Codex. `POST /auth/app-session` turns an access
+  token into a dashboard sign-in for the app's web view.
 
 ## v0.3.0
 

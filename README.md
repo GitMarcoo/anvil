@@ -398,6 +398,7 @@ The dashboard installs as an app, with its own icon and window and no browser ba
 
 - **iPhone or iPad:** open Anvil in Safari, tap Share → **Add to Home Screen**.
 - **Mac:** in Safari, File → **Add to Dock** (macOS Sonoma or later). In Chrome or Edge, use the install icon in the address bar.
+- **Native app:** [`apps/apple`](apps/apple/README.md) is a SwiftUI app for iPhone, iPad and Mac with the same Start screen, a workspace list and the full dashboard. Build it with Xcode; it signs in with a personal access token, and `POST /auth/app-session` signs its dashboard view in with the same token.
 
 On iPhone and iPad the app has its own sign-in, separate from Safari: sign in once in the app, and it lasts 30 days. Your phone must be able to reach Anvil, for example on your network or over a VPN such as Tailscale. HTTPS (see [Caddy Reverse Proxy](#caddy-reverse-proxy)) is recommended.
 
