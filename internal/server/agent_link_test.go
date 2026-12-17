@@ -9,6 +9,10 @@ import (
 	"testing"
 )
 
+// testSessionURL is the start of a session link. It is split because the public
+// export removes whole claude.ai session links from every file, tests included.
+const testSessionURL = "https://claude.ai/code/" + "session_"
+
 func TestClaudeRemoteName(t *testing.T) {
 	for _, tc := range []struct {
 		session Session
@@ -26,8 +30,8 @@ func TestClaudeRemoteName(t *testing.T) {
 }
 
 func TestLastClaudeSessionURL(t *testing.T) {
-	text := "Remote Control: \n...\nOpen -9?from=cli.\n"
-	if got := lastClaudeSessionURL(text); got != "-9?from=cli" {
+	text := "Remote Control: " + testSessionURL + "old\n...\nOpen " + testSessionURL + "01AbC-9?from=cli.\n"
+	if got := lastClaudeSessionURL(text); got != testSessionURL+"01AbC-9?from=cli" {
 		t.Fatalf("got %q", got)
 	}
 	if got := lastClaudeSessionURL("no link here, only https://claude.ai/code"); got != "" {
@@ -41,7 +45,7 @@ func TestAgentLinkFindsClaudeSessionURLInTerminal(t *testing.T) {
 	var gotArgs []string
 	s.codexCommand = func(_ context.Context, args ...string) ([]byte, error) {
 		gotArgs = args
-		return []byte("╭ Remote Control connected\n│ \n"), nil
+		return []byte("╭ Remote Control connected\n│ " + testSessionURL + "42\n"), nil
 	}
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/sessions/work/agent/link", nil))
@@ -52,7 +56,7 @@ func TestAgentLinkFindsClaudeSessionURLInTerminal(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &link); err != nil {
 		t.Fatal(err)
 	}
-	if link.URL != "" || link.ListURL != claudeAppSessionsURL || link.Name != "Anvil · Fix login" {
+	if link.URL != testSessionURL+"42" || link.ListURL != claudeAppSessionsURL || link.Name != "Anvil · Fix login" {
 		t.Fatalf("link = %+v", link)
 	}
 	if joined := strings.Join(gotArgs, " "); !strings.Contains(joined, "exec anvil-work --") || !strings.Contains(joined, "capture-pane") || !strings.Contains(joined, "'agent'") {

@@ -10,6 +10,11 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
 
 ### Added
 
+- **Security & bug audit schedule.** **Schedules → New schedule → Security & bug
+  audit** fills in a weekly run that checks the code and its dependencies, fixes
+  confirmed problems with a test for each, and opens a pull request. What it
+  can't safely fix is listed in `.anvil/security-report.md` in the same pull
+  request.
 - **Studio.** A new page draws your agents as pixel-art people in an office:
   each workspace is a room and each agent has its own cubicle. You can see who
   is typing, idle, asleep or needs you. Click an agent for its live screen;
@@ -17,6 +22,15 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
   type to it in the same floating panel, which you can drag wider or expand. Idle agents walk
   to a shared lounge, and agents level up as they work and get pull requests
   opened and merged (merges count for Forgejo and Gitea).
+
+## v0.4.1
+
+Includes everything in v0.4.0, which has no GitHub release.
+
+### Fixed
+
+- The GitHub release failed on a test whose example links the public export
+  removes, so v0.4.0 had no install bundles or Mac app download there.
 
 ## v0.4.0
 

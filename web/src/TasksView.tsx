@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { scheduleTemplates, type ScheduleTemplate } from "./scheduleTemplates";
 
 export type Task = {
   id: string;
@@ -171,8 +172,22 @@ function ScheduleEditor({ mode, schedule, initialRepo, initialBaseBranch, defaul
   const [customCron, setCustomCron] = useState(initialWhen.custom);
   const [scheduleName, setScheduleName] = useState(schedule?.name || "");
   const [followUp, setFollowUp] = useState<keyof typeof followUpLabels>(schedule?.followUp || "follow-up");
+  const [template, setTemplate] = useState<ScheduleTemplate | null>(null);
+  // What was in the form before a template filled it, to go back to.
+  const [beforeTemplate, setBeforeTemplate] = useState({ name: "", prompt: "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  function applyTemplate(next: ScheduleTemplate | null) {
+    if (next?.key === template?.key) return;
+    if (!template) setBeforeTemplate({ name: scheduleName, prompt });
+    setTemplate(next);
+    setScheduleName(next ? next.name : beforeTemplate.name);
+    setPrompt(next ? next.task : beforeTemplate.prompt);
+    if (!next) return;
+    setFrequency("weekly"); setTime(next.time); setWeekday(next.weekday);
+    setCreatePR(true); setFollowUp("follow-up");
+  }
 
   useEffect(() => { if (!model && defaultModel) setModel(defaultModel); }, [defaultModel, model]);
   useEffect(() => { if (!repo && repositories[0]) setRepo(repositories[0].cloneUrl); }, [repo, repositories]);
@@ -187,7 +202,7 @@ function ScheduleEditor({ mode, schedule, initialRepo, initialBaseBranch, defaul
       workspaceRoot: schedule?.task.workspaceRoot ?? (defaultWorkspaceRoot || ""),
       validationCommands: validation.split("\n").map((line) => line.trim()).filter(Boolean),
       createPR,
-      timeout: schedule?.task.timeout || "30m"
+      timeout: schedule?.task.timeout || template?.timeout || "30m"
     };
   }
 
@@ -230,6 +245,14 @@ function ScheduleEditor({ mode, schedule, initialRepo, initialBaseBranch, defaul
     {schedule && <small className="task-base-branch-help">{schedule.enabled ? `Next run ${relative(schedule.nextRunAt) || "soon"}` : "Paused"}{schedule.lastRunAt && relative(schedule.lastRunAt) ? ` · last run ${relative(schedule.lastRunAt)}` : ""}</small>}
     {schedule?.lastSkipped && <small className="task-base-branch-help">{schedule.lastSkipped}</small>}
     {schedule?.lastError && <p className="inline-error">{schedule.lastError}</p>}
+    {mode === "new" && <fieldset className="schedule-template">
+      <legend>Start from</legend>
+      <div className="segmented" role="group" aria-label="Start from">
+        <button type="button" aria-pressed={!template} className={template ? "" : "active"} onClick={() => applyTemplate(null)}>Your own task</button>
+        {scheduleTemplates.map((item) => <button key={item.key} type="button" aria-pressed={template?.key === item.key} className={template?.key === item.key ? "active" : ""} onClick={() => applyTemplate(item)}>{item.label}</button>)}
+      </div>
+      {template && <small className="task-base-branch-help">{template.note}</small>}
+    </fieldset>}
     {mode !== "once" && <>
       <label htmlFor="schedule-name">Name {schedule ? "" : "(optional)"}</label>
       <input id="schedule-name" value={scheduleName} onChange={(event) => setScheduleName(event.target.value)} placeholder="Defaults to the first line of the task" />
