@@ -38,6 +38,7 @@ Anvil has its own user accounts, stored in its SQLite database. Each person only
 
 - **Sandboxes sleep on their own** after `ANVIL_IDLE_TIMEOUT` (30 minutes) without use; files and history stay, and opening the workspace wakes it. The header shows "Sleeps in …" and **Keep awake 2 h**.
 - **Several sessions per workspace:** "+ New session" above the panels starts another agent on its own branch and git worktree in the same sandbox. Each can be merged into Main or get its own pull request.
+- **Studio** shows every workspace as a room and every agent at its own cubicle, with what it is doing. Click an agent to see its task and watch its screen without disturbing it.
 - **Schedules follow up:** while a schedule's last pull request is open, the next run continues that branch, reads the review comments and CI results first, and pushes to the same pull request. It can also skip, or always start fresh.
 - **Environments** (Settings → Environments): pick an agent and tools; Anvil generates a Dockerfile, builds it with the host's Docker, versions it, and adds the environment's agent guide to the agent's instructions. **Save as environment** on a running workspace captures what was installed there.
 - Design and status: [docs/workspaces.md](docs/workspaces.md).
@@ -407,6 +408,8 @@ Over the API, `POST /sessions` takes `startAgent` and `instruction`, `POST /sess
 ## Scheduled Tasks
 
 Automated tasks can run on a schedule. In the dashboard, choose a frequency under **When** in the task composer (hourly, daily, weekdays, weekly or a custom cron expression); the schedule uses your browser's time zone. The Schedules list shows the next and last run and lets you run, pause or delete a schedule. Over the API, `POST /schedules` takes `cron`, `timezone`, optional `name` and a task request under `task`.
+
+**Security & bug audit** under **Start from** in the New schedule form fills in a weekly audit (Mondays at 06:00, up to an hour; change anything before saving). The agent runs the project's dependency scanners, reviews the code, fixes each confirmed problem with a test and opens a pull request. Problems that need a decision are listed in `.anvil/security-report.md` in the same pull request. When it finds nothing, there is no pull request. Add your test commands under **Validation commands** so a fix that breaks them is never published, and allow the scanners' databases (such as `vuln.go.dev` and `registry.npmjs.org`) in the sandbox network policy. Like every scheduled task, it runs with OpenCode and the model you pick.
 
 Runs missed while Anvil is down are skipped rather than replayed, and a run is skipped while the previous run of the same schedule is still active. Tokens are not stored with a schedule; runs use the server's configuration. Task runs record their repository, prompt, branch, commit and pull request link.
 
