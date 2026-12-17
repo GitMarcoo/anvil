@@ -24,7 +24,8 @@ import { announceFinish, FinishToasts, playFinishSound, type Finish } from "./Fi
 import { loadWorkspaceTemplates, startChoiceFor, type WorkspaceTemplate } from "./WorkspaceTemplates";
 import { memorableName, sessionDisplayName } from "./sessionNames";
 import { CodexRemote } from "./CodexRemote";
-import { AgentLink, AgentViewToggle, storeAgentView, storedAgentView, type AgentView } from "./AgentLink";
+import { AgentLink, AgentViewToggle, storeAgentView, storedAgentView, viewFor, type AgentView } from "./AgentLink";
+import { ClaudeChat } from "./ClaudeChat";
 import { RepositoryPicker, type RepositoryOption, type RepositoryWarning } from "./RepositoryPicker";
 import "./styles.css";
 
@@ -438,6 +439,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
   const [agentTerminalRun, setAgentTerminalRun] = useState(0);
   const [agentView, setAgentViewState] = useState<AgentView>(storedAgentView);
   const changeAgentView = (view: AgentView) => { setAgentViewState(view); storeAgentView(view); };
+  const shownAgentView = viewFor(agentView, chatAgent);
   useEffect(() => { if (activeThread && threadsLoaded && !currentThread) setActiveThread(""); }, [activeThread, threadsLoaded, currentThread]);
   const selectedModel = model.trim() || config?.defaultModel || "openai/gpt-5.5";
   const availableModelOptions = modelOptions.length > 0
@@ -1479,7 +1481,9 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
             onOpen={(workspace, thread) => openFromStart(workspace.id, thread)}
             onWake={(workspace) => restartSession(workspace.id)}
             onStartAgent={async (workspace, thread) => { await request(`/sessions/${encodeURIComponent(workspace.id)}/agent/start`, { method: "POST", body: JSON.stringify({ thread }) }); await refresh(); }}
-            renderAgent={(workspace, thread) => workspace.mode === "opencode-web" && !thread
+            renderAgent={(workspace, thread, kind) => kind === "claude"
+              ? <ClaudeChat key={`${workspace.id}-chat-${thread || ""}`} sessionId={workspace.id} thread={thread} autoStart={false} />
+              : workspace.mode === "opencode-web" && !thread
               ? <OpenCodeChat key={workspace.id} session={workspace} model={selectedModel} models={modelOptions} onModelChange={setModel} onModelsChange={setModelOptions} readOnly={workspace.status !== "running" || !(workspace as Session).sandbox?.webURL} />
               : <TerminalSurface key={`${workspace.id}-${thread || ""}`} session={workspace} shell={false} thread={thread} autoFocus />}
             onNew={() => openNewSession()}
@@ -1564,11 +1568,13 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
                   <>
                     <div className="panel-toolbar chat-toolbar">
                       <div className="panel-heading"><span className="panel-icon chat-icon">›_</span><div><strong>{activeThread ? `Session · ${currentThread?.name || activeThread}` : activeSession.agent === "claude" ? "Claude Code" : activeSession.agent === "codex" ? "Codex" : "Agent terminal"}</strong><small>{activeSession.agent === "claude" ? <>Remote Control starts automatically; continue in the Claude app</> : activeSession.agent === "codex" ? <>Pair the ChatGPT app to continue on your phone</> : `Interactive ${activeSession.agent || "agent"} session`}</small></div></div>
-                      {chatAgent === "codex" && agentView === "terminal" && <div className="codex-toolbar"><CodexRemote key={`${activeSession.id}-${activeThread}`} sessionId={activeSession.id} thread={activeThread || undefined} onRestarted={() => setAgentTerminalRun((run) => run + 1)} /></div>}
-                      {chatHasApp && <AgentViewToggle view={agentView} onChange={changeAgentView} />}
+                      {chatAgent === "codex" && shownAgentView === "terminal" && <div className="codex-toolbar"><CodexRemote key={`${activeSession.id}-${activeThread}`} sessionId={activeSession.id} thread={activeThread || undefined} onRestarted={() => setAgentTerminalRun((run) => run + 1)} /></div>}
+                      {chatHasApp && <AgentViewToggle view={shownAgentView} onChange={changeAgentView} chat={chatAgent === "claude"} />}
                     </div>
                     <div className="chat-content">
-                    {chatHasApp && agentView === "app"
+                    {chatHasApp && shownAgentView === "chat"
+                      ? <ClaudeChat key={`${activeSession.id}-chat-${activeThread}`} sessionId={activeSession.id} thread={activeThread || undefined} onShowTerminal={() => changeAgentView("terminal")} />
+                      : chatHasApp && shownAgentView === "app"
                       ? <AgentLink key={`${activeSession.id}-${activeThread}`} sessionId={activeSession.id} thread={activeThread || undefined} agent={chatAgent as "claude" | "codex"} onShowTerminal={() => changeAgentView("terminal")} onRestarted={() => setAgentTerminalRun((run) => run + 1)} />
                       : <TerminalSurface key={`${activeSession.id}-agent-${activeThread}-${agentTerminalRun}`} session={activeSession} shell={false} thread={activeThread || undefined} />}
                     </div>

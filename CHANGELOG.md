@@ -10,6 +10,13 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
 
 ### Added
 
+- **Chat with Claude Code.** Claude Code sessions open as a chat in the
+  workspace's Chat panel and the Studio: messages, Claude's replies, tool calls
+  with their results and file changes, and permission prompts and questions as
+  buttons. Claude Code keeps running in its terminal, so slash commands,
+  Remote Control and the Claude app work as before; **Chat · App · Terminal**
+  switches views. New: `GET /sessions/<id>/agent/chat` and
+  `POST /sessions/<id>/agent/input`.
 - **Security & bug audit schedule.** **Schedules → New schedule → Security & bug
   audit** fills in a weekly run that checks the code and its dependencies, fixes
   confirmed problems with a test for each, and opens a pull request. What it

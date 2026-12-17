@@ -1,0 +1,597 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+	"unicode"
+)
+
+// The chat view shows a Claude Code session as a conversation instead of a
+// terminal. Claude Code keeps running in its tmux session, so the terminal,
+// Remote Control and the Claude app work as before: the chat reads the
+// transcript Claude Code writes in the sandbox, and what is typed in the chat
+// goes into that same tmux session, as if it was typed in the terminal.
+
+const (
+	// chatReadLimit is how much of the transcript one request reads; the
+	// dashboard asks again for the rest.
+	chatReadLimit = 2 << 20
+	// chatTextLimit and chatDetailLimit keep large tool output out of the page.
+	chatTextLimit   = 20000
+	chatDetailLimit = 4000
+	chatInputLimit  = 100000
+)
+
+// chatItem is one entry of the conversation.
+type chatItem struct {
+	ID string `json:"id"`
+	// Role is user, assistant, tool (a tool call), result (a tool's answer) or
+	// system (command output, interruptions).
+	Role string `json:"role"`
+	Text string `json:"text,omitempty"`
+	// Tool, Summary and Detail describe a tool call: its name, a one-line
+	// summary such as the command or file, and the full command or change.
+	Tool    string `json:"tool,omitempty"`
+	Summary string `json:"summary,omitempty"`
+	Detail  string `json:"detail,omitempty"`
+	// ToolUseID links a tool call and its result.
+	ToolUseID string `json:"toolUseId,omitempty"`
+	IsError   bool   `json:"isError,omitempty"`
+	Time      string `json:"time,omitempty"`
+}
+
+type chatOption struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+}
+
+type chatResponse struct {
+	// File and Offset are passed back to read on from where this read ended.
+	File   string `json:"file,omitempty"`
+	Offset int64  `json:"offset"`
+	// Reset means the items replace what was read before: Claude Code started
+	// a new conversation (/clear) or the transcript was rewritten.
+	Reset bool       `json:"reset,omitempty"`
+	More  bool       `json:"more,omitempty"`
+	Items []chatItem `json:"items"`
+	// State is working, waiting or idle when the agent reports it.
+	State      string `json:"state,omitempty"`
+	WaitingFor string `json:"waitingFor,omitempty"`
+	// Screen and Options are the bottom of the terminal while the agent waits,
+	// with the numbered choices of a permission prompt or question.
+	Screen  string       `json:"screen,omitempty"`
+	Options []chatOption `json:"options,omitempty"`
+}
+
+type chatTarget struct {
+	session *Session
+	thread  *Thread
+	// kind is the tmux session, dir where Claude Code runs.
+	kind, dir string
+}
+
+// chatTargetFor finds the Claude Code agent a chat request is for.
+func (s *Server) chatTargetFor(r *http.Request, threadID string) (*chatTarget, int, string) {
+	session := s.sessionSnapshot(r.PathValue("id"))
+	if session == nil || session.Status == "deleted" {
+		return nil, http.StatusNotFound, "session not found"
+	}
+	target := &chatTarget{session: session, kind: "agent", dir: session.WorkspacePath}
+	agent := session.Agent
+	if threadID != "" {
+		if validThreadID(threadID) != nil {
+			return nil, http.StatusBadRequest, "invalid session"
+		}
+		_, thread := s.findThread(session.ID, threadID)
+		if thread == nil {
+			return nil, http.StatusNotFound, "session not found"
+		}
+		target.thread, target.kind, target.dir = thread, threadAgentKind(thread.ID), thread.Path
+		if thread.Agent != "" {
+			agent = thread.Agent
+		} else if agent == "" {
+			agent = "claude"
+		}
+	} else if session.Mode != "terminal" {
+		return nil, http.StatusConflict, errAgentNoTerminal.Error()
+	}
+	if agent != "claude" {
+		return nil, http.StatusConflict, "the chat view is only available for Claude Code"
+	}
+	if session.Status != "running" || session.Sandbox == nil || session.WorkspacePath == "" || target.dir == "" {
+		return nil, http.StatusConflict, errAgentNotRunning.Error()
+	}
+	return target, 0, ""
+}
+
+// agentChatHandler is GET /sessions/{id}/agent/chat?thread=&file=&offset=.
+func (s *Server) agentChatHandler(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	target, status, message := s.chatTargetFor(r, query.Get("thread"))
+	if target == nil {
+		writeError(w, status, message)
+		return
+	}
+	file := query.Get("file")
+	if file != "" && !validTranscriptPath(file) {
+		file = ""
+	}
+	offset, _ := strconv.ParseInt(query.Get("offset"), 10, 64)
+	if offset < 0 || file == "" {
+		offset = 0
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	recorded := readTranscriptRecord(transcriptRecordPath(target.session.WorkspacePath, target.kind))
+	output, err := s.codexRunner()(ctx, "exec", sandboxNameFor(target.session), "--", "sh", "-lc", transcriptReadScript(recorded, target.dir, file, offset))
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "could not read the conversation: "+err.Error())
+		return
+	}
+	response := chatResponse{Items: []chatItem{}}
+	if header, body, ok := bytes.Cut(output, []byte("\n")); ok && bytes.HasPrefix(header, []byte("ANVIL-TRANSCRIPT ")) {
+		fields := strings.SplitN(string(header), " ", 4)
+		if len(fields) == 4 {
+			size, _ := strconv.ParseInt(fields[1], 10, 64)
+			start, _ := strconv.ParseInt(fields[2], 10, 64)
+			response.File = fields[3]
+			response.Reset = response.File != file || start != offset
+			consumed := bytes.LastIndexByte(body, '\n') + 1
+			response.Offset = start + int64(consumed)
+			response.More = response.Offset < size
+			response.Items = parseClaudeTranscript(body[:consumed], target.dir)
+		}
+	} else {
+		response.Reset = file != ""
+	}
+	if report, ok := readAgentReport(agentStatePath(target.session.WorkspacePath, target.kind)); ok {
+		response.State, response.WaitingFor = report.state, report.reason
+		if report.state == "waiting" {
+			screen, err := s.codexRunner()(ctx, "exec", sandboxNameFor(target.session), "--", "sh", "-c", "tmux -L anvil capture-pane -p -J -t "+terminalShellQuote(target.kind)+" 2>/dev/null; true")
+			if err == nil {
+				response.Screen, response.Options = promptFromScreen(string(screen))
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+// transcriptReadScript prints "ANVIL-TRANSCRIPT <size> <start> <path>" and the
+// transcript from start on. The transcript is the one Claude Code's hooks
+// recorded, or else the newest one for the directory it runs in. Reading on
+// from offset only happens in the same file and while it has not shrunk.
+func transcriptReadScript(recorded, dir, file string, offset int64) string {
+	return `f=` + terminalShellQuote(recorded) + `; ` +
+		`if [ -z "$f" ] || [ ! -f "$f" ]; then ` +
+		`d="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$(printf '%s' ` + terminalShellQuote(dir) + ` | sed 's/[^A-Za-z0-9]/-/g')"; ` +
+		`f=$(ls -t "$d"/*.jsonl 2>/dev/null | head -n 1); fi; ` +
+		`[ -n "$f" ] && [ -f "$f" ] || exit 0; ` +
+		`size=$(wc -c <"$f" | tr -d ' '); off=0; ` +
+		`if [ "$f" = ` + terminalShellQuote(file) + ` ] && [ ` + strconv.FormatInt(offset, 10) + ` -le "$size" ]; then off=` + strconv.FormatInt(offset, 10) + `; fi; ` +
+		`printf 'ANVIL-TRANSCRIPT %s %s %s\n' "$size" "$off" "$f"; ` +
+		`tail -c +$((off + 1)) "$f" | head -c ` + strconv.Itoa(chatReadLimit)
+}
+
+func transcriptRecordPath(workspacePath, kind string) string {
+	return filepath.Join(workspacePath, ".git", "anvil-terminal", kind+".transcript")
+}
+
+// readTranscriptRecord reads the transcript path Claude Code's hooks recorded.
+// The sandbox can put anything there, so it has to look like one.
+func readTranscriptRecord(path string) string {
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	data, _ := io.ReadAll(io.LimitReader(file, 4096))
+	if recorded := strings.TrimSpace(string(data)); validTranscriptPath(recorded) {
+		return recorded
+	}
+	return ""
+}
+
+func validTranscriptPath(path string) bool {
+	if len(path) > 1024 || !filepath.IsAbs(path) || filepath.Clean(path) != path || !strings.HasSuffix(path, ".jsonl") || !strings.Contains(path, "/projects/") {
+		return false
+	}
+	return strings.IndexFunc(path, unicode.IsControl) < 0
+}
+
+type transcriptLine struct {
+	Type        string `json:"type"`
+	Subtype     string `json:"subtype"`
+	UUID        string `json:"uuid"`
+	Timestamp   string `json:"timestamp"`
+	IsMeta      bool   `json:"isMeta"`
+	IsSidechain bool   `json:"isSidechain"`
+	Message     *struct {
+		Role    string          `json:"role"`
+		Content json.RawMessage `json:"content"`
+	} `json:"message"`
+}
+
+type transcriptBlock struct {
+	Type      string          `json:"type"`
+	Text      string          `json:"text"`
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	Input     json.RawMessage `json:"input"`
+	ToolUseID string          `json:"tool_use_id"`
+	Content   json.RawMessage `json:"content"`
+	IsError   bool            `json:"is_error"`
+}
+
+// parseClaudeTranscript turns Claude Code's transcript lines into chat items.
+// Lines it doesn't know (summaries, file snapshots, newer kinds) are skipped,
+// and so are subagents' own conversations and Claude Code's hidden messages.
+func parseClaudeTranscript(data []byte, dir string) []chatItem {
+	items := []chatItem{}
+	for _, raw := range bytes.Split(data, []byte("\n")) {
+		var line transcriptLine
+		if len(bytes.TrimSpace(raw)) == 0 || json.Unmarshal(raw, &line) != nil || line.IsMeta || line.IsSidechain {
+			continue
+		}
+		base := chatItem{Time: line.Timestamp}
+		add := func(index int, item chatItem) {
+			item.ID = fmt.Sprintf("%s:%d", line.UUID, index)
+			if item.Time == "" {
+				item.Time = base.Time
+			}
+			items = append(items, item)
+		}
+		if line.Type == "system" && line.Subtype == "compact_boundary" {
+			add(0, chatItem{Role: "system", Text: "Conversation compacted"})
+			continue
+		}
+		if (line.Type != "user" && line.Type != "assistant") || line.Message == nil {
+			continue
+		}
+		var text string
+		if json.Unmarshal(line.Message.Content, &text) == nil {
+			if item, ok := userTextItem(text); ok && line.Type == "user" {
+				add(0, item)
+			} else if line.Type == "assistant" && strings.TrimSpace(text) != "" {
+				add(0, chatItem{Role: "assistant", Text: truncateChat(text, chatTextLimit)})
+			}
+			continue
+		}
+		var blocks []transcriptBlock
+		if json.Unmarshal(line.Message.Content, &blocks) != nil {
+			continue
+		}
+		for index, block := range blocks {
+			switch block.Type {
+			case "text":
+				if line.Type == "assistant" {
+					if strings.TrimSpace(block.Text) != "" {
+						add(index, chatItem{Role: "assistant", Text: truncateChat(block.Text, chatTextLimit)})
+					}
+				} else if item, ok := userTextItem(block.Text); ok {
+					add(index, item)
+				}
+			case "image":
+				if line.Type == "user" {
+					add(index, chatItem{Role: "user", Text: "[image]"})
+				}
+			case "tool_use":
+				summary, detail := describeToolUse(block.Name, block.Input, dir)
+				add(index, chatItem{Role: "tool", Tool: block.Name, Summary: summary, Detail: detail, ToolUseID: block.ID})
+			case "tool_result":
+				add(index, chatItem{Role: "result", ToolUseID: block.ToolUseID, Text: truncateChat(toolResultText(block.Content), chatDetailLimit), IsError: block.IsError})
+			}
+		}
+	}
+	return items
+}
+
+var (
+	commandNamePattern = regexp.MustCompile(`(?s)<command-name>(.*?)</command-name>`)
+	commandArgsPattern = regexp.MustCompile(`(?s)<command-args>(.*?)</command-args>`)
+	taggedTextPattern  = regexp.MustCompile(`(?s)^<(local-command-stdout|local-command-stderr|bash-input|bash-stdout|bash-stderr)>(.*?)</(?:local-command-stdout|local-command-stderr|bash-input|bash-stdout|bash-stderr)>`)
+)
+
+// userTextItem is what someone typed, or what Claude Code shows for a slash
+// command or a ! shell command; false for text nobody needs to see.
+func userTextItem(text string) (chatItem, bool) {
+	text = strings.TrimSpace(text)
+	switch {
+	case text == "", strings.HasPrefix(text, "<local-command-caveat>"), strings.HasPrefix(text, "<system-reminder>"):
+		return chatItem{}, false
+	case strings.HasPrefix(text, "[Request interrupted by user"):
+		return chatItem{Role: "system", Text: "Interrupted"}, true
+	}
+	if name := commandNamePattern.FindStringSubmatch(text); name != nil {
+		command := strings.TrimSpace(name[1])
+		if args := commandArgsPattern.FindStringSubmatch(text); args != nil && strings.TrimSpace(args[1]) != "" {
+			command += " " + strings.TrimSpace(args[1])
+		}
+		return chatItem{Role: "user", Text: command}, true
+	}
+	if tagged := taggedTextPattern.FindStringSubmatch(text); tagged != nil {
+		body := strings.TrimSpace(tagged[2])
+		if tagged[1] == "bash-input" {
+			return chatItem{Role: "user", Text: "! " + body}, true
+		}
+		if body == "" {
+			return chatItem{}, false
+		}
+		return chatItem{Role: "system", Text: truncateChat(stripANSI(body), chatDetailLimit)}, true
+	}
+	return chatItem{Role: "user", Text: truncateChat(text, chatTextLimit)}, true
+}
+
+// describeToolUse gives a tool call a one-line summary and, where it helps, the
+// full command or change.
+func describeToolUse(name string, raw json.RawMessage, dir string) (string, string) {
+	var input map[string]any
+	_ = json.Unmarshal(raw, &input)
+	str := func(key string) string { value, _ := input[key].(string); return value }
+	path := func() string {
+		file := str("file_path")
+		if file == "" {
+			file = str("notebook_path")
+		}
+		if relative, err := filepath.Rel(dir, file); err == nil && dir != "" && !strings.HasPrefix(relative, "..") {
+			return relative
+		}
+		return file
+	}
+	switch name {
+	case "Bash":
+		command := str("command")
+		summary := str("description")
+		if summary == "" {
+			summary = firstLine(command, 200)
+		}
+		return summary, truncateChat(command, chatDetailLimit)
+	case "Read":
+		return path(), ""
+	case "Write":
+		return path(), truncateChat(str("content"), chatDetailLimit)
+	case "Edit":
+		return path(), truncateChat(editDiff(str("old_string"), str("new_string")), chatDetailLimit)
+	case "MultiEdit":
+		var diff strings.Builder
+		edits, _ := input["edits"].([]any)
+		for _, edit := range edits {
+			if fields, ok := edit.(map[string]any); ok {
+				old, _ := fields["old_string"].(string)
+				replacement, _ := fields["new_string"].(string)
+				diff.WriteString(editDiff(old, replacement) + "\n")
+			}
+		}
+		return path(), truncateChat(strings.TrimSpace(diff.String()), chatDetailLimit)
+	case "NotebookEdit":
+		return path(), truncateChat(str("new_source"), chatDetailLimit)
+	case "Grep", "Glob":
+		summary := str("pattern")
+		if where := str("path"); where != "" {
+			summary += " in " + where
+		}
+		return summary, ""
+	case "WebFetch":
+		return str("url"), ""
+	case "WebSearch":
+		return str("query"), ""
+	case "Task", "Agent":
+		return str("description"), truncateChat(str("prompt"), chatDetailLimit)
+	case "TodoWrite":
+		var list strings.Builder
+		todos, _ := input["todos"].([]any)
+		for _, todo := range todos {
+			fields, _ := todo.(map[string]any)
+			content, _ := fields["content"].(string)
+			status, _ := fields["status"].(string)
+			mark := "☐"
+			switch status {
+			case "completed":
+				mark = "☑"
+			case "in_progress":
+				mark = "◐"
+			}
+			list.WriteString(mark + " " + content + "\n")
+		}
+		return fmt.Sprintf("%d tasks", len(todos)), strings.TrimSpace(list.String())
+	case "AskUserQuestion":
+		var asked []string
+		questions, _ := input["questions"].([]any)
+		for _, question := range questions {
+			if fields, ok := question.(map[string]any); ok {
+				if text, _ := fields["question"].(string); text != "" {
+					asked = append(asked, text)
+				}
+			}
+		}
+		return strings.Join(asked, " · "), ""
+	case "ExitPlanMode":
+		return "Plan ready", truncateChat(str("plan"), chatTextLimit)
+	}
+	if len(raw) == 0 || string(raw) == "{}" || string(raw) == "null" {
+		return "", ""
+	}
+	return truncateChat(string(raw), 200), ""
+}
+
+func editDiff(old, replacement string) string {
+	var diff strings.Builder
+	for _, line := range strings.Split(old, "\n") {
+		diff.WriteString("- " + line + "\n")
+	}
+	for _, line := range strings.Split(replacement, "\n") {
+		diff.WriteString("+ " + line + "\n")
+	}
+	return strings.TrimRight(diff.String(), "\n")
+}
+
+// toolResultText is a tool result's text: a string, or text blocks.
+func toolResultText(raw json.RawMessage) string {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return stripANSI(text)
+	}
+	var blocks []transcriptBlock
+	if json.Unmarshal(raw, &blocks) != nil {
+		return ""
+	}
+	var parts []string
+	for _, block := range blocks {
+		switch block.Type {
+		case "text":
+			parts = append(parts, block.Text)
+		case "image":
+			parts = append(parts, "[image]")
+		}
+	}
+	return stripANSI(strings.Join(parts, "\n"))
+}
+
+func stripANSI(text string) string {
+	return ansiPattern.ReplaceAllString(text, "")
+}
+
+func truncateChat(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	cut := limit
+	for cut > 0 && !utf8Start(text[cut]) {
+		cut--
+	}
+	return text[:cut] + "\n… (" + strconv.Itoa(len(text)-cut) + " more characters)"
+}
+
+func utf8Start(b byte) bool { return b&0xC0 != 0x80 }
+
+// promptOptionPattern matches a numbered choice in Claude Code's permission
+// prompts and questions, such as "❯ 1. Yes".
+var promptOptionPattern = regexp.MustCompile(`^[\s│┃|]*(?:[❯›>]\s*)?([1-9])\.\s+(.+?)[\s│┃|]*$`)
+
+// promptFromScreen returns the bottom of the agent's screen and the numbered
+// choices on it, when they count up from 1.
+func promptFromScreen(screen string) (string, []chatOption) {
+	var lines []string
+	for _, line := range strings.Split(stripANSI(screen), "\n") {
+		if strings.TrimSpace(strings.Trim(line, " │┃|╭╮╰╯─━")) != "" {
+			lines = append(lines, strings.TrimRight(line, " "))
+		}
+	}
+	if len(lines) > 24 {
+		lines = lines[len(lines)-24:]
+	}
+	labels := map[int]string{}
+	for _, line := range lines {
+		if match := promptOptionPattern.FindStringSubmatch(line); match != nil {
+			number, _ := strconv.Atoi(match[1])
+			labels[number] = strings.TrimSpace(match[2])
+		}
+	}
+	var options []chatOption
+	for number := 1; labels[number] != ""; number++ {
+		options = append(options, chatOption{Key: strconv.Itoa(number), Label: labels[number]})
+	}
+	return strings.Join(lines, "\n"), options
+}
+
+// chatKeys are the keys the chat can press in the agent's terminal.
+var chatKeys = map[string]string{
+	"escape": "Escape", "enter": "Enter", "shift-tab": "BTab", "up": "Up", "down": "Down",
+	"1": "1", "2": "2", "3": "3", "4": "4", "5": "5", "6": "6", "7": "7", "8": "8", "9": "9",
+}
+
+// agentInputHandler is POST /sessions/{id}/agent/input with {"thread", "text"}
+// to send a message, or {"thread", "key"} to press a key such as a prompt's
+// choice or Escape.
+func (s *Server) agentInputHandler(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Thread string `json:"thread"`
+		Text   string `json:"text"`
+		Key    string `json:"key"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 2*chatInputLimit)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	target, status, message := s.chatTargetFor(r, strings.TrimSpace(req.Thread))
+	if target == nil {
+		writeError(w, status, message)
+		return
+	}
+	tmux := "tmux -L anvil "
+	pane := terminalShellQuote(target.kind)
+	var script string
+	switch {
+	case req.Key != "":
+		key, ok := chatKeys[req.Key]
+		if !ok {
+			writeError(w, http.StatusBadRequest, "unknown key")
+			return
+		}
+		script = tmux + "send-keys -t " + pane + " " + key
+	case strings.TrimSpace(req.Text) != "":
+		if len(req.Text) > chatInputLimit {
+			writeError(w, http.StatusRequestEntityTooLarge, "the message is too long")
+			return
+		}
+		// A bracketed paste keeps line breaks in the message instead of sending
+		// each line on its own; Enter then sends it.
+		encoded := base64.StdEncoding.EncodeToString([]byte(strings.TrimRight(req.Text, "\n")))
+		script = "printf '%s' " + terminalShellQuote(encoded) + " | base64 -d | " + tmux + "load-buffer -b anvil-chat - && " +
+			tmux + "paste-buffer -p -d -b anvil-chat -t " + pane + " && sleep 0.3 && " + tmux + "send-keys -t " + pane + " Enter"
+	default:
+		writeError(w, http.StatusBadRequest, "nothing to send")
+		return
+	}
+	script = tmux + "has-session -t " + pane + " 2>/dev/null || { echo ANVIL-NO-AGENT; exit 0; }; " + script
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	output, err := s.codexRunner()(ctx, "exec", sandboxNameFor(target.session), "--", "sh", "-c", script)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "could not reach the agent: "+strings.TrimSpace(string(output)+" "+err.Error()))
+		return
+	}
+	if strings.Contains(string(output), "ANVIL-NO-AGENT") {
+		writeError(w, http.StatusConflict, "the agent is not running yet; start it and try again")
+		return
+	}
+	if req.Key != "" {
+		s.noteChatKey(target, req.Key)
+	}
+	s.touchSession(target.session.ID)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "sent"})
+}
+
+// noteChatKey tells the agent's terminal that a prompt was answered from the
+// chat, as it does for keys typed in the terminal (see noteInput).
+func (s *Server) noteChatKey(target *chatTarget, key string) {
+	terminalKeyName := terminalKey(target.session.ID, false)
+	if target.thread != nil {
+		terminalKeyName = threadTerminalKey(target.session.ID, false, target.thread.ID)
+	}
+	s.terminalsMu.Lock()
+	process := s.terminals[terminalKeyName]
+	s.terminalsMu.Unlock()
+	if process == nil {
+		return
+	}
+	data := key
+	if key == "escape" {
+		data = "\x1b"
+	}
+	process.noteInput(data)
+}
