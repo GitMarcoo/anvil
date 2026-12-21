@@ -32,6 +32,7 @@ export function workspaceState(workspace: WorkspaceLike): WorkspaceState {
 // waitingText says why an agent that reported "waiting" needs someone.
 export function waitingText(waitingFor?: string) {
   if (waitingFor === "permission") return "Needs your permission";
+  if (waitingFor === "startup") return "Waiting to start";
   return waitingFor === "error" ? "Stopped on an error" : "Asked you a question";
 }
 

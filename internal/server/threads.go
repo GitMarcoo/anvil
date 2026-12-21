@@ -77,7 +77,8 @@ func (s *Server) decorateThread(sessionID string, thread *Thread) {
 type agentActivity struct {
 	// State is working, waiting (for a person), idle (running) or not-started.
 	State string
-	// WaitingFor is why it waits: permission, question or error.
+	// WaitingFor is why it waits: permission, question, error, or startup for
+	// a dialog Claude Code shows before its session starts.
 	WaitingFor string
 	// Reported is set when the agent itself said so. Otherwise the state is a
 	// guess from its output: working means some in the last 90 seconds.
@@ -100,6 +101,9 @@ func (s *Server) terminalActivity(key string) agentActivity {
 	now := time.Now()
 	process.mu.Lock()
 	defer process.mu.Unlock()
+	if process.startupDialog(reported) {
+		return agentActivity{State: "waiting", WaitingFor: "startup", Reported: true}
+	}
 	if reported && report.state == "waiting" && report.at.Equal(process.answered) {
 		// Answered, but the agent hasn't said what it does now.
 		reported = false

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const testTranscript = `{"type":"summary","summary":"Fix login"}
@@ -272,5 +274,58 @@ func TestTranscriptHookRecordsThePath(t *testing.T) {
 	}
 	if got := readTranscriptRecord(transcriptRecordPath(workspace, "agent")); got != path {
 		t.Fatalf("recorded %q", got)
+	}
+}
+
+func TestAgentInputTypesIntoTheAgentsTerminal(t *testing.T) {
+	s, _ := chatTestServer(t)
+	s.codexCommand = func(context.Context, ...string) ([]byte, error) {
+		t.Fatal("used sbx exec although Anvil's terminal runs the agent")
+		return nil, nil
+	}
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	process := &terminalProcess{pty: writer, clients: map[*terminalClient]struct{}{}, done: make(chan struct{})}
+	s.terminals = map[string]*terminalProcess{terminalKey("work", false): process}
+	chatPasteDelay = 0
+	t.Cleanup(func() { chatPasteDelay = 300 * time.Millisecond })
+	for _, body := range []string{`{"text":"Fix it\nnow\u001b[201~\n"}`, `{"key":"2"}`, `{"key":"escape"}`, `{"key":"enter"}`} {
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/sessions/work/agent/input", strings.NewReader(body)))
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", body, w.Code, w.Body.String())
+		}
+	}
+	writer.Close()
+	typed, _ := io.ReadAll(reader)
+	if want := "\x1b[200~Fix it\nnow\x1b[201~\r" + "2" + "\x1b" + "\r"; string(typed) != want {
+		t.Fatalf("typed %q, want %q", typed, want)
+	}
+}
+
+func TestAskedQuestionsCarryTheChoices(t *testing.T) {
+	items := parseClaudeTranscript([]byte(`{"type":"assistant","uuid":"q","message":{"role":"assistant","content":[{"type":"tool_use","id":"t9","name":"AskUserQuestion","input":{"questions":[{"question":"Which one?","header":"Pick","multiSelect":false,"options":[{"label":"A","description":"first"},{"label":"B"}]},{"question":"","options":[{"label":"x"}]}]}}]}}`+"\n"), "")
+	if len(items) != 1 || len(items[0].Questions) != 1 {
+		t.Fatalf("items %+v", items)
+	}
+	question := items[0].Questions[0]
+	if question.Question != "Which one?" || question.Header != "Pick" || len(question.Options) != 2 || question.Options[0].Description != "first" {
+		t.Fatalf("question %+v", question)
+	}
+}
+
+func TestRecentScreenWithoutTmux(t *testing.T) {
+	process := &terminalProcess{clients: map[*terminalClient]struct{}{}, done: make(chan struct{})}
+	process.broadcast("old frame\r\n\x1b[2K\x1b[1A\x1b[2K\x1b[G")
+	process.broadcast("\x1b[1mDo you want to proceed?\x1b[0m\r\n\x1b[36m❯\x1b[39m 1. Yes\r\n  2. No\r\nprogress 10%\rprogress 100%")
+	screen, options := promptFromScreen(process.recentScreen())
+	if len(options) != 2 || options[0].Label != "Yes" || options[1].Label != "No" {
+		t.Fatalf("options %+v from %q", options, screen)
+	}
+	if !strings.HasSuffix(screen, "progress 100%") {
+		t.Fatalf("screen %q", screen)
 	}
 }

@@ -146,7 +146,8 @@ function PanelDivider({ width, onWidth }: Pick<PanelSize, "width" | "onWidth">) 
 const waitingExplanation: Record<string, string> = {
   permission: "It wants your permission before it goes on.",
   question: "It asked you something and waits for your answer.",
-  error: "It stopped because of an error. Its screen shows what went wrong."
+  error: "It stopped because of an error. Its screen shows what went wrong.",
+  startup: "It shows a dialog before it starts, such as a warning about its settings or whether to trust the folder. Answer it to let it begin."
 };
 
 // runNote explains a scheduled or one-off run. It has no screen to watch, but

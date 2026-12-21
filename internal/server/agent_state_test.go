@@ -216,3 +216,51 @@ func TestTerminalFilesNeverFollowALinkOutOfTheWorkspace(t *testing.T) {
 		t.Fatalf("files appeared on the host: %v", entries)
 	}
 }
+
+func TestStartupDialogShowsAsWaiting(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent.state")
+	process := &terminalProcess{clients: map[*terminalClient]struct{}{}, done: make(chan struct{}), statePath: path}
+	s := &Server{terminals: map[string]*terminalProcess{"ws:agent": process}}
+	check := func(when, state, waitingFor string) {
+		t.Helper()
+		if got := s.terminalActivity("ws:agent"); got.State != state || got.WaitingFor != waitingFor {
+			t.Fatalf("%s = %+v, want %s %q", when, got, state, waitingFor)
+		}
+	}
+
+	process.broadcast("\x1b[1;1HSettings Warning\r\n")
+	check("starting", "working", "")
+	// tmux skips blanks with cursor moves, and the line can arrive in two reads.
+	process.broadcast("\x1b[2mEnter\x1b[1Cto con")
+	process.broadcast("firm\x1b[0m · Esc to cancel")
+	check("a settings warning", "waiting", "startup")
+	process.noteInput("\x1b[B")
+	check("moving between choices", "waiting", "startup")
+	process.noteInput("\r")
+	check("after confirming", "working", "")
+	process.broadcast("x")
+	check("output right after it", "working", "")
+
+	process.broadcast("Do you trust the files in this folder?\r\nEnter to confirm · Esc to exit")
+	check("a second dialog", "waiting", "startup")
+	if err := os.WriteFile(path, []byte("idle\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	check("the session started", "idle", "")
+
+	shell := &terminalProcess{clients: map[*terminalClient]struct{}{}, done: make(chan struct{})}
+	shell.broadcast("Enter to confirm")
+	if !shell.dialogAt.IsZero() {
+		t.Fatal("a shell's output counted as a dialog")
+	}
+}
+
+func TestClaudeHooksAreKnownEvents(t *testing.T) {
+	known := map[string]bool{"PreToolUse": true, "PostToolUse": true, "PostToolUseFailure": true, "Notification": true, "UserPromptSubmit": true, "SessionStart": true, "SessionEnd": true, "Stop": true, "StopFailure": true, "SubagentStart": true, "SubagentStop": true, "PreCompact": true, "PostCompact": true, "PermissionRequest": true}
+	hooks := claudeStateSettings("/dir", "/state", "/transcript")["hooks"].(map[string]any)
+	for event := range hooks {
+		if !known[event] {
+			t.Errorf("Claude Code warns about the unknown hook event %q at startup", event)
+		}
+	}
+}
