@@ -38,6 +38,9 @@ type Validator struct {
 	stdout  io.Writer
 	stderr  io.Writer
 	timeout time.Duration
+	// sandbox is the Docker Sandbox the commands run in; empty runs them on
+	// this machine (New, for local use and tests).
+	sandbox string
 }
 
 func New(stdout, stderr io.Writer, timeout time.Duration) *Validator {
@@ -45,6 +48,36 @@ func New(stdout, stderr io.Writer, timeout time.Duration) *Validator {
 		timeout = 10 * time.Minute
 	}
 	return &Validator{stdout: stdout, stderr: stderr, timeout: timeout}
+}
+
+// NewInSandbox runs the commands inside the named Docker Sandbox, in the same
+// directory, which the sandbox mounts at the same path. Validation runs code
+// the agent wrote, and the commands come from whoever started the task, so
+// Anvil never runs them on its own host, where they could read its keys and
+// every account's tokens.
+func NewInSandbox(stdout, stderr io.Writer, timeout time.Duration, sandbox string) *Validator {
+	validator := New(stdout, stderr, timeout)
+	validator.sandbox = sandbox
+	return validator
+}
+
+// command is the process that runs one validation command in dir.
+func (v *Validator) command(ctx context.Context, dir string, command Command) *exec.Cmd {
+	if v.sandbox == "" {
+		cmd := exec.CommandContext(ctx, command.Program, command.Args...)
+		cmd.Dir = dir
+		return cmd
+	}
+	script := "cd " + shellQuote(dir) + " && exec " + shellQuote(command.Program)
+	for _, arg := range command.Args {
+		script += " " + shellQuote(arg)
+	}
+	// A login shell gives the sandbox's own PATH, as in its terminal.
+	return exec.CommandContext(ctx, "sbx", "exec", v.sandbox, "--", "sh", "-lc", script)
+}
+
+func shellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
 func ParseCommand(raw string) (Command, error) {
@@ -93,8 +126,7 @@ func (v *Validator) runOne(ctx context.Context, workspace string, command Comman
 	defer cancel()
 
 	start := time.Now()
-	cmd := exec.CommandContext(cmdCtx, command.Program, command.Args...)
-	cmd.Dir = workspace
+	cmd := v.command(cmdCtx, workspace, command)
 	retained := &boundedBuffer{limit: maxRetainedOutput}
 	cmd.Stdout = io.MultiWriter(v.stdout, retained)
 	cmd.Stderr = io.MultiWriter(v.stderr, retained)

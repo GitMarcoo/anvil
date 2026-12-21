@@ -23,8 +23,9 @@ type publishResult struct {
 }
 
 // agent is the agent's own summary of the changes, for task runs; sessions
-// pass none and describe their changes in t.Description.
-func handleRepositoryChanges(ctx context.Context, cfg config.RunConfig, gitClient *gitpkg.Client, repositoryPath string, t taskpkg.Task, summary gitpkg.ChangeSummary, agent agentSummary, cleanupWorkspace *bool, existingPullRequestURL string) (publishResult, error) {
+// pass none and describe their changes in t.Description. Validation commands
+// run in validationSandbox, never on this host.
+func handleRepositoryChanges(ctx context.Context, cfg config.RunConfig, gitClient *gitpkg.Client, repositoryPath string, t taskpkg.Task, summary gitpkg.ChangeSummary, agent agentSummary, validationSandbox string, cleanupWorkspace *bool, existingPullRequestURL string) (publishResult, error) {
 	result := publishResult{Status: "skipped", Branch: t.WorkingBranch, ChangedFiles: summary.ChangedFileCount()}
 	if noMeaningfulChanges(summary) {
 		fmt.Fprintln(os.Stdout, "No meaningful repository changes detected; skipping validation, commit, push, and pull request.")
@@ -37,8 +38,11 @@ func handleRepositoryChanges(ctx context.Context, cfg config.RunConfig, gitClien
 	}
 	var validationResults []validation.Result
 	if len(commands) > 0 {
-		fmt.Fprintln(os.Stdout, "\nValidation:")
-		validator := validation.New(os.Stdout, os.Stderr, cfg.Timeout)
+		if validationSandbox == "" {
+			return result, fmt.Errorf("validation commands need a sandbox to run in")
+		}
+		fmt.Fprintf(os.Stdout, "\nValidation (in sandbox %s):\n", validationSandbox)
+		validator := validation.NewInSandbox(os.Stdout, os.Stderr, cfg.Timeout, validationSandbox)
 		validationResults, err = validator.Run(ctx, repositoryPath, commands)
 		printValidationResults(os.Stdout, validationResults)
 		if err != nil {

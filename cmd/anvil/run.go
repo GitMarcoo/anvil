@@ -86,11 +86,15 @@ func executeRun(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) 
 		Template:      cfg.Template,
 		Model:         cfg.Model,
 		ExecutionMode: cfg.ExecutionMode,
-		KeepSandbox:   cfg.KeepSandbox,
+		// Validation runs in the agent's sandbox, so it stays until then.
+		KeepSandbox:   cfg.KeepSandbox || len(cfg.ValidationCommands) > 0,
 		PublishPorts:  cfg.PublishPorts,
 		Timeout:       cfg.Timeout,
 	}
 
+	if !cfg.KeepSandbox && len(cfg.ValidationCommands) > 0 {
+		defer func() { _ = sandboxClient.Remove(context.Background(), taskID) }()
+	}
 	logger.Info("starting docker sandbox", "task_id", taskID, "branch", workingBranch, "timeout", cfg.Timeout)
 	agentErr := runnerClient.Run(ctx, t)
 
@@ -113,7 +117,7 @@ func executeRun(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) 
 		logger.Warn("coding agent exited with an error after changing the repository; continuing with validation and publish", "error", agentErr)
 		fmt.Fprintf(os.Stderr, "Coding agent exited with an error after changing the repository; continuing with validation and publish: %v\n", agentErr)
 	}
-	result, err := handleRepositoryChanges(ctx, cfg, gitClient, repositoryPath, t, changeSummary, readAgentSummary(repositoryPath), &cleanupWorkspace, cfg.ExistingPullRequestURL)
+	result, err := handleRepositoryChanges(ctx, cfg, gitClient, repositoryPath, t, changeSummary, readAgentSummary(repositoryPath), sandbox.Name(taskID), &cleanupWorkspace, cfg.ExistingPullRequestURL)
 	server.ReportTaskResult(ctx, server.TaskResult{Status: result.Status, Branch: result.Branch, Commit: result.Commit, PullRequestURL: result.PullRequestURL, ChangedFiles: result.ChangedFiles})
 	if err != nil {
 		return err

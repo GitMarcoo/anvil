@@ -6,6 +6,18 @@ A release pull request into `public` adds a `## vX.Y.Z` section here. That
 section becomes the notes of the Forgejo and GitHub releases, and its version is
 the tag the merge gets. Changes not released yet go under `## Unreleased`.
 
+## Unreleased
+
+### Security
+
+- **Validation commands run inside the sandbox.** They used to run on the Anvil
+  host as the server's user, so anyone who could start a task, schedule or
+  publish could run programs there and read its keys and every account's
+  tokens, and even ordinary commands such as `go test ./...` ran code the agent
+  wrote. A task's commands now run in its own sandbox, which is kept until they
+  finish; a workspace's run in the workspace's sandbox. With no sandbox to run
+  in, validation is refused.
+
 ## v0.5.0
 
 ### Added

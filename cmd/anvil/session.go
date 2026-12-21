@@ -793,7 +793,7 @@ func publishSession(ctx context.Context, session *server.Session, req server.Pub
 	if mergedPR {
 		existingPullRequestURL = ""
 	}
-	result, err := handleRepositoryChanges(ctx, cfg, gitClient, session.WorkspacePath, taskpkg.Task{ID: "session-" + session.ID, RepositoryURL: session.RepositoryURL, Description: cfg.Task, WorkingBranch: workingBranch, BaseBranch: baseBranch}, summary, agentSummary{}, &cleanupWorkspace, existingPullRequestURL)
+	result, err := handleRepositoryChanges(ctx, cfg, gitClient, session.WorkspacePath, taskpkg.Task{ID: "session-" + session.ID, RepositoryURL: session.RepositoryURL, Description: cfg.Task, WorkingBranch: workingBranch, BaseBranch: baseBranch}, summary, agentSummary{}, sessionSandboxName(session), &cleanupWorkspace, existingPullRequestURL)
 	if err != nil {
 		logger.Error("session publish failed", "error", err)
 		return server.PublishSessionResponse{}, err
@@ -885,4 +885,12 @@ func sessionSandboxInfo(id string, ports []string, webURL string, openCodeSessio
 		OpenCodeSessionID: openCodeSessionID,
 		PublishedPorts:    ports,
 	}
+}
+
+// sessionSandboxName is the sandbox a session's validation commands run in.
+func sessionSandboxName(session *server.Session) string {
+	if session.Sandbox != nil && session.Sandbox.Name != "" {
+		return session.Sandbox.Name
+	}
+	return sandbox.Name(session.ID)
 }
