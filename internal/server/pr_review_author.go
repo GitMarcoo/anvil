@@ -234,6 +234,30 @@ func (s *Server) authorReply(loop *ReviewLoop, cfg reviewConfig, agent *reviewAg
 	}
 }
 
+// stopAuthor interrupts an agent that did not answer in time, so it can't go
+// on working while the implementer takes over, and takes a reply that landed
+// meanwhile.
+func (s *Server) stopAuthor(agent *reviewAgent, key, path string) (authorReply, error) {
+	if target, _, _ := s.chatTargetIn(agent.Session, agent.Thread); target != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		_, _ = s.sendToAgent(ctx, target, "", "escape")
+		cancel()
+	}
+	for try := 0; try < 3; try++ {
+		time.Sleep(s.reviewPollInterval())
+		if data, err := safefs.ReadGitFile(path, authorReplyLimit); err == nil {
+			var reply authorReply
+			if json.Unmarshal(data, &reply) == nil {
+				return reply, nil
+			}
+		}
+		if s.terminalActivity(key).State != "working" {
+			break
+		}
+	}
+	return authorReply{}, errors.New("it did not answer in time")
+}
+
 // authorMessage asks the agent that made the pull request to handle a round.
 func authorMessage(loop *ReviewLoop, cfg reviewConfig, questions []string, replyPath string) string {
 	var b strings.Builder
