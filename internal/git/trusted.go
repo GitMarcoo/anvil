@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"anvil/internal/safefs"
 )
 
 // The workspace's .git directory is mounted into the sandbox, so code running
@@ -40,6 +42,8 @@ const maxConfigSize = 1 << 20
 type trustedGit struct {
 	env     []string
 	cleanup func()
+	// shadow is the trusted directory and commonDir the real one.
+	shadow, commonDir string
 }
 
 // prepareTrusted sets up the trusted git directory for dir, a repository
@@ -74,7 +78,45 @@ func prepareTrusted(dir string) (trustedGit, error) {
 		"GIT_PAGER=cat",
 		"GIT_EDITOR=true",
 	}
-	return trustedGit{env: env, cleanup: cleanup}, nil
+	return trustedGit{env: env, cleanup: cleanup, shadow: shadow, commonDir: commonDir}, nil
+}
+
+// repairWorktreeLinks points worktrees back at the real repository. Git
+// before 2.48 or so writes the resolved common directory into a new
+// worktree's .git file, which here is the trusted directory, gone once the
+// command has finished.
+func repairWorktreeLinks(shadow, commonDir string) error {
+	entries, err := os.ReadDir(filepath.Join(commonDir, "worktrees"))
+	if err != nil {
+		return nil
+	}
+	shadowPrefix := "gitdir: " + shadow + string(filepath.Separator)
+	if real, err := filepath.EvalSymlinks(shadow); err == nil {
+		shadowPrefix = "gitdir: " + real + string(filepath.Separator)
+	}
+	repository := filepath.Dir(commonDir)
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		pointer, err := readRegular(filepath.Join(commonDir, "worktrees", entry.Name(), "gitdir"), 4096)
+		if err != nil {
+			continue
+		}
+		dotGit := strings.TrimSpace(string(pointer))
+		if !filepath.IsAbs(dotGit) || filepath.Base(dotGit) != ".git" || !strings.HasPrefix(dotGit, repository+string(filepath.Separator)) {
+			continue
+		}
+		current, err := safefs.ReadFile(repository, dotGit, 4096)
+		if err != nil || !strings.HasPrefix(strings.TrimSpace(string(current)), shadowPrefix) {
+			continue
+		}
+		line := "gitdir: " + filepath.Join(commonDir, "worktrees", entry.Name()) + "\n"
+		if err := safefs.WriteFile(repository, dotGit, []byte(line), 0o644); err != nil {
+			return fmt.Errorf("repair worktree %s: %w", entry.Name(), err)
+		}
+	}
+	return nil
 }
 
 // locateGitDir returns the git directory of dir and the common directory it
@@ -296,7 +338,14 @@ func command(ctx context.Context, dir string, args ...string) (*exec.Cmd, func()
 	}
 	cmd.Dir = dir
 	cmd.Env = append(cmd.Env, trusted.env...)
-	return cmd, trusted.cleanup, nil
+	cleanup := trusted.cleanup
+	if len(args) > 0 && args[0] == "worktree" {
+		cleanup = func() {
+			_ = repairWorktreeLinks(trusted.shadow, trusted.commonDir)
+			trusted.cleanup()
+		}
+	}
+	return cmd, cleanup, nil
 }
 
 // Output runs git with args in dir, a repository or worktree the sandbox can
