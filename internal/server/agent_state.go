@@ -3,13 +3,12 @@ package server
 import (
 	"embed"
 	"encoding/json"
-	"io"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
+
+	"anvil/internal/safefs"
 )
 
 // Agents report what they are doing by writing one line to a file next to
@@ -42,16 +41,7 @@ func readAgentReport(path string) (agentReport, bool) {
 	if path == "" {
 		return agentReport{}, false
 	}
-	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return agentReport{}, false
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return agentReport{}, false
-	}
-	data, err := io.ReadAll(io.LimitReader(file, 64))
+	data, info, err := safefs.ReadGitFileInfo(path, 64)
 	if err != nil {
 		return agentReport{}, false
 	}
@@ -92,7 +82,7 @@ func writeAgentStateFiles(workspacePath, kind string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
+		if err := safefs.WriteGitFile(filepath.Join(dir, name), data, 0o644); err != nil {
 			return "", err
 		}
 	}
@@ -102,7 +92,7 @@ func writeAgentStateFiles(workspacePath, kind string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(settings, data, 0o644); err != nil {
+	if err := safefs.WriteGitFile(settings, data, 0o644); err != nil {
 		return "", err
 	}
 	quoted := terminalShellQuote(state)

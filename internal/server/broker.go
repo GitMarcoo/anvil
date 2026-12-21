@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"anvil/internal/safefs"
 	"anvil/internal/workspace"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -234,7 +235,7 @@ func environmentBlock(name, guide string) string {
 // in .git (layers: Anvil's rules, environment guide, connections).
 func writeInstructionBlock(workspacePath, name, body string) error {
 	path := filepath.Join(workspacePath, ".git", workspace.AgentInstructionsFilename)
-	current, err := os.ReadFile(path)
+	current, err := safefs.ReadGitFile(path, 1<<20)
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
@@ -243,7 +244,7 @@ func writeInstructionBlock(workspacePath, name, body string) error {
 	if strings.TrimSpace(body) != "" {
 		text = strings.TrimRight(text, "\n") + "\n\n<!-- anvil:" + name + " -->\n" + body + "\n<!-- /anvil:" + name + " -->\n"
 	}
-	return os.WriteFile(path, []byte(text), 0o644)
+	return safefs.WriteGitFile(path, []byte(text), 0o644)
 }
 
 func (s *Server) issueSessionToken(ctx context.Context, session *Session) (string, error) {

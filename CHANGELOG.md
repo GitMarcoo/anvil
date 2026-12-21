@@ -6,18 +6,6 @@ A release pull request into `public` adds a `## vX.Y.Z` section here. That
 section becomes the notes of the Forgejo and GitHub releases, and its version is
 the tag the merge gets. Changes not released yet go under `## Unreleased`.
 
-## Unreleased
-
-### Security
-
-- **Validation commands run inside the sandbox.** They used to run on the Anvil
-  host as the server's user, so anyone who could start a task, schedule or
-  publish could run programs there and read its keys and every account's
-  tokens, and even ordinary commands such as `go test ./...` ran code the agent
-  wrote. A task's commands now run in its own sandbox, which is kept until they
-  finish; a workspace's run in the workspace's sandbox. With no sandbox to run
-  in, validation is refused.
-
 ## v0.5.0
 
 ### Added
@@ -68,6 +56,27 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
 
 ### Security
 
+- **Validation commands run inside the sandbox.** They used to run on the Anvil
+  host as the server's user, so anyone who could start a task, schedule or
+  publish could run programs there and read its keys and every account's
+  tokens, and even ordinary commands such as `go test ./...` ran code the agent
+  wrote. A task's commands now run in its own sandbox, which is kept until they
+  finish; a workspace's run in the workspace's sandbox. With no sandbox to run
+  in, validation is refused.
+- **Host git no longer trusts the workspace's `.git`.** The sandbox can
+  change anything in it, and git on the Anvil host used to read its config and
+  hooks, so code in the sandbox could make Anvil run programs on the host
+  (core.fsmonitor, hooks, filter and diff drivers, the SSH command, a local
+  remote's receive-pack) the next time it showed changes, committed, pushed or
+  merged. Anvil now points host git at a private copy holding only the
+  repository's format, remotes and branches, with no hooks; refuses `.git`
+  directories that are links or worktrees that point outside their
+  repository; and only talks to https, http and ssh remotes.
+- **Files in `.git` stay inside the workspace.** Anvil writes start scripts,
+  agent state, instructions and the VS Code editor into the workspace's `.git`
+  and reads some back. A link planted there could make the host overwrite one
+  of its own files or copy one into the sandbox; these now go through a
+  workspace root that refuses any path, links included, that leads outside.
 - **Fixes from the first weekly Security & bug audit**, each with a test:
   - High: a member's pull request used the server's Forgejo token, also at a
     Forgejo URL the member chose. Members now use their own Forgejo or Gitea

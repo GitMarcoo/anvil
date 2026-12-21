@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	gitpkg "anvil/internal/git"
+	"anvil/internal/safefs"
 	"anvil/internal/workspace"
 )
 
@@ -58,15 +60,10 @@ func threadsDir(workspacePath string) string {
 	return filepath.Join(workspacePath, ".git", "anvil-sessions")
 }
 
+// runGit runs git in a workspace or one of its worktrees, without trusting
+// the .git directory the sandbox can write to.
 func runGit(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return string(out), fmt.Errorf("git %s: %s", args[0], strings.TrimSpace(string(out)))
-	}
-	return string(out), nil
+	return gitpkg.Output(ctx, dir, args...)
 }
 
 // decorateThread fills in a thread's computed agent state.
@@ -218,7 +215,7 @@ func (s *Server) createThread(w http.ResponseWriter, r *http.Request) {
 	}
 	branch := "anvil/" + slug
 	path := filepath.Join(threadsDir(session.WorkspacePath), slug)
-	if err := os.MkdirAll(threadsDir(session.WorkspacePath), 0o755); err != nil {
+	if err := safefs.MkdirGitAll(threadsDir(session.WorkspacePath), 0o755); err != nil {
 		writeError(w, http.StatusInternalServerError, "create sessions folder")
 		return
 	}

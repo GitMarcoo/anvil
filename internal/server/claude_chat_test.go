@@ -93,10 +93,10 @@ func TestPromptFromScreen(t *testing.T) {
 func TestValidTranscriptPath(t *testing.T) {
 	for path, ok := range map[string]bool{
 		"/sandbox/.claude/projects/-work-repo/abc.jsonl": true,
-		"relative/projects/abc.jsonl":                       false,
+		"relative/projects/abc.jsonl":                    false,
 		"/sandbox/.claude/projects/../x.jsonl":           false,
 		"/sandbox/.claude/projects/abc.json":             false,
-		"/etc/passwd.jsonl":                                 false,
+		"/etc/passwd.jsonl":                              false,
 		"/sandbox/.claude/projects/a\nb.jsonl":           false,
 	} {
 		if validTranscriptPath(path) != ok {

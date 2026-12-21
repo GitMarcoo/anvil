@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"anvil/internal/safefs"
 )
 
 // code-server used to be downloaded from GitHub and unpacked inside every
@@ -195,8 +197,10 @@ func extractCodeServer(archive io.Reader, dest string) error {
 // InstallCodeServer copies the cached code-server into the workspace, where
 // the sandbox's editor command looks for it.
 func InstallCodeServer(ctx context.Context, workspacePath string) error {
+	// The sandbox can put links in this directory, so every step stays
+	// inside the workspace.
 	target := filepath.Join(workspacePath, ".git", "anvil-vscode", "code-server")
-	if isExecutable(filepath.Join(target, "bin", "code-server")) {
+	if info, err := safefs.Stat(workspacePath, filepath.Join(target, "bin", "code-server")); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
 		return nil
 	}
 	source, err := EnsureCodeServer(ctx)
@@ -204,65 +208,15 @@ func InstallCodeServer(ctx context.Context, workspacePath string) error {
 		return err
 	}
 	staging := target + ".installing"
-	_ = os.RemoveAll(staging)
-	if err := copyTree(source, staging); err != nil {
-		_ = os.RemoveAll(staging)
+	_ = safefs.RemoveAll(workspacePath, staging)
+	if err := safefs.Copy(workspacePath, staging, source); err != nil {
+		_ = safefs.RemoveAll(workspacePath, staging)
 		return fmt.Errorf("copy code-server into workspace: %w", err)
 	}
-	_ = os.RemoveAll(target)
-	if err := os.Rename(staging, target); err != nil {
-		_ = os.RemoveAll(staging)
+	_ = safefs.RemoveAll(workspacePath, target)
+	if err := safefs.Rename(workspacePath, staging, target); err != nil {
+		_ = safefs.RemoveAll(workspacePath, staging)
 		return fmt.Errorf("install code-server into workspace: %w", err)
 	}
 	return nil
-}
-
-// copyTree copies files, directories and symlinks. It copies rather than hard
-// links so a sandbox cannot modify the shared cache through its workspace.
-func copyTree(source, dest string) error {
-	return filepath.WalkDir(source, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(source, path)
-		if err != nil {
-			return err
-		}
-		target := filepath.Join(dest, rel)
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		switch {
-		case entry.IsDir():
-			return os.MkdirAll(target, info.Mode().Perm()|0o700)
-		case info.Mode()&fs.ModeSymlink != 0:
-			link, err := os.Readlink(path)
-			if err != nil {
-				return err
-			}
-			return os.Symlink(link, target)
-		case info.Mode().IsRegular():
-			return copyFile(path, target, info.Mode().Perm())
-		default:
-			return nil
-		}
-	})
-}
-
-func copyFile(source, dest string, mode fs.FileMode) error {
-	in, err := os.Open(source)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode|0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		return err
-	}
-	return out.Close()
 }

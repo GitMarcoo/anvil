@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"anvil/internal/safefs"
 	"anvil/internal/task"
 )
 
@@ -52,7 +53,7 @@ func NewManager(root string) *Manager {
 
 func EnsureAgentInstructions(workspacePath string) error {
 	path := filepath.Join(workspacePath, ".git", AgentInstructionsFilename)
-	content, err := os.ReadFile(path)
+	content, err := safefs.ReadGitFile(path, 1<<20)
 	if err == nil {
 		updated := string(content)
 		if !strings.Contains(updated, "# Working inside Anvil") {
@@ -69,14 +70,14 @@ func EnsureAgentInstructions(workspacePath string) error {
 		if updated == string(content) {
 			return nil
 		}
-		if err := os.WriteFile(path, []byte(updated), 0o644); err != nil {
+		if err := safefs.WriteGitFile(path, []byte(updated), 0o644); err != nil {
 			return fmt.Errorf("update agent instructions: %w", err)
 		}
 		return nil
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("check agent instructions: %w", err)
 	}
-	if err := os.WriteFile(path, []byte(agentInstructions), 0o644); err != nil {
+	if err := safefs.WriteGitFile(path, []byte(agentInstructions), 0o644); err != nil {
 		return fmt.Errorf("write agent instructions: %w", err)
 	}
 	return nil
