@@ -17,11 +17,11 @@ func TestBuildCommandPerAgent(t *testing.T) {
 	}
 
 	work.Agent, work.Model = "claude", ""
-	if got, want := buildCommand(work), []string{"claude", "-p", "--permission-mode", "bypassPermissions", prompt}; !reflect.DeepEqual(got, want) {
+	if got, want := buildCommand(work), []string{"sh", "-c", claudeTranscriptScript, "claude", "-p", "--permission-mode", "bypassPermissions", prompt}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("claude command = %#v", got)
 	}
 	work.Model = "opus"
-	if got, want := buildCommand(work), []string{"claude", "-p", "--permission-mode", "bypassPermissions", "--model", "opus", prompt}; !reflect.DeepEqual(got, want) {
+	if got, want := buildCommand(work), []string{"sh", "-c", claudeTranscriptScript, "claude", "-p", "--permission-mode", "bypassPermissions", "--model", "opus", prompt}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("claude command with model = %#v", got)
 	}
 }

@@ -111,12 +111,14 @@ func (s *Server) submitTaskFor(req CreateTaskRequest, scheduleID string, ownerID
 	}
 	cfg.TaskID = id
 	task := &Task{ID: id, OwnerID: ownerID, ExternalID: strings.TrimSpace(req.ExternalID), Status: "queued", Phase: "queued", Mode: cfg.ExecutionMode, CreatedAt: time.Now().UTC(), TaskDetails: TaskDetails{
-		Repo:       cfg.RepositoryURL,
-		Prompt:     cfg.Task,
-		BaseBranch: cfg.BaseBranch,
-		Agent:      cfg.Agent,
-		Model:      cfg.Model,
-		ScheduleID: scheduleID,
+		Repo:              cfg.RepositoryURL,
+		Prompt:            cfg.Task,
+		BaseBranch:        cfg.BaseBranch,
+		Agent:             cfg.Agent,
+		Model:             cfg.Model,
+		ScheduleID:        scheduleID,
+		ReviewStep:        req.reviewStep,
+		ReviewPullRequest: req.reviewPullRequest,
 	}}
 	if cfg.KeepSandbox {
 		task.Sandbox = sandboxInfo(id, cfg.PublishPorts)
@@ -212,6 +214,7 @@ func (s *Server) runTask(ctx context.Context, id string, cfg config.RunConfig) {
 			t.Review = result.Review
 		})
 	})
+	ctx = context.WithValue(ctx, taskTranscriptKey{}, func(data []byte) { s.saveTaskTranscript(id, data) })
 	err := s.executor(ctx, cfg, s.logger.With("task_id", id))
 	s.updateTask(id, func(t *Task) {
 		t.EndedAt = time.Now().UTC()

@@ -6,6 +6,7 @@ import { Cubicle, hash, walls } from "./StudioArt";
 import { agentsOf, kindLabels, shortRepo, statusText, type Mood, type StudioAgent, type StudioRun, type StudioWorkspace } from "./studioAgents";
 import { Lounge, People, useOutings } from "./StudioLounge";
 import { levelFor, noProgress, workedMinutes, xpOf, type Ledger, type Progress } from "./studioProgress";
+import { RunConversation } from "./RunConversation";
 
 // --- The agent's screen ----------------------------------------------------
 
@@ -109,6 +110,8 @@ type StudioActions = {
   onStartAgent: (workspace: StudioWorkspace, threadId?: string) => Promise<void>;
   // onOpenRuns shows scheduled and one-off runs on the Schedules page.
   onOpenRuns: () => void;
+  // onOpenReview opens a pull request review's page on one of its runs.
+  onOpenReview: (review: string, run: string) => void;
   // renderAgent is the workspace page's own chat or terminal for an agent, to
   // talk to it without leaving the Studio.
   renderAgent: (workspace: StudioWorkspace, threadId: string | undefined, kind: string) => ReactNode;
@@ -147,19 +150,22 @@ const waitingExplanation: Record<string, string> = {
   startup: "It shows a dialog before it starts, such as a warning about its settings or whether to trust the folder. Answer it to let it begin."
 };
 
-// runNote explains a scheduled or one-off run, which has no screen to watch.
+// runNote explains a scheduled or one-off run. It has no screen to watch, but
+// a Claude Code run's conversation is shown.
 function runNote(run: StudioRun) {
+  const review = run.reviewStep === "fix" ? "It fixes what the reviewer found on the pull request's branch. " : run.reviewStep ? "It reviews the pull request. " : "";
   switch (run.status) {
-    case "queued": return "Waiting for its turn: Anvil runs one task at a time.";
-    case "running": return `${run.message || "The agent is working"}. A run works on its own in its own sandbox, so there is no screen to watch; it reports back here when it is done.`;
+    case "queued": return `${review}Waiting for its turn: Anvil runs one task at a time.`;
+    case "running": return run.agent === "claude" ? `${review}Its conversation below follows along as it works.` : `${run.message || "The agent is working"}. A run works on its own in its own sandbox, so there is no screen to watch; it reports back here when it is done.`;
     case "failed": return run.error || "The run failed.";
     case "cancelled": return "This run was cancelled.";
   }
+  if (run.reviewStep) return run.reviewStep === "fix" ? "Finished fixing. The review page shows what it fixed and pushed." : "Finished reviewing. The review page shows what it found.";
   if (run.pullRequestUrl) return `Finished and opened a pull request${run.changedFiles ? ` changing ${run.changedFiles} file${run.changedFiles === 1 ? "" : "s"}` : ""}.`;
   return run.result === "no_changes" ? "Finished without changing anything, so there is no pull request." : run.branch ? `Finished and pushed ${run.branch}.` : "Finished.";
 }
 
-function AgentPanel({ agent, progress, onClose, width, onWidth, expanded, onExpand, displayName, repoName, canWake, onOpen, onWake, onStartAgent, onOpenRuns, renderAgent }: StudioActions & PanelSize & { agent: StudioAgent; progress: Progress; onClose: () => void }) {
+function AgentPanel({ agent, progress, onClose, width, onWidth, expanded, onExpand, displayName, repoName, canWake, onOpen, onWake, onStartAgent, onOpenRuns, onOpenReview, renderAgent }: StudioActions & PanelSize & { agent: StudioAgent; progress: Progress; onClose: () => void }) {
   const { workspace, mood } = agent;
   const xp = xpOf(progress), level = levelFor(xp);
   const count = (items: string[]) => `${items.length} pull request${items.length === 1 ? "" : "s"}`;
@@ -178,7 +184,7 @@ function AgentPanel({ agent, progress, onClose, width, onWidth, expanded, onExpa
     off: "This agent hasn't been started yet.", starting: "The sandbox is starting.",
     sleeping: "The sandbox is off. Files, branch and history are kept.", "needs-you": agent.waitingFor ? waitingExplanation[agent.waitingFor] || waitingExplanation.question : workspace.error || "The sandbox stopped with an error."
   };
-  const facts: [string, ReactNode][] = [["Agent", kindLabels[agent.kind] || agent.kind], agent.run ? ["Started by", agent.run.scheduleId ? `Schedule “${agent.name}”` : "A one-off run"] : ["Workspace", displayName(workspace)]];
+  const facts: [string, ReactNode][] = [["Agent", kindLabels[agent.kind] || agent.kind], agent.run ? ["Started by", agent.run.reviewStep ? `Review of pull request #${agent.run.reviewPullRequest}` : agent.run.scheduleId ? `Schedule “${agent.name}”` : "A one-off run"] : ["Workspace", displayName(workspace)]];
   const repo = agent.run ? agent.run.repo : workspace.repo;
   if (repo) facts.push(["Repository", repoName(repo)]);
   if (agent.branch) facts.push(["Branch", <code key="branch">{agent.branch}</code>]);
@@ -189,7 +195,10 @@ function AgentPanel({ agent, progress, onClose, width, onWidth, expanded, onExpa
   // terminal; the others are watched, and replying opens their terminal.
   const chatting = running && (!agent.watchable || agent.kind === "claude");
   const live = chatting || (running && replying);
-  return <aside className={`studio-panel${running ? " has-screen" : ""}${expanded ? " expanded" : ""}`} aria-labelledby="studio-panel-title" onKeyDown={(event) => {
+  // A Claude Code run's conversation, live while it works (GET /tasks/{id}/chat).
+  const conversation = agent.run?.agent === "claude" && agent.run.status !== "queued";
+  const review = agent.run?.reviewStep ? agent.run.externalId : undefined;
+  return <aside className={`studio-panel${running || conversation ? " has-screen" : ""}${expanded ? " expanded" : ""}`} aria-labelledby="studio-panel-title" onKeyDown={(event) => {
     // In the agent's own terminal or chat, Escape is for the agent.
     if (event.key !== "Escape" || (event.target as Element).closest(".studio-live")) return;
     event.stopPropagation();
@@ -203,10 +212,12 @@ function AgentPanel({ agent, progress, onClose, width, onWidth, expanded, onExpa
     </header>
     {note && <p className={`studio-explain${mood === "needs-you" ? " alert" : ""}`}>{note}</p>}
     {live ? <div className="studio-live">{renderAgent(workspace, agent.threadId, agent.kind)}</div>
-      : running && <WatchScreen key={agent.key} workspaceId={workspace.id} threadId={agent.threadId} />}
+      : running ? <WatchScreen key={agent.key} workspaceId={workspace.id} threadId={agent.threadId} />
+      : conversation && agent.run && <div className="studio-live studio-run-log"><RunConversation key={agent.run.id} taskId={agent.run.id} title="Conversation" subtitle={repoName(agent.run.repo)} /></div>}
     {error && <p className="inline-error" role="alert">{error}</p>}
     {agent.run ? <footer>
-      <button type="button" className={agent.run.pullRequestUrl ? "" : "primary"} onClick={onOpenRuns}>See runs in Schedules</button>
+      {review ? <button type="button" className="primary" onClick={() => onOpenReview(review, agent.run!.id)}>Open review</button>
+        : <button type="button" className={agent.run.pullRequestUrl ? "" : "primary"} onClick={onOpenRuns}>See runs in Schedules</button>}
       {agent.pullRequestUrl && <a className="primary" href={agent.pullRequestUrl} target="_blank" rel="noreferrer">Pull request ↗</a>}
     </footer> : <footer>
       {canWake(workspace) && <button type="button" className="primary" disabled={busy} onClick={() => void run(() => onWake(workspace))}>{mood === "sleeping" ? "Wake" : "Restart sandbox"}</button>}
@@ -215,7 +226,7 @@ function AgentPanel({ agent, progress, onClose, width, onWidth, expanded, onExpa
       <button type="button" onClick={() => onOpen(workspace, agent.threadId)}>{mood === "sleeping" && workspace.sleepReason === "idle" ? "Wake and open" : "Open workspace"}</button>
       {agent.pullRequestUrl && <a href={agent.pullRequestUrl} target="_blank" rel="noreferrer">Pull request ↗</a>}
     </footer>}
-    <details className="studio-details" key={running ? "screen" : "facts"} open={!running}>
+    <details className="studio-details" key={running || conversation ? "screen" : "facts"} open={!running && !conversation}>
       <summary>Task and details</summary>
       <div>
         {agent.task && <div className="studio-task"><h3>Task</h3><p>{agent.task}</p></div>}
