@@ -1,0 +1,251 @@
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { SmithingMark } from "./SmithingMark";
+
+// ClaudeChat shows a Claude Code session as a chat. Claude Code keeps running
+// in its terminal, so the terminal, Remote Control and the Claude app work as
+// before: the conversation comes from the transcript Claude Code writes, and
+// messages and prompt answers are typed into the same terminal (see
+// internal/server/claude_chat.go). Slash commands work as in the terminal.
+
+type ChatItem = {
+  id: string; role: "user" | "assistant" | "tool" | "result" | "system"; text?: string;
+  tool?: string; summary?: string; detail?: string; toolUseId?: string; isError?: boolean; time?: string;
+};
+type ChatOption = { key: string; label: string };
+type ChatRead = {
+  file?: string; offset: number; reset?: boolean; more?: boolean; items: ChatItem[];
+  state?: string; waitingFor?: string; screen?: string; options?: ChatOption[];
+};
+type Turn = { id: string; role: "user" | "assistant"; items: ChatItem[]; time?: string };
+
+const waitingTitles: Record<string, string> = { permission: "Claude needs your permission", question: "Claude has a question", error: "Claude stopped with an error" };
+
+async function call<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, { ...init, headers: { "Content-Type": "application/json", ...init?.headers }, signal: init?.signal ?? AbortSignal.timeout(30000) });
+  const text = await response.text();
+  if (!response.ok) {
+    let message = text;
+    try { message = (JSON.parse(text) as { error?: string }).error || text; } catch { /* plain text */ }
+    throw new Error(message || `Request failed (${response.status})`);
+  }
+  return (text ? JSON.parse(text) : {}) as T;
+}
+
+// turnsOf groups the items into your messages and Claude's replies; a tool's
+// result is shown with the tool call it answers.
+function turnsOf(items: ChatItem[]) {
+  const turns: Turn[] = [];
+  for (const item of items) {
+    if (item.role === "result") continue;
+    const role = item.role === "user" ? "user" : "assistant";
+    const last = turns[turns.length - 1];
+    if (role === "assistant" && last?.role === "assistant") last.items.push(item);
+    else turns.push({ id: item.id, role, items: [item], time: item.time });
+  }
+  return turns;
+}
+
+function formatTime(value?: string) {
+  if (!value) return "";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function touchKeyboard() {
+  return typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
+}
+
+const markdownLinks = { a: ({ href, children }: { href?: string; children?: ReactNode }) => <a href={href} target="_blank" rel="noreferrer">{children}</a> };
+
+function ToolCall({ item, result, running }: { item: ChatItem; result?: ChatItem; running: boolean }) {
+  const status = result ? (result.isError ? "error" : "completed") : running ? "running" : "completed";
+  return (
+    <details className={`oc-tool ${status}`} open={status === "error" || item.tool === "TodoWrite" || item.tool === "ExitPlanMode"}>
+      <summary><span className="oc-tool-name">{item.tool}</span><span className={`oc-tool-status ${status}`}>{item.summary || status}</span></summary>
+      {item.detail && (item.tool === "Edit" || item.tool === "MultiEdit"
+        ? <pre className="oc-tool-input claude-diff">{item.detail.split("\n").map((line, index) => <span key={index} className={line.startsWith("+ ") ? "add" : line.startsWith("- ") ? "del" : ""}>{line}{"\n"}</span>)}</pre>
+        : <pre className="oc-tool-input">{item.detail}</pre>)}
+      {result?.text && <pre className="oc-tool-output">{result.text}</pre>}
+    </details>
+  );
+}
+
+export function ClaudeChat({ sessionId, thread, autoStart = true, onShowTerminal }: { sessionId: string; thread?: string; autoStart?: boolean; onShowTerminal?: () => void }) {
+  const [items, setItems] = useState<ChatItem[]>([]);
+  const [read, setRead] = useState<ChatRead | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState("");
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  // The prompt that was just answered stays hidden until the screen changes.
+  const [answered, setAnswered] = useState("");
+  const position = useRef({ file: "", offset: 0 });
+  const seen = useRef(new Set<string>());
+  const poke = useRef<() => void>(() => undefined);
+  const feedRef = useRef<HTMLDivElement>(null);
+  const pinnedToBottom = useRef(true);
+  const base = `/sessions/${encodeURIComponent(sessionId)}/agent`;
+
+  // The agent normally starts with the workspace; this covers one that was
+  // never opened or stopped with the sandbox.
+  useEffect(() => {
+    if (!autoStart) return;
+    void fetch(`${base}/start`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(thread ? { thread } : {}) }).catch(() => undefined);
+  }, [base, thread, autoStart]);
+
+  useEffect(() => {
+    let cancelled = false;
+    let timer = 0;
+    position.current = { file: "", offset: 0 };
+    seen.current = new Set();
+    setItems([]); setRead(null); setLoaded(false); setError("");
+    const load = async () => {
+      window.clearTimeout(timer);
+      let delay = 3000;
+      try {
+        const query = new URLSearchParams();
+        if (thread) query.set("thread", thread);
+        if (position.current.file) { query.set("file", position.current.file); query.set("offset", String(position.current.offset)); }
+        const next = await call<ChatRead>(`${base}/chat?${query}`);
+        if (cancelled) return;
+        if (next.reset) seen.current = new Set();
+        const fresh = next.items.filter((item) => !seen.current.has(item.id));
+        fresh.forEach((item) => seen.current.add(item.id));
+        if (next.reset) setItems(fresh);
+        else if (fresh.length > 0) setItems((current) => [...current, ...fresh]);
+        position.current = { file: next.file || "", offset: next.offset };
+        setRead(next); setLoaded(true); setError("");
+        delay = next.more ? 0 : next.state === "working" ? 1000 : next.state === "waiting" ? 1500 : 3000;
+      } catch (err) {
+        if (cancelled) return;
+        setLoaded(true);
+        setError(err instanceof Error ? err.message : String(err));
+        delay = 5000;
+      }
+      if (document.hidden) delay = Math.max(delay, 8000);
+      timer = window.setTimeout(() => void load(), delay);
+    };
+    poke.current = () => { window.clearTimeout(timer); timer = window.setTimeout(() => void load(), 400); };
+    void load();
+    const visible = () => { if (!document.hidden) poke.current(); };
+    document.addEventListener("visibilitychange", visible);
+    return () => { cancelled = true; window.clearTimeout(timer); document.removeEventListener("visibilitychange", visible); };
+  }, [base, thread]);
+
+  useEffect(() => {
+    const feed = feedRef.current;
+    if (feed && pinnedToBottom.current) feed.scrollTop = feed.scrollHeight;
+  }, [items, read?.screen, read?.state]);
+
+  const turns = useMemo(() => turnsOf(items), [items]);
+  const results = useMemo(() => new Map(items.filter((item) => item.role === "result" && item.toolUseId).map((item) => [item.toolUseId!, item])), [items]);
+  const working = read?.state === "working";
+  const waiting = read?.state === "waiting" && !!read.screen && read.screen !== answered;
+
+  async function send(body: { text?: string; key?: string }) {
+    setSending(true);
+    try {
+      await call(`${base}/input`, { method: "POST", body: JSON.stringify({ ...body, thread }) });
+      pinnedToBottom.current = true;
+      poke.current();
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return false;
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const text = draft.trim();
+    if (!text || sending) return;
+    if (await send({ text })) setDraft("");
+  }
+
+  async function answer(key: string) {
+    if (await send({ key })) setAnswered(read?.screen || "");
+  }
+
+  function newChat() {
+    if (!window.confirm("Start a new conversation with Claude? The current one is kept: type /resume to go back to it.")) return;
+    void send({ text: "/clear" });
+  }
+
+  const status = waiting ? "Needs you" : working ? "Working" : read?.state === "idle" ? "Ready" : loaded && !error ? "Connected" : error ? "Can't reach the agent" : "Connecting…";
+
+  return (
+    <div className="opencode-chat claude-chat">
+      <div className="opencode-chat-toolbar">
+        <div className="oc-toolbar-left">
+          <span className="oc-brand-mark">✳</span>
+          <div className="oc-toolbar-title">
+            <strong>Claude Code</strong>
+            <span className={`oc-connection ${error ? "offline" : "connected"}`}>{working ? <SmithingMark working /> : <i />}{status}</span>
+          </div>
+        </div>
+        <div className="oc-toolbar-controls">
+          <button className="oc-new-chat" type="button" onClick={newChat} disabled={sending} title="Clear the conversation (/clear)">＋ New chat</button>
+        </div>
+      </div>
+
+      {error && <div className="oc-chat-error" role="alert"><span>{error}</span><button type="button" onClick={() => setError("")} aria-label="Dismiss error">×</button></div>}
+
+      <div className="oc-chat-feed" ref={feedRef} onScroll={(event) => {
+        const target = event.currentTarget;
+        pinnedToBottom.current = target.scrollHeight - target.scrollTop - target.clientHeight < 96;
+      }}>
+        {!loaded && <div className="oc-chat-empty"><span className="loader" /><p>Loading the conversation…</p></div>}
+        {loaded && turns.length === 0 && !waiting && <div className="oc-chat-empty"><span className="oc-empty-spark">✳</span><strong>{read?.file ? "What should Claude work on?" : "Claude Code is starting"}</strong><p>{read?.file ? "Describe a change, ask a question, or type a slash command such as /model." : "The conversation shows up here once Claude Code has started. You can already send a message."}</p></div>}
+        {turns.map((turn) => (
+          <article className={`oc-message ${turn.role}`} key={turn.id}>
+            <div className="oc-message-avatar">{turn.role === "user" ? "Y" : "✳"}</div>
+            <div className="oc-message-body">
+              <div className="oc-message-meta"><strong>{turn.role === "user" ? "You" : "Claude"}</strong><span>{formatTime(turn.time)}</span></div>
+              <div className="oc-message-content">{turn.items.map((item) => item.role === "tool"
+                ? <ToolCall key={item.id} item={item} result={item.toolUseId ? results.get(item.toolUseId) : undefined} running={working} />
+                : item.role === "system"
+                  ? <div className="oc-step-mark" key={item.id}>{item.text}</div>
+                  : <div className="oc-message-text" key={item.id}>{turn.role === "user" ? <p className="claude-user-text">{item.text}</p> : <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownLinks}>{item.text || ""}</ReactMarkdown>}</div>)}
+              </div>
+            </div>
+          </article>
+        ))}
+        {working && !waiting && <div className="oc-step-mark claude-working"><SmithingMark working /> Claude is working…</div>}
+        {waiting && read && <div className="oc-permission-card claude-prompt" role="group" aria-label={waitingTitles[read.waitingFor || ""] || "Claude is waiting"}>
+          <div className="oc-permission-heading"><span className="oc-permission-icon">!</span><div><strong>{waitingTitles[read.waitingFor || ""] || "Claude is waiting"}</strong><small>From Claude Code's screen</small></div></div>
+          <pre className="claude-prompt-screen">{read.screen}</pre>
+          <div className="oc-permission-actions">
+            {(read.options || []).map((option) => <button type="button" key={option.key} className={option.key === "1" ? "allow-once" : ""} disabled={sending} onClick={() => void answer(option.key)}>{option.label}</button>)}
+            <button type="button" disabled={sending} onClick={() => void answer("escape")}>{read.options?.length ? "Cancel (Esc)" : "Esc"}</button>
+            {!read.options?.length && <button type="button" disabled={sending} onClick={() => void answer("enter")}>Enter</button>}
+            {onShowTerminal && <button type="button" onClick={onShowTerminal}>Answer in the terminal</button>}
+          </div>
+        </div>}
+      </div>
+
+      <form className="oc-composer" onSubmit={(event) => void submit(event)}>
+        <textarea rows={1} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => {
+          // On phones Return adds a line; the Send button sends.
+          if (event.key === "Enter" && !event.shiftKey && !touchKeyboard()) {
+            event.preventDefault();
+            event.currentTarget.form?.requestSubmit();
+          }
+        }} placeholder={touchKeyboard() ? "Message Claude…" : "Message Claude, or type a slash command…"} aria-label="Message Claude Code" />
+        <div className="oc-composer-footer">
+          <div className="oc-composer-settings">
+            <button type="button" className="oc-attach-button claude-mode-button" title="Switch Claude's mode, as Shift+Tab does in the terminal (auto, accept edits, plan)" disabled={sending} onClick={() => void send({ key: "shift-tab" })}>⇧⇥</button>
+          </div>
+          <div className="oc-composer-actions">
+            {working && <button type="button" className="oc-stop-button" disabled={sending} onClick={() => void send({ key: "escape" })}>Stop</button>}
+            <span className="oc-composer-hint">{touchKeyboard() ? "Return adds a line" : "Enter to send · Shift+Enter for newline"}</span>
+            <button type="submit" className="oc-send-button" disabled={!draft.trim() || sending}>{sending ? "Sending" : "Send"}<span>↑</span></button>
+          </div>
+        </div>
+      </form>
+    </div>
+  );
+}

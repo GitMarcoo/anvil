@@ -87,7 +87,7 @@ func (p *terminalProcess) noteInput(data string) {
 // report and tells the start commands below where everything is.
 func writeAgentStateFiles(workspacePath, kind string) (string, error) {
 	dir := filepath.Join(workspacePath, ".git", "anvil-terminal")
-	for _, name := range []string{"state.sh", "codex.pl", "opencode.js"} {
+	for _, name := range []string{"state.sh", "transcript.sh", "codex.pl", "opencode.js"} {
 		data, err := agentStateFiles.ReadFile("agentstate/" + name)
 		if err != nil {
 			return "", err
@@ -98,7 +98,7 @@ func writeAgentStateFiles(workspacePath, kind string) (string, error) {
 	}
 	state := agentStatePath(workspacePath, kind)
 	settings := filepath.Join(dir, kind+".claude.json")
-	data, err := json.Marshal(claudeStateSettings(filepath.Join(dir, "state.sh"), state))
+	data, err := json.Marshal(claudeStateSettings(dir, state, transcriptRecordPath(workspacePath, kind)))
 	if err != nil {
 		return "", err
 	}
@@ -110,23 +110,36 @@ func writeAgentStateFiles(workspacePath, kind string) (string, error) {
 }
 
 // claudeStateSettings are Claude Code settings with hooks that report its
-// state. Claude Code adds them to the person's and the project's own hooks.
-func claudeStateSettings(script, state string) map[string]any {
-	hook := func(matcher, report string) []any {
-		entry := map[string]any{"hooks": []any{map[string]any{
-			"type": "command", "timeout": 10,
-			// A hook that fails could block the prompt, so it never does.
-			"command": "sh " + terminalShellQuote(script) + " " + terminalShellQuote(state) + " " + report + " 2>/dev/null || true",
-		}}}
+// state, and where it writes the conversation for the chat view (see
+// agent_chat.go). Claude Code adds them to the person's and the project's own
+// hooks.
+func claudeStateSettings(dir, state, transcript string) map[string]any {
+	command := func(script string, args ...string) map[string]any {
+		// A hook that fails could block the prompt, so it never does.
+		line := "sh " + terminalShellQuote(filepath.Join(dir, script))
+		for _, arg := range args {
+			line += " " + arg
+		}
+		return map[string]any{"type": "command", "timeout": 10, "command": line + " 2>/dev/null || true"}
+	}
+	record := command("transcript.sh", terminalShellQuote(transcript))
+	hook := func(matcher, report string, extra ...map[string]any) []any {
+		hooks := []any{command("state.sh", terminalShellQuote(state), report)}
+		for _, more := range extra {
+			hooks = append(hooks, more)
+		}
+		entry := map[string]any{"hooks": hooks}
 		if matcher != "" {
 			entry["matcher"] = matcher
 		}
 		return []any{entry}
 	}
 	return map[string]any{"hooks": map[string]any{
-		// Not "compact", which happens in the middle of work.
-		"SessionStart":       hook("startup|resume|clear", "idle"),
-		"UserPromptSubmit":   hook("", "working"),
+		// Not "compact", which happens in the middle of work. The conversation's
+		// file changes when Claude Code starts, resumes or clears it; a prompt
+		// also records it, for versions that report no start.
+		"SessionStart":       hook("startup|resume|clear", "idle", record),
+		"UserPromptSubmit":   hook("", "working", record),
 		"PreToolUse":         hook("AskUserQuestion|ExitPlanMode", "waiting question"),
 		"Notification":       hook("permission_prompt|elicitation_dialog|elicitation_url_dialog", "waiting permission"),
 		"PostToolUse":        hook("", "working"),

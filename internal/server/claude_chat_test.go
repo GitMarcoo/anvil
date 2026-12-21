@@ -1,0 +1,276 @@
+package server
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const testTranscript = `{"type":"summary","summary":"Fix login"}
+{"type":"user","uuid":"u1","timestamp":"2026-12-18T10:00:00Z","message":{"role":"user","content":"Fix the login page"}}
+{"type":"user","uuid":"meta","isMeta":true,"message":{"role":"user","content":"<local-command-caveat>Caveat</local-command-caveat>"}}
+{"type":"assistant","uuid":"a1","message":{"role":"assistant","content":[{"type":"thinking","thinking":"hmm"},{"type":"text","text":"Looking at it."}]}}
+{"type":"assistant","uuid":"a2","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"go test ./...\necho done","description":"Run the tests"}}]}}
+{"type":"user","uuid":"r1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"\u001b[31mFAIL\u001b[0m login_test.go","is_error":true}]}}
+{"type":"assistant","uuid":"a3","message":{"role":"assistant","content":[{"type":"tool_use","id":"t2","name":"Edit","input":{"file_path":"/work/repo/login.go","old_string":"a","new_string":"b"}}]}}
+{"type":"user","uuid":"r2","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","content":[{"type":"text","text":"Updated"}]}]}}
+{"type":"assistant","uuid":"side","isSidechain":true,"message":{"role":"assistant","content":[{"type":"text","text":"subagent talk"}]}}
+{"type":"user","uuid":"c1","message":{"role":"user","content":"<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args>opus</command-args>"}}
+{"type":"user","uuid":"c2","message":{"role":"user","content":"<local-command-stdout>Set model to opus</local-command-stdout>"}}
+{"type":"user","uuid":"i1","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}
+{"type":"system","subtype":"compact_boundary","uuid":"s1"}
+{"type":"assistant","uuid":"a4","message":{"role":"assistant","content":[{"type":"tool_use","id":"t3","name":"TodoWrite","input":{"todos":[{"content":"Fix it","status":"completed"},{"content":"Test it","status":"in_progress"}]}}]}}
+not json
+`
+
+func TestParseClaudeTranscript(t *testing.T) {
+	items := parseClaudeTranscript([]byte(testTranscript), "/work/repo")
+	type want struct{ role, text, tool, summary string }
+	wants := []want{
+		{"user", "Fix the login page", "", ""},
+		{"assistant", "Looking at it.", "", ""},
+		{"tool", "", "Bash", "Run the tests"},
+		{"result", "FAIL login_test.go", "", ""},
+		{"tool", "", "Edit", "login.go"},
+		{"result", "Updated", "", ""},
+		{"user", "/model opus", "", ""},
+		{"system", "Set model to opus", "", ""},
+		{"system", "Interrupted", "", ""},
+		{"system", "Conversation compacted", "", ""},
+		{"tool", "", "TodoWrite", "2 tasks"},
+	}
+	if len(items) != len(wants) {
+		t.Fatalf("got %d items: %+v", len(items), items)
+	}
+	for i, w := range wants {
+		got := items[i]
+		if got.Role != w.role || got.Text != w.text || got.Tool != w.tool || got.Summary != w.summary {
+			t.Errorf("item %d = %+v, want %+v", i, got, w)
+		}
+	}
+	if items[2].Detail != "go test ./...\necho done" || items[2].ToolUseID != "t1" || items[3].ToolUseID != "t1" || !items[3].IsError {
+		t.Errorf("bash call and result = %+v / %+v", items[2], items[3])
+	}
+	if items[4].Detail != "- a\n+ b" {
+		t.Errorf("edit diff = %q", items[4].Detail)
+	}
+	if items[10].Detail != "☑ Fix it\n◐ Test it" {
+		t.Errorf("todos = %q", items[10].Detail)
+	}
+	if items[0].ID != "u1:0" || items[0].Time != "2026-12-18T10:00:00Z" {
+		t.Errorf("first item = %+v", items[0])
+	}
+}
+
+func TestTruncateChatKeepsWholeCharacters(t *testing.T) {
+	got := truncateChat(strings.Repeat("é", 10), 5)
+	if !strings.HasPrefix(got, "éé\n… (") {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestPromptFromScreen(t *testing.T) {
+	screen := "older output\n 2. not part of it\n╭────────╮\n│ Bash command                    │\n│   rm -rf build                  │\n│ Do you want to proceed?         │\n│ ❯ 1. Yes                        │\n│   2. Yes, and don't ask again   │\n│   3. No, and tell Claude what to do differently (esc) │\n╰────────╯\n"
+	text, options := promptFromScreen(screen)
+	if len(options) != 3 || options[0] != (chatOption{Key: "1", Label: "Yes"}) || options[2].Label != "No, and tell Claude what to do differently (esc)" {
+		t.Fatalf("options = %+v", options)
+	}
+	if !strings.Contains(text, "rm -rf build") || strings.Contains(text, "╰") {
+		t.Fatalf("screen = %q", text)
+	}
+	if _, options := promptFromScreen("2. only a second line\n"); len(options) != 0 {
+		t.Fatalf("choices must count up from 1: %+v", options)
+	}
+}
+
+func TestValidTranscriptPath(t *testing.T) {
+	for path, ok := range map[string]bool{
+		"/sandbox/.claude/projects/-work-repo/abc.jsonl": true,
+		"relative/projects/abc.jsonl":                       false,
+		"/sandbox/.claude/projects/../x.jsonl":           false,
+		"/sandbox/.claude/projects/abc.json":             false,
+		"/etc/passwd.jsonl":                                 false,
+		"/sandbox/.claude/projects/a\nb.jsonl":           false,
+	} {
+		if validTranscriptPath(path) != ok {
+			t.Errorf("validTranscriptPath(%q) = %v", path, !ok)
+		}
+	}
+}
+
+func chatTestServer(t *testing.T) (*Server, string) {
+	t.Helper()
+	s := monitoringTestServer()
+	workspace := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(workspace, ".git", "anvil-terminal"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.sessions["work"] = &Session{ID: "work", Status: "running", Mode: "terminal", Agent: "claude", WorkspacePath: workspace, Sandbox: &Sandbox{Name: "anvil-work"}}
+	return s, workspace
+}
+
+func TestAgentChatReadsTheTranscriptFromWhereItLeftOff(t *testing.T) {
+	s, workspace := chatTestServer(t)
+	file := "/sandbox/.claude/projects/-work/abc.jsonl"
+	if err := os.WriteFile(transcriptRecordPath(workspace, "agent"), []byte(file+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(agentStatePath(workspace, "agent"), []byte("waiting permission\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	line := `{"type":"user","uuid":"u2","message":{"role":"user","content":"And the signup page"}}` + "\n"
+	var scripts []string
+	s.codexCommand = func(_ context.Context, args ...string) ([]byte, error) {
+		script := args[len(args)-1]
+		scripts = append(scripts, script)
+		if strings.Contains(script, "capture-pane") {
+			return []byte("Do you want to proceed?\n❯ 1. Yes\n  2. No\n"), nil
+		}
+		// Half a line at the end is left for the next read.
+		return []byte("ANVIL-TRANSCRIPT 900 100 " + file + "\n" + line + `{"type":"user"`), nil
+	}
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/sessions/work/agent/chat?file="+file+"&offset=100", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("%d: %s", w.Code, w.Body.String())
+	}
+	var got chatResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Reset || got.File != file || got.Offset != 100+int64(len(line)) || !got.More {
+		t.Fatalf("position = %+v", got)
+	}
+	if len(got.Items) != 1 || got.Items[0].Text != "And the signup page" {
+		t.Fatalf("items = %+v", got.Items)
+	}
+	if got.State != "waiting" || got.WaitingFor != "permission" || len(got.Options) != 2 || got.Options[1].Label != "No" {
+		t.Fatalf("prompt = %+v", got)
+	}
+	if !strings.Contains(scripts[0], "f='"+file+"'") || !strings.Contains(scripts[0], "-le \"$size\" ]; then off=100") {
+		t.Fatalf("script = %s", scripts[0])
+	}
+}
+
+func TestAgentChatResetsWhenTheConversationChanges(t *testing.T) {
+	s, _ := chatTestServer(t)
+	s.codexCommand = func(context.Context, ...string) ([]byte, error) {
+		return []byte("ANVIL-TRANSCRIPT 10 0 /sandbox/.claude/projects/-work/new.jsonl\n"), nil
+	}
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/sessions/work/agent/chat?file=/sandbox/.claude/projects/-work/old.jsonl&offset=500", nil))
+	var got chatResponse
+	_ = json.Unmarshal(w.Body.Bytes(), &got)
+	if !got.Reset || got.File != "/sandbox/.claude/projects/-work/new.jsonl" || got.Offset != 0 {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestAgentChatOnlyForRunningClaudeCode(t *testing.T) {
+	s, _ := chatTestServer(t)
+	s.sessions["codex"] = &Session{ID: "codex", Status: "running", Mode: "terminal", Agent: "codex", WorkspacePath: "/w", Sandbox: &Sandbox{}}
+	s.sessions["asleep"] = &Session{ID: "asleep", Status: "stopped", Mode: "terminal", Agent: "claude", WorkspacePath: "/w"}
+	s.codexCommand = func(context.Context, ...string) ([]byte, error) {
+		t.Fatal("the sandbox should not be asked")
+		return nil, nil
+	}
+	for _, id := range []string{"codex", "asleep"} {
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/sessions/"+id+"/agent/chat", nil))
+		if w.Code != http.StatusConflict {
+			t.Errorf("%s: %d %s", id, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestAgentInputPastesTheMessageAndPressesEnter(t *testing.T) {
+	s, _ := chatTestServer(t)
+	var script string
+	s.codexCommand = func(_ context.Context, args ...string) ([]byte, error) {
+		script = args[len(args)-1]
+		return nil, nil
+	}
+	message := "Fix it\nand it's \"done\""
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/sessions/work/agent/input", strings.NewReader(`{"text":"Fix it\nand it's \"done\"\n"}`)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("%d: %s", w.Code, w.Body.String())
+	}
+	encoded := base64.StdEncoding.EncodeToString([]byte(message))
+	for _, part := range []string{"has-session -t 'agent'", "printf '%s' '" + encoded + "' | base64 -d", "paste-buffer -p -d -b anvil-chat -t 'agent'", "send-keys -t 'agent' Enter"} {
+		if !strings.Contains(script, part) {
+			t.Errorf("script lacks %q: %s", part, script)
+		}
+	}
+}
+
+func TestAgentInputKeys(t *testing.T) {
+	s, _ := chatTestServer(t)
+	var script string
+	output := ""
+	s.codexCommand = func(_ context.Context, args ...string) ([]byte, error) {
+		script = args[len(args)-1]
+		return []byte(output), nil
+	}
+	send := func(body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/sessions/work/agent/input", strings.NewReader(body)))
+		return w
+	}
+	if w := send(`{"key":"2"}`); w.Code != http.StatusOK || !strings.HasSuffix(script, "send-keys -t 'agent' 2") {
+		t.Fatalf("%d %s: %s", w.Code, w.Body.String(), script)
+	}
+	if w := send(`{"key":"escape"}`); w.Code != http.StatusOK || !strings.HasSuffix(script, "send-keys -t 'agent' Escape") {
+		t.Fatalf("%d: %s", w.Code, script)
+	}
+	if w := send(`{"key":"C-c; rm -rf /"}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("unknown key: %d", w.Code)
+	}
+	if w := send(`{"text":"  "}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("empty message: %d", w.Code)
+	}
+	output = "ANVIL-NO-AGENT\n"
+	if w := send(`{"text":"hello"}`); w.Code != http.StatusConflict {
+		t.Fatalf("no agent: %d", w.Code)
+	}
+}
+
+func TestTranscriptHookRecordsThePath(t *testing.T) {
+	workspace := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(workspace, ".git", "anvil-terminal"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writeAgentStateFiles(workspace, "agent"); err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		Hooks map[string][]struct{ Hooks []struct{ Command string } }
+	}
+	data, _ := os.ReadFile(filepath.Join(workspace, ".git", "anvil-terminal", "agent.claude.json"))
+	if err := json.Unmarshal(data, &settings); err != nil {
+		t.Fatal(err)
+	}
+	if len(settings.Hooks["PostToolUse"][0].Hooks) != 1 {
+		t.Fatalf("tool calls should not record the transcript: %s", data)
+	}
+	hooks := settings.Hooks["SessionStart"][0].Hooks
+	if len(hooks) != 2 {
+		t.Fatalf("SessionStart hooks = %+v", hooks)
+	}
+	path := "/sandbox/.claude/projects/-work/abc.jsonl"
+	command := exec.Command("sh", "-c", hooks[1].Command)
+	command.Stdin = strings.NewReader(`{"session_id":"abc","transcript_path":"` + path + `","cwd":"/work","hook_event_name":"SessionStart"}`)
+	if out, err := command.CombinedOutput(); err != nil || len(out) != 0 {
+		t.Fatalf("hook printed %q, %v", out, err)
+	}
+	if got := readTranscriptRecord(transcriptRecordPath(workspace, "agent")); got != path {
+		t.Fatalf("recorded %q", got)
+	}
+}

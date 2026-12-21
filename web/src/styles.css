@@ -229,6 +229,16 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
 .oc-permission-heading strong { color: #ecd6a4; font-size: 13px; }
 .oc-permission-heading small { margin-top: 3px; color: #878b94; font: 11px var(--mono); }
 .oc-permission-card > p { margin: 10px 0; color: #a7aab1; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+/* Claude Code's chat (ClaudeChat.tsx) builds on the OpenCode chat above. */
+.claude-user-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.claude-chat .oc-tool pre.claude-diff .add { color: #8fd19e; }
+.claude-chat .oc-tool pre.claude-diff .del { color: #f0a3a3; }
+.claude-prompt-screen { max-height: 260px; overflow: auto; margin: 10px 0; padding: 9px 11px; border-radius: 6px; background: rgba(0, 0, 0, .28); color: #c9ccd1; font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.claude-chat .oc-permission-actions { flex-wrap: wrap; }
+.claude-working { display: flex; align-items: center; gap: 8px; margin-left: 36px; }
+.claude-mode-button { font-size: 13px; }
+/* Tool summaries are paths and commands, so their case is kept. */
+.claude-chat .oc-tool-status { overflow: hidden; max-width: 70%; text-overflow: ellipsis; white-space: nowrap; text-transform: none; }
 .oc-permission-pattern { display: block; padding: 7px 8px; border-radius: 5px; background: rgba(0, 0, 0, .2); color: #b7babf; font: 11px var(--mono); overflow-wrap: anywhere; }
 .oc-permission-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 10px; }
 .oc-permission-actions button { min-height: 28px; padding: 0 9px; border: 1px solid rgba(230, 184, 103, .2); border-radius: 5px; background: rgba(0, 0, 0, .15); color: #abaeb4; font-size: 11px; cursor: pointer; }
@@ -913,6 +923,7 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
   .opencode-chat-toolbar { min-height: 44px; flex-basis: 44px; gap: 8px; padding: 0 6px 0 10px; }
   .oc-brand-mark, .oc-toolbar-title > strong { display: none; }
   .oc-connection { font-size: 0; }
+  .claude-chat .oc-connection { font-size: 12px; }
   .oc-connection i { width: 8px; height: 8px; }
   .oc-toolbar-left { flex: 0 0 auto; }
   .oc-toolbar-controls { flex: 1 1 auto; gap: 6px; }

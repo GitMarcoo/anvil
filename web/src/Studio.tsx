@@ -111,7 +111,7 @@ type StudioActions = {
   onOpenRuns: () => void;
   // renderAgent is the workspace page's own chat or terminal for an agent, to
   // talk to it without leaving the Studio.
-  renderAgent: (workspace: StudioWorkspace, threadId?: string) => ReactNode;
+  renderAgent: (workspace: StudioWorkspace, threadId: string | undefined, kind: string) => ReactNode;
 };
 
 type PanelSize = { width: number; onWidth: (width: number) => void; expanded: boolean; onExpand: (expanded: boolean) => void };
@@ -184,7 +184,9 @@ function AgentPanel({ agent, progress, onClose, width, onWidth, expanded, onExpa
   if (!agent.run && workspace.status === "running" && sleepLabel(workspace.sleepsAt)) facts.push(["Sandbox", sleepLabel(workspace.sleepsAt)]);
   const note = agent.run ? runNote(agent.run) : explanation[mood];
   const running = !agent.run && (mood === "working" || mood === "idle" || !!agent.waitingFor);
-  const chatting = running && !agent.watchable;
+  // OpenCode and Claude Code agents have a chat, which never touches the
+  // terminal; the others are watched, and replying opens their terminal.
+  const chatting = running && (!agent.watchable || agent.kind === "claude");
   const live = chatting || (running && replying);
   return <aside className={`studio-panel${running ? " has-screen" : ""}${expanded ? " expanded" : ""}`} aria-labelledby="studio-panel-title" onKeyDown={(event) => {
     // In the agent's own terminal or chat, Escape is for the agent.
@@ -199,7 +201,7 @@ function AgentPanel({ agent, progress, onClose, width, onWidth, expanded, onExpa
       <button type="button" className="studio-close" aria-label="Close" onClick={onClose}>×</button>
     </header>
     {note && <p className={`studio-explain${mood === "needs-you" ? " alert" : ""}`}>{note}</p>}
-    {live ? <div className="studio-live">{renderAgent(workspace, agent.threadId)}</div>
+    {live ? <div className="studio-live">{renderAgent(workspace, agent.threadId, agent.kind)}</div>
       : running && <WatchScreen key={agent.key} workspaceId={workspace.id} threadId={agent.threadId} />}
     {error && <p className="inline-error" role="alert">{error}</p>}
     {agent.run ? <footer>
