@@ -13,7 +13,7 @@ const statusDots: Record<string, string> = { running: "creating", approved: "run
 
 export const reviewConfigExample = `# .anvil/review.yml on the default branch; every setting is optional.
 max_rounds: 3          # review → fix → review …, at most 10
-on_push: false         # also review new pushes, not only new pull requests
+on_push: true          # review again after new pushes, with max_rounds anew
 drafts: false          # also review draft pull requests
 reviewer:
   agent: claude

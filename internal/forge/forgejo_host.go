@@ -181,6 +181,30 @@ func (h *forgejoHost) EditComment(ctx context.Context, repo Repository, _ int64,
 	return h.client.API(ctx, http.MethodPatch, h.repoPath(repo, "/issues/comments/"+strconv.FormatInt(id, 10)), map[string]string{"body": body}, nil)
 }
 
+// AddLineComments posts one review holding all comments.
+func (h *forgejoHost) AddLineComments(ctx context.Context, repo Repository, number int64, commit, summary string, comments []LineComment) ([]int, error) {
+	type lineComment struct {
+		Path string `json:"path"`
+		Line int    `json:"new_position"`
+		Body string `json:"body"`
+	}
+	review := struct {
+		Event    string        `json:"event"`
+		CommitID string        `json:"commit_id,omitempty"`
+		Body     string        `json:"body"`
+		Comments []lineComment `json:"comments"`
+	}{Event: "COMMENT", CommitID: commit, Body: summary}
+	placed := []int{}
+	for i, comment := range comments {
+		review.Comments = append(review.Comments, lineComment(comment))
+		placed = append(placed, i)
+	}
+	if err := h.client.API(ctx, http.MethodPost, h.repoPath(repo, fmt.Sprintf("/pulls/%d/reviews", number)), review, nil); err != nil {
+		return nil, err
+	}
+	return placed, nil
+}
+
 type giteaIssue struct {
 	Number int64  `json:"number"`
 	Title  string `json:"title"`

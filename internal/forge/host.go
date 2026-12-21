@@ -39,6 +39,10 @@ type Host interface {
 	Comments(ctx context.Context, repo Repository, number int64, pullRequest bool) ([]Comment, error)
 	AddComment(ctx context.Context, repo Repository, number int64, pullRequest bool, body string) (Comment, error)
 	EditComment(ctx context.Context, repo Repository, number int64, pullRequest bool, id int64, body string) error
+	// AddLineComments comments on lines of a pull request's new version, as
+	// of commit. It returns the indexes of the comments that were placed: a
+	// host may refuse a line the pull request doesn't touch.
+	AddLineComments(ctx context.Context, repo Repository, number int64, commit, summary string, comments []LineComment) ([]int, error)
 	Issues(ctx context.Context, repo Repository, state string) ([]Issue, error)
 	Issue(ctx context.Context, repo Repository, number int64) (Issue, error)
 	Merge(ctx context.Context, repo Repository, number int64, method string) error
@@ -47,6 +51,31 @@ type Host interface {
 	// CreateWebhook sends pull request events to target, signed with secret.
 	CreateWebhook(ctx context.Context, repo Repository, target, secret string) (int64, error)
 	DeleteWebhook(ctx context.Context, repo Repository, id int64) error
+}
+
+// LineComment is a comment on a line of a file's new version.
+type LineComment struct {
+	Path string
+	Line int
+	Body string
+}
+
+// placeEach posts comments one by one, for hosts that refuse a whole batch
+// over one line. It fails only when none was placed.
+func placeEach(comments []LineComment, post func(LineComment) error) ([]int, error) {
+	placed := []int{}
+	var failed error
+	for i, comment := range comments {
+		if err := post(comment); err != nil {
+			failed = err
+			continue
+		}
+		placed = append(placed, i)
+	}
+	if len(placed) > 0 {
+		return placed, nil
+	}
+	return nil, failed
 }
 
 // PullRequestInfo is a pull request as Anvil needs it. State is open, closed

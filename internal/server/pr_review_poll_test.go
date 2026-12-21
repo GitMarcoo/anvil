@@ -45,7 +45,7 @@ func TestReviewPollingReviewsNewPullRequestsAndPushes(t *testing.T) {
 
 	// A new push with on_push off is noted once and not reviewed.
 	fake.mu.Lock()
-	fake.pull.HeadRef.SHA = "head2"
+	fake.config, fake.pull.HeadRef.SHA = "on_push: false\n", "head2"
 	fake.mu.Unlock()
 	s.pollReviews(context.Background())
 	s.pollReviews(context.Background())
@@ -53,16 +53,16 @@ func TestReviewPollingReviewsNewPullRequestsAndPushes(t *testing.T) {
 		t.Fatal("with on_push off a push should not start a review")
 	}
 
-	// With on_push on, the next push is reviewed.
+	// By default the next push is.
 	fake.mu.Lock()
-	fake.config, fake.pull.HeadRef.SHA = "on_push: true\n", "head3"
+	fake.config, fake.pull.HeadRef.SHA = "", "head3"
 	fake.mu.Unlock()
 	s.pollReviews(context.Background())
 	waitForLoop(t, s, func(l *ReviewLoop) bool { return l.HeadSHA == "head3" && l.Status == "approved" })
 }
 
 func TestReviewPollingSkipsTheLoopsOwnPushes(t *testing.T) {
-	fake := &fakeForgejo{comments: map[int64]string{}, config: "on_push: true\n"}
+	fake := &fakeForgejo{comments: map[int64]string{}, config: ""}
 	s, _ := reviewTestServer(t, fake, []string{
 		`{"verdict":"changes","summary":"Bug.","findings":[{"id":"bug","severity":"major","issue":"broken"}]}`,
 		`{"verdict":"approve","summary":"Fixed.","findings":[]}`,

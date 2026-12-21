@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -28,7 +29,7 @@ func TestParseReviewConfig(t *testing.T) {
 	if cfg.MaxRounds != reviewMaxRoundsLimit || cfg.Reviewer.Model != "opus" || cfg.Implementer.Agent != "claude" || cfg.Timeout != "30m" {
 		t.Fatalf("cfg = %+v", cfg)
 	}
-	if strings.Join(cfg.Fix, ",") != "blocking,nit" || !cfg.enabled() || cfg.OnPush {
+	if strings.Join(cfg.Fix, ",") != "blocking,nit" || !cfg.enabled() || !cfg.OnPush {
 		t.Fatalf("fix = %v, enabled %v, on push %v", cfg.Fix, cfg.enabled(), cfg.OnPush)
 	}
 	off, _ := parseReviewConfig([]byte("enabled: false\n"))
@@ -73,8 +74,10 @@ type fakeForgejo struct {
 	mu       sync.Mutex
 	comments map[int64]string
 	edits    int
-	config   string
-	pull     testPull
+	// lines are the line comments posted, as path:line body.
+	lines  []string
+	config string
+	pull   testPull
 }
 
 func (f *fakeForgejo) handler(t *testing.T) http.Handler {
@@ -102,6 +105,24 @@ func (f *fakeForgejo) handler(t *testing.T) http.Handler {
 			id := int64(len(f.comments) + 1)
 			f.comments[id] = body["body"]
 			_ = json.NewEncoder(w).Encode(map[string]int64{"id": id})
+		case r.Method == http.MethodPost && strings.HasSuffix(path, "/pulls/7/reviews"):
+			var body struct {
+				Event    string
+				CommitID string `json:"commit_id"`
+				Comments []struct {
+					Path string
+					Line int `json:"new_position"`
+					Body string
+				}
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body.Event != "COMMENT" {
+				t.Errorf("review event = %q", body.Event)
+			}
+			for _, comment := range body.Comments {
+				f.lines = append(f.lines, fmt.Sprintf("%s %s:%d %s", body.CommitID, comment.Path, comment.Line, comment.Body))
+			}
+			_ = json.NewEncoder(w).Encode(map[string]int64{"id": 1})
 		case r.Method == http.MethodPatch && strings.Contains(path, "/issues/comments/"):
 			var body map[string]string
 			_ = json.NewDecoder(r.Body).Decode(&body)
@@ -279,7 +300,7 @@ func TestReviewLoopStopsAtMaxRounds(t *testing.T) {
 }
 
 func TestReviewWebhookChecks(t *testing.T) {
-	fake := &fakeForgejo{comments: map[int64]string{}, config: "enabled: true\n"}
+	fake := &fakeForgejo{comments: map[int64]string{}, config: "on_push: false\n"}
 	s, runs := reviewTestServer(t, fake, []string{`{"findings":[]}`}, true)
 	body := []byte(`{"action":"opened","number":7}`)
 	req := httptest.NewRequest(http.MethodPost, "/webhooks/forgejo/repo1", bytes.NewReader(body))
@@ -293,11 +314,11 @@ func TestReviewWebhookChecks(t *testing.T) {
 	if w := webhook(t, s, "closed", "head1"); !strings.Contains(w.Body.String(), "ignored") {
 		t.Fatalf("closed = %s", w.Body.String())
 	}
-	// A push by a person is reviewed only with on_push.
+	// With on_push off, a push by a person is not reviewed.
 	webhook(t, s, "synchronized", "head2")
 	time.Sleep(100 * time.Millisecond)
 	if len(*runs) != 0 {
-		t.Fatalf("a push started %d runs without on_push", len(*runs))
+		t.Fatalf("a push started %d runs with on_push off", len(*runs))
 	}
 	// A fork is reviewed once and not fixed.
 	fake.mu.Lock()

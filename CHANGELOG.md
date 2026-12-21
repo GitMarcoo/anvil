@@ -39,6 +39,12 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
   up are left to **Review now**. The list shows when each repository was last
   checked and whether it has a webhook.
 
+- **Reviews comment on the code.** Findings are posted on the lines they are
+  about, next to the summary comment.
+- **New commits start a new review**, with its own `max_rounds`, now that
+  `on_push` is on by default. Set `on_push: false` in `.anvil/review.yml` to
+  review only new pull requests. A new review knows what the previous one left
+  open, and what you answered or dismissed.
 - **Follow up on a review from its page.** Tick the findings that should be
   fixed, answer the reviewer's questions, and send them to the agent that made
   the pull request, or have the review's fixer do it at once. The sidebar shows

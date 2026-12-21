@@ -2,6 +2,7 @@ package forge
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -212,6 +213,32 @@ func (h *gitlabHost) AddComment(ctx context.Context, repo Repository, number int
 
 func (h *gitlabHost) EditComment(ctx context.Context, repo Repository, number int64, pullRequest bool, id int64, body string) error {
 	return h.rest.call(ctx, http.MethodPut, h.notes(repo, number, pullRequest)+"/"+strconv.FormatInt(id, 10), map[string]string{"body": body}, nil)
+}
+
+func (h *gitlabHost) AddLineComments(ctx context.Context, repo Repository, number int64, commit, _ string, comments []LineComment) ([]int, error) {
+	var mr struct {
+		DiffRefs struct {
+			Base  string `json:"base_sha"`
+			Start string `json:"start_sha"`
+			Head  string `json:"head_sha"`
+		} `json:"diff_refs"`
+	}
+	path := h.project(repo, fmt.Sprintf("/merge_requests/%d", number))
+	if err := h.rest.call(ctx, http.MethodGet, path, nil, &mr); err != nil {
+		return nil, err
+	}
+	if commit != "" && mr.DiffRefs.Head != commit {
+		return nil, errors.New("the merge request has newer commits than the reviewed one")
+	}
+	return placeEach(comments, func(comment LineComment) error {
+		return h.rest.call(ctx, http.MethodPost, path+"/discussions", map[string]any{
+			"body": comment.Body,
+			"position": map[string]any{
+				"position_type": "text", "base_sha": mr.DiffRefs.Base, "start_sha": mr.DiffRefs.Start, "head_sha": mr.DiffRefs.Head,
+				"old_path": comment.Path, "new_path": comment.Path, "new_line": comment.Line,
+			},
+		}, nil)
+	})
 }
 
 type gitlabIssue struct {
