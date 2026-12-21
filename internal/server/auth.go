@@ -330,7 +330,7 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 		// Sandboxes and outside services (webhooks, OAuth callbacks) are
 		// checked by their handlers; browser sign-ins are never accepted, which
 		// also lets a provider's cross-site redirect back to Anvil through.
-		if strings.HasPrefix(r.URL.Path, "/broker/") || s.isPublicIntegrationPath(r.URL.Path) {
+		if strings.HasPrefix(r.URL.Path, "/broker/") || strings.HasPrefix(r.URL.Path, "/webhooks/") || s.isPublicIntegrationPath(r.URL.Path) {
 			next.ServeHTTP(w, r.WithContext(withUser(r.Context(), nil)))
 			return
 		}

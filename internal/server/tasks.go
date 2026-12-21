@@ -74,6 +74,8 @@ func taskRunConfig(req CreateTaskRequest) (config.RunConfig, error) {
 	}
 	cfg.ContinueBranch = strings.TrimSpace(req.ContinueBranch)
 	cfg.ExistingPullRequestURL = strings.TrimSpace(req.PullRequestURL)
+	cfg.AllowPushBranch = req.allowPushBranch
+	cfg.ReviewOutput = req.reviewOutput
 	return cfg, nil
 }
 
@@ -137,6 +139,9 @@ type TaskResult struct {
 	Commit         string
 	PullRequestURL string
 	ChangedFiles   int
+	// Review is what the agent wrote to .git/ANVIL_REVIEW.json, for runs
+	// with ReviewOutput.
+	Review string
 }
 
 type taskResultKey struct{}
@@ -204,6 +209,7 @@ func (s *Server) runTask(ctx context.Context, id string, cfg config.RunConfig) {
 			t.Commit = result.Commit
 			t.PullRequestURL = result.PullRequestURL
 			t.ChangedFiles = result.ChangedFiles
+			t.Review = result.Review
 		})
 	})
 	err := s.executor(ctx, cfg, s.logger.With("task_id", id))

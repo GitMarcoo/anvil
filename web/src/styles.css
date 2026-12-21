@@ -1867,3 +1867,21 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
   .studio-banner { animation: none; }
   .studio-cat { transition: none; }
 }
+
+/* Pull request reviews (PullRequestReviews.tsx) */
+.pr-reviews { display: grid; gap: 14px; }
+.pr-review-add { display: grid; gap: 6px; }
+.pr-review-add-row { display: flex; gap: 8px; }
+.pr-review-add-row input { flex: 1; min-width: 0; }
+.pr-review-repos { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.pr-review-repos li { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.pr-review-repos li strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-review-repos form { display: flex; gap: 6px; }
+.pr-review-repos form input { width: 72px; }
+.pr-review-config pre { overflow-x: auto; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 12px; line-height: 1.5; }
+.pr-review-config summary { cursor: pointer; }
+@media (max-width: 640px) {
+  .pr-review-add-row { flex-direction: column; }
+  .pr-review-repos li { flex-wrap: wrap; }
+  .pr-review-repos li strong { flex-basis: 100%; }
+}

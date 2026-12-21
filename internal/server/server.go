@@ -51,6 +51,9 @@ type Server struct {
 	store                  SessionStore
 	taskStore              TaskStore
 	scheduleStore          ScheduleStore
+	reviewsOnce            sync.Once
+	reviewState            *reviewManager
+	reviewPoll             time.Duration
 	workspaceTemplateStore WorkspaceTemplateStore
 	secrets                SecretManager
 	auth                   *authState
@@ -139,7 +142,9 @@ type TaskDetails struct {
 	Branch         string `json:"branch,omitempty"`
 	Commit         string `json:"commit,omitempty"`
 	PullRequestURL string `json:"pullRequestUrl,omitempty"`
-	ChangedFiles   int    `json:"changedFiles,omitempty"`
+	// Review is a review loop run's findings (.git/ANVIL_REVIEW.json).
+	Review       string `json:"review,omitempty"`
+	ChangedFiles int    `json:"changedFiles,omitempty"`
 	// FollowUpOf is the earlier task whose open pull request this run continued.
 	FollowUpOf string `json:"followUpOf,omitempty"`
 }
@@ -296,6 +301,9 @@ type CreateTaskRequest struct {
 	// Set by schedule follow-ups: continue this branch and update its pull request.
 	ContinueBranch string `json:"continueBranch,omitempty"`
 	PullRequestURL string `json:"pullRequestUrl,omitempty"`
+	// Set only by review loops, never from a request body.
+	allowPushBranch string
+	reviewOutput    bool
 }
 
 type PublishSessionRequest struct {
