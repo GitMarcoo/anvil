@@ -114,3 +114,16 @@ func readAgentReview(repositoryPath string) string {
 	}
 	return string(data)
 }
+
+// agentTranscriptLimit bounds the Claude Code conversation kept for a run.
+const agentTranscriptLimit = 32 << 20
+
+// readAgentTranscript returns the conversation Claude Code wrote, copied to
+// .git/anvil-transcript.jsonl as the run ended (see internal/runner), or nil.
+func readAgentTranscript(repositoryPath string) []byte {
+	data, err := safefs.ReadFile(repositoryPath, filepath.Join(".git", "anvil-transcript.jsonl"), agentTranscriptLimit)
+	if err != nil {
+		return nil
+	}
+	return data
+}

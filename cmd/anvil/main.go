@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"time"
 
 	"anvil/internal/config"
@@ -56,6 +57,7 @@ func newServeCommand() *cobra.Command {
 			defer sessionStore.Close()
 			srv := server.NewWithSessionPublisher(executeRun, createSession, removeSession, publishSession, logger)
 			srv.SetGitClient(gitpkg.NewClient())
+			srv.SetTranscriptDir(filepath.Join(filepath.Dir(cfg.DBPath), "transcripts"))
 			srv.SetVersion(version)
 			srv.SetSessionRestarter(func(ctx context.Context, session *server.Session, logger *slog.Logger) {
 				if session.Mode == "terminal" {

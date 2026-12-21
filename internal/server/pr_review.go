@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"sort"
 	"strconv"
@@ -60,6 +61,10 @@ type ReviewLoop struct {
 	MaxRounds int           `json:"maxRounds"`
 	Rounds    []ReviewRound `json:"rounds"`
 	Questions []string      `json:"questions,omitempty"`
+	// RunningTask is the agent run working now, a review or a fix
+	// (RunningStep), so its session can be followed before the round is in.
+	RunningTask string `json:"runningTask,omitempty"`
+	RunningStep string `json:"runningStep,omitempty"`
 	// Pushed are the commits the loop pushed, whose webhooks it ignores.
 	Pushed    []string  `json:"pushed,omitempty"`
 	CommentID int64     `json:"commentId,omitempty"`
@@ -697,17 +702,20 @@ func mergeQuestions(existing, added []string) []string {
 // runReviewTask runs one agent on the pull request's branch and waits for it.
 func (s *Server) runReviewTask(loop *ReviewLoop, cfg reviewConfig, prompt string, agent reviewAgentSpec, fix bool, toFix []ReviewFinding) (reviewFile, string, error) {
 	req := CreateTaskRequest{
-		ExternalID:     loop.ID,
-		RepositoryURL:  loop.Repo,
-		Task:           prompt,
-		BaseBranch:     loop.BaseBranch,
-		Agent:          agent.Agent,
-		Model:          agent.Model,
-		Timeout:        cfg.Timeout,
-		ContinueBranch: loop.HeadBranch,
-		reviewOutput:   true,
+		ExternalID:        loop.ID,
+		RepositoryURL:     loop.Repo,
+		Task:              prompt,
+		BaseBranch:        loop.BaseBranch,
+		Agent:             agent.Agent,
+		Model:             agent.Model,
+		Timeout:           cfg.Timeout,
+		ContinueBranch:    loop.HeadBranch,
+		reviewOutput:      true,
+		reviewStep:        "review",
+		reviewPullRequest: loop.PullRequest,
 	}
 	if fix {
+		req.reviewStep = "fix"
 		req.CreatePR = true
 		req.PullRequestURL = loop.PullRequestURL
 		req.ValidationCommands = cfg.Validation
@@ -717,6 +725,12 @@ func (s *Server) runReviewTask(loop *ReviewLoop, cfg reviewConfig, prompt string
 	if err != nil {
 		return reviewFile{}, "", err
 	}
+	loop.RunningTask, loop.RunningStep = task.ID, "review"
+	if fix {
+		loop.RunningStep = "fix"
+	}
+	s.saveReviewLoop(loop)
+	defer func() { loop.RunningTask, loop.RunningStep = "", "" }()
 	for {
 		time.Sleep(s.reviewPollInterval())
 		current := s.taskSnapshot(task.ID)
@@ -824,15 +838,30 @@ var reviewStatusTitles = map[string]string{
 	"interrupted":   "Review interrupted",
 }
 
-func (s *Server) reviewTaskLink(id string) string {
+// reviewPageURL is the loop's page in the dashboard, opened on one of its
+// runs' conversations when run is set; "" without ANVIL_PUBLIC_URL.
+func reviewPageURL(loopID, run string) string {
 	base := strings.TrimRight(strings.TrimSpace(os.Getenv("ANVIL_PUBLIC_URL")), "/")
+	if base == "" {
+		return ""
+	}
+	query := url.Values{"view": {"tasks"}, "review": {loopID}}
+	if run != "" {
+		query.Set("run", run)
+	}
+	return base + "/?" + query.Encode()
+}
+
+// reviewTaskLink links a run's agent session on the loop's page.
+func (s *Server) reviewTaskLink(loopID, id string) string {
 	if id == "" {
 		return ""
 	}
-	if base == "" {
+	page := reviewPageURL(loopID, id)
+	if page == "" {
 		return "task `" + id + "`"
 	}
-	return "[task](" + base + "/tasks/" + id + ")"
+	return "[agent session](" + page + ")"
 }
 
 // reviewCommentBody is the comment Anvil keeps on the pull request.
@@ -859,11 +888,11 @@ func (s *Server) reviewCommentBody(loop *ReviewLoop) string {
 		for _, f := range round.Findings {
 			b.WriteString("- " + formatFinding(f) + "\n")
 		}
-		if links := s.reviewTaskLink(round.ReviewTask); links != "" {
+		if links := s.reviewTaskLink(loop.ID, round.ReviewTask); links != "" {
 			fmt.Fprintf(&b, "\nReview: %s", links)
 		}
 		if round.FixTask != "" {
-			fmt.Fprintf(&b, " · Fix: %s", s.reviewTaskLink(round.FixTask))
+			fmt.Fprintf(&b, " · Fix: %s", s.reviewTaskLink(loop.ID, round.FixTask))
 			if round.FixCommit != "" {
 				fmt.Fprintf(&b, ", pushed %s", shortSHA(round.FixCommit))
 			}
@@ -898,6 +927,9 @@ func (s *Server) reviewCommentBody(loop *ReviewLoop) string {
 		b.WriteString("\n")
 	}
 	b.WriteString("---\nAnvil reviews and fixes; it never merges.")
+	if page := reviewPageURL(loop.ID, ""); page != "" {
+		b.WriteString(" [Open in Anvil](" + page + ")")
+	}
 	return b.String()
 }
 

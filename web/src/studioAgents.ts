@@ -6,12 +6,15 @@ export type StudioRun = {
   id: string; status: string; phase?: string; message?: string; error?: string; result?: string; prompt?: string; repo?: string;
   agent?: string; scheduleId?: string; scheduleName?: string; createdAt?: string; startedAt?: string; endedAt?: string;
   branch?: string; pullRequestUrl?: string; changedFiles?: number;
+  // A pull request review's run: externalId is its review, reviewStep review or fix.
+  externalId?: string; reviewStep?: "review" | "fix"; reviewPullRequest?: number;
 };
 
 export type StudioWorkspace = Omit<WorkspaceLike, "threads"> & {
   id: string; title?: string; repo?: string; mode: string; agent?: string; isMain?: boolean; createdAt?: string;
   publishBranch?: string; pullRequestUrl?: string;
-  // runs is set on the Scheduled runs room, which isn't a real workspace.
+  // runs is set on the Scheduled runs and Pull request reviews rooms, which
+  // aren't real workspaces.
   runs?: StudioRun[];
   threads?: { id: string; name: string; branch: string; agent?: string; instruction?: string; state?: string; waitingFor?: string; stateReported?: boolean; workingSince?: string; outputRate?: number; pullRequestUrl?: string }[];
 };
@@ -46,11 +49,21 @@ function moodFor(workspace: StudioWorkspace, state?: string): Mood {
 }
 
 export const scheduledRoomId = "scheduled-runs";
+export const reviewRoomId = "pull-request-reviews";
 const recentRunHours = 3, maxRuns = 6;
 
 // scheduledRoom puts runs that are going, and those that ended in the last few
 // hours, in a room of their own. It is undefined when there are none.
 export function scheduledRoom(runs: StudioRun[], now = Date.now()): StudioWorkspace | undefined {
+  return runRoom(runs.filter((run) => !run.reviewStep), scheduledRoomId, "Scheduled runs", now);
+}
+
+// reviewRoom is the same for the reviewers and fixers of pull request reviews.
+export function reviewRoom(runs: StudioRun[], now = Date.now()): StudioWorkspace | undefined {
+  return runRoom(runs.filter((run) => run.reviewStep), reviewRoomId, "Pull request reviews", now);
+}
+
+function runRoom(runs: StudioRun[], id: string, title: string, now: number): StudioWorkspace | undefined {
   const active = (run: StudioRun) => run.status === "queued" || run.status === "running";
   const recent = runs
     .filter((run) => active(run) || now - Date.parse(run.endedAt || run.createdAt || "") < recentRunHours * 3600000)
@@ -59,7 +72,7 @@ export function scheduledRoom(runs: StudioRun[], now = Date.now()): StudioWorksp
     // Oldest first, so a run keeps its desk while newer ones arrive.
     .sort((left, right) => (left.createdAt || "").localeCompare(right.createdAt || ""));
   if (recent.length === 0) return undefined;
-  return { id: scheduledRoomId, title: "Scheduled runs", mode: "scheduled", status: recent.some(active) ? "running" : "stopped", runs: recent };
+  return { id, title, mode: "scheduled", status: recent.some(active) ? "running" : "stopped", runs: recent };
 }
 
 function runMood(run: StudioRun): Mood {
@@ -81,10 +94,15 @@ export function runText(run: StudioRun) {
   return run.result === "no_changes" ? "Done, no changes" : "Done";
 }
 
+function runName(run: StudioRun) {
+  if (run.reviewStep) return `${run.reviewStep === "fix" ? "Fixer" : "Reviewer"}${run.reviewPullRequest ? ` · #${run.reviewPullRequest}` : ""}`;
+  return run.scheduleName || (run.scheduleId ? "Scheduled run" : "One-off run");
+}
+
 // agentsOf lists a workspace's agents: Main, then one per extra session.
 export function agentsOf(workspace: StudioWorkspace): StudioAgent[] {
   if (workspace.runs) return workspace.runs.map((run) => ({
-    key: `run:${run.id}`, workspace, name: run.scheduleName || (run.scheduleId ? "Scheduled run" : "One-off run"), kind: run.agent || "opencode",
+    key: `run:${run.id}`, workspace, name: runName(run), kind: run.agent || "opencode",
     mood: runMood(run), watchable: false, reported: true, task: run.prompt, branch: run.branch, since: run.startedAt, pullRequestUrl: run.pullRequestUrl, run
   }));
   // OpenCode's web chat has no agent terminal, so Anvil can't tell whether it

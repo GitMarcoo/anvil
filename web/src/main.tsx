@@ -15,7 +15,7 @@ import { ThreadActions, WorkspaceSessions, sleepLabel, useWorkspaceThreads } fro
 import { EnvironmentsPanel, environmentPrefillKey } from "./Environments";
 import { WorkspacesHome } from "./WorkspacesHome";
 import { Studio } from "./Studio";
-import { scheduledRoom } from "./studioAgents";
+import { reviewRoom, scheduledRoom } from "./studioAgents";
 import { useStudioProgress } from "./studioProgress";
 import { QuickStart } from "./QuickStart";
 import { WorkspaceSide } from "./WorkspaceSide";
@@ -322,6 +322,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
     const params = new URLSearchParams(window.location.search);
     const requested = params.get("view") as View | null;
     if (requested && views.includes(requested)) return requested;
+    if (params.get("review")) return "tasks";
     return installedApp() && !params.get("session") ? "start" : "workspace";
   });
   const [workspaceLayout, setWorkspaceLayout] = useState<WorkspaceLayout>(() => {
@@ -522,10 +523,11 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
   const workingCount = sessions.filter((session) => workspaceState(session) === "working").length;
   const workingAgents = sessions.reduce((sum, session) => sum + (session.agentState === "working" ? 1 : 0) + (session.threads || []).filter((thread) => thread.state === "working").length, 0);
   const agentsWorking = workingAgents > 0;
-  // Studio shows the workspaces, and recent scheduled and one-off runs in a room of their own.
+  // Studio shows the workspaces, then recent scheduled and one-off runs, and
+  // the agents of pull request reviews, each in a room of their own.
   const studioWorkspaces = React.useMemo(() => {
-    const room = scheduledRoom(tasks);
-    return room ? [...sessions, room] : sessions;
+    const rooms = [scheduledRoom(tasks), reviewRoom(tasks)].filter((room) => room !== undefined);
+    return rooms.length ? [...sessions, ...rooms] : sessions;
   }, [sessions, tasks]);
   const studioProgress = useStudioProgress(studioWorkspaces, pageVisible);
   useWorkingTab(workingCount);
@@ -1493,6 +1495,13 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
               ? <OpenCodeChat key={workspace.id} session={workspace} model={selectedModel} models={modelOptions} onModelChange={setModel} onModelsChange={setModelOptions} readOnly={workspace.status !== "running" || !(workspace as Session).sandbox?.webURL} />
               : <TerminalSurface key={`${workspace.id}-${thread || ""}`} session={workspace} shell={false} thread={thread} autoFocus />}
             onOpenRuns={() => openView("tasks")}
+            onOpenReview={(review, run) => {
+              // The Schedules page opens on the review from the address.
+              const params = new URLSearchParams(window.location.search);
+              params.set("view", "tasks"); params.set("review", review); params.set("run", run);
+              window.history.replaceState(window.history.state, "", `${window.location.pathname}?${params}`);
+              openView("tasks");
+            }}
             onNew={() => openNewSession()}
           />
         ) : view === "tasks" ? (

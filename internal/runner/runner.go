@@ -51,10 +51,18 @@ func buildCommand(t task.Task) []string {
 	return buildOpenCodeCommand(t)
 }
 
+// claudeTranscriptScript runs Claude Code with the arguments after it, then
+// copies the conversation it wrote to .git/anvil-transcript.jsonl, so the run
+// can still be read once the sandbox is gone. A fresh task sandbox has only
+// this run's transcript.
+const claudeTranscriptScript = `claude "$@"; status=$?; ` +
+	`f=$(ls -t "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/*.jsonl 2>/dev/null | head -n 1); ` +
+	`[ -n "$f" ] && cp "$f" .git/anvil-transcript.jsonl 2>/dev/null; exit $status`
+
 // buildClaudeCommand runs Claude Code headless. The sandbox is the boundary,
 // so it doesn't stop to ask for permission.
 func buildClaudeCommand(t task.Task) []string {
-	command := []string{"claude", "-p", "--permission-mode", "bypassPermissions"}
+	command := []string{"sh", "-c", claudeTranscriptScript, "claude", "-p", "--permission-mode", "bypassPermissions"}
 	if t.Model != "" {
 		command = append(command, "--model", t.Model)
 	}

@@ -97,6 +97,9 @@ func executeRun(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) 
 	}
 	logger.Info("starting docker sandbox", "task_id", taskID, "branch", workingBranch, "timeout", cfg.Timeout)
 	agentErr := runnerClient.Run(ctx, t)
+	if transcript := readAgentTranscript(repositoryPath); transcript != nil {
+		server.ReportTaskTranscript(ctx, transcript)
+	}
 	review := ""
 	if cfg.ReviewOutput {
 		review = readAgentReview(repositoryPath)

@@ -380,7 +380,7 @@ export function TasksView({ tasks, repositories, repoName, modelGroups, defaultM
 }) {
   const [schedules, setSchedules] = useState<Schedule[]>([]);
   const [schedulesLoaded, setSchedulesLoaded] = useState(false);
-  const [mode, setMode] = useState<EditorMode>(initialRepo ? { kind: "once" } : { kind: "new" });
+  const [mode, setMode] = useState<EditorMode>(() => new URLSearchParams(window.location.search).get("review") ? { kind: "reviews" } : initialRepo ? { kind: "once" } : { kind: "new" });
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");

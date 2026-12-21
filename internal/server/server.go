@@ -50,6 +50,7 @@ type Server struct {
 	ideAccessManager       IDEAccessManager
 	store                  SessionStore
 	taskStore              TaskStore
+	transcriptDir          string
 	scheduleStore          ScheduleStore
 	reviewsOnce            sync.Once
 	reviewState            *reviewManager
@@ -145,6 +146,10 @@ type TaskDetails struct {
 	// Review is a review loop run's findings (.git/ANVIL_REVIEW.json).
 	Review       string `json:"review,omitempty"`
 	ChangedFiles int    `json:"changedFiles,omitempty"`
+	// ReviewStep is review or fix for a review loop's run (the loop is
+	// ExternalID), on pull request ReviewPullRequest.
+	ReviewStep        string `json:"reviewStep,omitempty"`
+	ReviewPullRequest int64  `json:"reviewPullRequest,omitempty"`
 	// FollowUpOf is the earlier task whose open pull request this run continued.
 	FollowUpOf string `json:"followUpOf,omitempty"`
 }
@@ -302,8 +307,10 @@ type CreateTaskRequest struct {
 	ContinueBranch string `json:"continueBranch,omitempty"`
 	PullRequestURL string `json:"pullRequestUrl,omitempty"`
 	// Set only by review loops, never from a request body.
-	allowPushBranch string
-	reviewOutput    bool
+	allowPushBranch   string
+	reviewOutput      bool
+	reviewStep        string
+	reviewPullRequest int64
 }
 
 type PublishSessionRequest struct {

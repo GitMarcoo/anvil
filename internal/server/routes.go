@@ -12,6 +12,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /tasks", s.listTasks)
 	mux.HandleFunc("GET /tasks/{id}", s.getTask)
 	mux.HandleFunc("GET /tasks/{id}/events", s.taskEventsHandler)
+	mux.HandleFunc("GET /tasks/{id}/chat", s.taskChatHandler)
 	mux.HandleFunc("POST /tasks/{id}/cancel", s.cancelTask)
 	mux.HandleFunc("GET /schedules", s.listSchedules)
 	mux.HandleFunc("POST /schedules", s.createSchedule)

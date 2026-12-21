@@ -140,22 +140,7 @@ func (s *Server) agentChatHandler(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "could not read the conversation: "+err.Error())
 		return
 	}
-	response := chatResponse{Items: []chatItem{}}
-	if header, body, ok := bytes.Cut(output, []byte("\n")); ok && bytes.HasPrefix(header, []byte("ANVIL-TRANSCRIPT ")) {
-		fields := strings.SplitN(string(header), " ", 4)
-		if len(fields) == 4 {
-			size, _ := strconv.ParseInt(fields[1], 10, 64)
-			start, _ := strconv.ParseInt(fields[2], 10, 64)
-			response.File = fields[3]
-			response.Reset = response.File != file || start != offset
-			consumed := bytes.LastIndexByte(body, '\n') + 1
-			response.Offset = start + int64(consumed)
-			response.More = response.Offset < size
-			response.Items = parseClaudeTranscript(body[:consumed], target.dir)
-		}
-	} else {
-		response.Reset = file != ""
-	}
+	response := transcriptReadResponse(output, file, offset, target.dir)
 	if report, ok := readAgentReport(agentStatePath(target.session.WorkspacePath, target.kind)); ok {
 		response.State, response.WaitingFor = report.state, report.reason
 		if report.state == "waiting" {
@@ -168,15 +153,58 @@ func (s *Server) agentChatHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, response)
 }
 
+// transcriptReadResponse turns what transcriptReadScript printed into the
+// chat's answer for a read asked from file at offset.
+func transcriptReadResponse(output []byte, file string, offset int64, dir string) chatResponse {
+	response := chatResponse{Items: []chatItem{}}
+	header, body, ok := bytes.Cut(output, []byte("\n"))
+	fields := strings.SplitN(string(header), " ", 4)
+	if !ok || !bytes.HasPrefix(header, []byte("ANVIL-TRANSCRIPT ")) || len(fields) != 4 {
+		response.Reset = file != ""
+		return response
+	}
+	size, _ := strconv.ParseInt(fields[1], 10, 64)
+	start, _ := strconv.ParseInt(fields[2], 10, 64)
+	response.File = fields[3]
+	response.Reset = response.File != file || start != offset
+	consumed := bytes.LastIndexByte(body, '\n') + 1
+	response.Offset = start + int64(consumed)
+	response.More = response.Offset < size
+	if dir == "" {
+		dir = transcriptCwd(body[:consumed])
+	}
+	response.Items = parseClaudeTranscript(body[:consumed], dir)
+	return response
+}
+
+// transcriptCwd is the directory Claude Code ran in, from the first
+// transcript line that names it.
+func transcriptCwd(data []byte) string {
+	for _, raw := range bytes.Split(data, []byte("\n")) {
+		var line struct {
+			Cwd string `json:"cwd"`
+		}
+		if json.Unmarshal(raw, &line) == nil && line.Cwd != "" {
+			return line.Cwd
+		}
+	}
+	return ""
+}
+
 // transcriptReadScript prints "ANVIL-TRANSCRIPT <size> <start> <path>" and the
 // transcript from start on. The transcript is the one Claude Code's hooks
-// recorded, or else the newest one for the directory it runs in. Reading on
-// from offset only happens in the same file and while it has not shrunk.
+// recorded, or else the newest one for the directory it runs in (any
+// directory when dir is empty). Reading on from offset only happens in the
+// same file and while it has not shrunk.
 func transcriptReadScript(recorded, dir, file string, offset int64) string {
+	projects := `"$d"/*.jsonl`
+	if dir == "" {
+		projects = `"${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/*.jsonl`
+	}
 	return `f=` + terminalShellQuote(recorded) + `; ` +
 		`if [ -z "$f" ] || [ ! -f "$f" ]; then ` +
 		`d="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$(printf '%s' ` + terminalShellQuote(dir) + ` | sed 's/[^A-Za-z0-9]/-/g')"; ` +
-		`f=$(ls -t "$d"/*.jsonl 2>/dev/null | head -n 1); fi; ` +
+		`f=$(ls -t ` + projects + ` 2>/dev/null | head -n 1); fi; ` +
 		`[ -n "$f" ] && [ -f "$f" ] || exit 0; ` +
 		`size=$(wc -c <"$f" | tr -d ' '); off=0; ` +
 		`if [ "$f" = ` + terminalShellQuote(file) + ` ] && [ ` + strconv.FormatInt(offset, 10) + ` -le "$size" ]; then off=` + strconv.FormatInt(offset, 10) + `; fi; ` +
