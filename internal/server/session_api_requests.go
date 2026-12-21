@@ -2,11 +2,12 @@ package server
 
 import (
 	"encoding/json"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"anvil/internal/safefs"
 )
 
 const agentAPIRequestsPath = ".anvil/api-requests.json"
@@ -63,19 +64,15 @@ func (s *Server) getSessionAPIRequests(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, ".anvil/api-requests.json must be a regular file")
 		return
 	}
-	file, err := os.Open(path)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "open agent API requests: "+err.Error())
+	if fileInfo.Size() > maxAgentAPIRequestsSize {
+		writeError(w, http.StatusRequestEntityTooLarge, "agent API requests file exceeds 1 MB")
 		return
 	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, maxAgentAPIRequestsSize+1))
+	// The sandbox can replace the file with a link after the checks above, so
+	// it is read without leaving the workspace.
+	data, err := safefs.ReadFile(session.WorkspacePath, path, maxAgentAPIRequestsSize)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "read agent API requests: "+err.Error())
-		return
-	}
-	if len(data) > maxAgentAPIRequestsSize {
-		writeError(w, http.StatusRequestEntityTooLarge, "agent API requests file exceeds 1 MB")
 		return
 	}
 	var manifest agentAPIRequestManifest
