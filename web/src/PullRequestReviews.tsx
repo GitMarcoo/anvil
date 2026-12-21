@@ -151,6 +151,8 @@ export function PullRequestReviews({ repositories, repoName, pageVisible, worksp
     const last = loop.rounds[loop.rounds.length - 1], left = openFindings(loop).length, questions = loop.questions?.length || 0;
     const fixes = loop.rounds.filter((round) => round.fixCommit).length;
     const facts = [
+      // "Needs you" takes the place of the status, so say here what went wrong.
+      loop.needsYou && loop.status !== "approved" && (statusLabels[loop.status] || loop.status),
       loop.status === "running" && `round ${last?.number || 1} of ${loop.maxRounds}`,
       fixes > 0 && `${fixes} fix${fixes === 1 ? "" : "es"} pushed`,
       left > 0 && `${left} open`,
@@ -159,14 +161,12 @@ export function PullRequestReviews({ repositories, repoName, pageVisible, worksp
       // Last, as it is what may be cut off; a repository Anvil has no name for is shown by its address.
       !isEarlier && repoName(loop.repo).replace(/^https?:\/\/[^/]+\/|\.git$/g, ""),
     ].filter(Boolean).join(" · ");
-    return <article key={loop.id} className={`task-card pr-review-card ${isEarlier ? "earlier" : ""}`} role="button" tabIndex={0} title={loop.outcome || undefined}
-      aria-label={`Open the ${isEarlier ? "earlier " : ""}review of #${loop.pullRequest}`}
-      onClick={(event) => { if (!(event.target as HTMLElement).closest("button")) open(loop.id); }}
-      onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); open(loop.id); } }}>
+    // The button covers the card (styles.css), so all of it opens the review.
+    return <article key={loop.id} className={`task-card pr-review-card ${isEarlier ? "earlier" : ""}`} title={loop.outcome || undefined}>
       <span className={`status-dot ${statusDots[loop.status] ?? ""}`} />
       <div className="task-card-copy">
-        {!isEarlier && <strong className="task-title">#{loop.pullRequest} {loop.title || loop.headBranch}</strong>}
-        <small>{facts}</small>
+        {isEarlier ? <small><button type="button" className="pr-review-link" aria-label={`Open the earlier review of #${loop.pullRequest}: ${facts}`} onClick={() => open(loop.id)}>{facts}</button></small>
+          : <><strong className="task-title"><button type="button" className="pr-review-link" onClick={() => open(loop.id)}>#{loop.pullRequest} {loop.title || loop.headBranch}</button></strong><small>{facts}</small></>}
       </div>
       <div className="task-card-actions">
         {more}
