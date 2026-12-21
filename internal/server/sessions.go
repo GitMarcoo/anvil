@@ -57,7 +57,7 @@ func (s *Server) publishSession(w http.ResponseWriter, r *http.Request) {
 			session.PublishBranch = result.Branch
 		}
 		if result.PullRequestURL != "" {
-			session.PullRequestURL = result.PullRequestURL
+			session.addPullRequest(result.PullRequestURL)
 		}
 		if result.Commit != "" {
 			session.LastPublishedCommit = result.Commit
@@ -254,10 +254,20 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 	if !s.requireGitAccess(w, r, req.RepositoryURL) {
 		return
 	}
+	accepted, err := s.newSession(ownerOf(r), req, nil)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, accepted)
+}
+
+// newSession registers a workspace for owner and creates it in the background.
+// prepare, when set, fills in the workspace before it is saved.
+func (s *Server) newSession(owner string, req CreateSessionRequest, prepare func(*Session)) (*Session, error) {
 	id, err := taskpkg.NewID()
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "create session id")
-		return
+		return nil, errors.New("create session id")
 	}
 	// Main sandboxes start with Anvil unless the request says otherwise.
 	autoStart := req.IsMain
@@ -265,11 +275,14 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		autoStart = *req.AutoStart
 	}
 	// Leave the title empty until OpenCode has enough activity to generate a useful one.
-	session := &Session{ID: id, OwnerID: ownerOf(r), Status: "creating", Mode: sessionMode(req.Mode), Agent: req.Agent, Model: req.Model, Template: strings.TrimSpace(req.Template), DebugEnabled: req.DebugEnabled, IsMain: req.IsMain, AutoStart: autoStart, RepositoryURL: req.RepositoryURL, CreatedAt: time.Now().UTC(), Sandbox: sandboxInfo(id, req.PublishPorts)}
+	session := &Session{ID: id, OwnerID: owner, Status: "creating", Mode: sessionMode(req.Mode), Agent: req.Agent, Model: req.Model, Template: strings.TrimSpace(req.Template), DebugEnabled: req.DebugEnabled, IsMain: req.IsMain, AutoStart: autoStart, RepositoryURL: req.RepositoryURL, CreatedAt: time.Now().UTC(), Sandbox: sandboxInfo(id, req.PublishPorts)}
+	if prepare != nil {
+		prepare(session)
+	}
 	accepted := cloneSession(session)
 	s.setSession(session)
 	go s.runSessionCreate(id, req)
-	writeJSON(w, http.StatusAccepted, accepted)
+	return accepted, nil
 }
 
 func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {

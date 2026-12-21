@@ -62,14 +62,24 @@ type ReviewLoop struct {
 	HeadBranch     string `json:"headBranch"`
 	BaseBranch     string `json:"baseBranch"`
 	HeadSHA        string `json:"headSha,omitempty"`
-	Status         string `json:"status"` // running, approved, open-findings, stopped, failed, interrupted
-	Outcome        string `json:"outcome,omitempty"`
+	// FromFork means Anvil cannot push to the head branch.
+	FromFork bool `json:"fromFork,omitempty"`
+	// Closed is set once the pull request is no longer open.
+	Closed  bool   `json:"closed,omitempty"`
+	Status  string `json:"status"` // running, approved, open-findings, stopped, failed, interrupted
+	Outcome string `json:"outcome,omitempty"`
 	// Note explains a difference from the usual review (a fork, unreadable
 	// settings).
 	Note      string        `json:"note,omitempty"`
 	MaxRounds int           `json:"maxRounds"`
 	Rounds    []ReviewRound `json:"rounds"`
 	Questions []string      `json:"questions,omitempty"`
+	// Answers are a person's decisions on an earlier review's questions, and
+	// Remarks what else they said, for the agents of this one.
+	Answers []ReviewAnswer `json:"answers,omitempty"`
+	Remarks string         `json:"remarks,omitempty"`
+	// FollowUp is what a person did with what the review left open.
+	FollowUp *ReviewFollowUp `json:"followUp,omitempty"`
 	// RunningTask is the agent run working now, a review or a fix
 	// (RunningStep), so its session can be followed before the round is in.
 	RunningTask string `json:"runningTask,omitempty"`
@@ -83,7 +93,10 @@ type ReviewLoop struct {
 
 // ReviewRound is one review and, when it found something to fix, one fix.
 type ReviewRound struct {
-	Number     int             `json:"number"`
+	Number int `json:"number"`
+	// Chosen means a person picked the findings from an earlier review, so
+	// there is no review run.
+	Chosen     bool            `json:"chosen,omitempty"`
 	ReviewTask string          `json:"reviewTask,omitempty"`
 	Summary    string          `json:"summary,omitempty"`
 	Findings   []ReviewFinding `json:"findings"`
@@ -240,6 +253,9 @@ func (s *Server) SetReviewStore(ctx context.Context, store ReviewStore) error {
 			loop.Status, loop.Outcome = "interrupted", "Anvil restarted while this review was running. Push again or press Review again to start over."
 			interrupted = append(interrupted, cloneReviewLoop(loop))
 		}
+		if loop.FollowUp != nil && loop.FollowUp.Status == "sending" {
+			loop.FollowUp.Status, loop.FollowUp.Error = "failed", "Anvil restarted before this was sent. Send it again."
+		}
 	}
 	m.mu.Unlock()
 	for _, loop := range interrupted {
@@ -394,16 +410,24 @@ func (s *Server) deleteReviewRepo(w http.ResponseWriter, r *http.Request) {
 func (s *Server) listReviewLoops(w http.ResponseWriter, r *http.Request) {
 	m := s.reviews()
 	m.mu.Lock()
-	loops := []*ReviewLoop{}
+	latest := m.latestLoopsLocked()
+	loops := []reviewListItem{}
 	for _, loop := range m.loops {
 		if s.canSee(r, loop.OwnerID) {
-			loops = append(loops, cloneReviewLoop(loop))
+			item := reviewListItem{ReviewLoop: cloneReviewLoop(loop), Latest: latest[reviewKey(loop.RepoID, loop.PullRequest)] == loop}
+			item.NeedsYou = item.Latest && m.repos[loop.RepoID] != nil && loop.needsYou()
+			loops = append(loops, item)
 		}
 	}
 	m.mu.Unlock()
 	sort.Slice(loops, func(i, j int) bool { return loops[i].CreatedAt.After(loops[j].CreatedAt) })
 	if len(loops) > 100 {
 		loops = loops[:100]
+	}
+	for i := range loops {
+		if loops[i].Latest {
+			loops[i].Agent = s.reviewAgentFor(loops[i].ReviewLoop)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"reviews": loops})
 }
@@ -428,7 +452,7 @@ func (s *Server) startReviewHandler(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "repository not set up for reviews")
 		return
 	}
-	loop, status, err := s.startReviewLoop(r.Context(), repo, req.PullRequest, "")
+	loop, status, err := s.startReviewLoop(r.Context(), repo, req.PullRequest, "", nil)
 	if err != nil {
 		writeError(w, status, err.Error())
 		return
@@ -476,7 +500,7 @@ func (s *Server) reviewWebhook(w http.ResponseWriter, r *http.Request) {
 	// The rest needs the git host; answer the webhook now.
 	go func() {
 		ctx := context.Background()
-		if _, _, err := s.startReviewLoop(ctx, repo, event.Number, event.Action); err != nil {
+		if _, _, err := s.startReviewLoop(ctx, repo, event.Number, event.Action, nil); err != nil {
 			s.logger.Info("review not started", "repo", repo.Repo, "pull_request", event.Number, "reason", err)
 		}
 	}()
@@ -512,8 +536,9 @@ func reviewKey(repoID string, number int64) string {
 
 // startReviewLoop checks the pull request and its settings and starts a
 // loop. action is the webhook's (opened, reopened, synchronized), or "" for
-// a review started by hand, which ignores enabled, on_push and drafts.
-func (s *Server) startReviewLoop(ctx context.Context, repo *ReviewRepo, number int64, action string) (*ReviewLoop, int, error) {
+// a review started by hand, which ignores enabled, on_push and drafts. With
+// chosen it starts by fixing those findings instead of with a review.
+func (s *Server) startReviewLoop(ctx context.Context, repo *ReviewRepo, number int64, action string, chosen *reviewChoice) (*ReviewLoop, int, error) {
 	manual := action == ""
 	host, forgeRepo, err := s.gitHost(ctx, repo.OwnerID, "", repo.Repo)
 	if err != nil {
@@ -536,12 +561,22 @@ func (s *Server) startReviewLoop(ctx context.Context, repo *ReviewRepo, number i
 	if !manual && pull.Draft && !cfg.Drafts {
 		return nil, http.StatusConflict, errors.New("the pull request is a draft")
 	}
+	if chosen != nil && pull.FromFork {
+		return nil, http.StatusConflict, errors.New("the branch is in a fork, which Anvil cannot push fixes to")
+	}
 	id, err := taskpkg.NewID()
 	if err != nil {
 		return nil, http.StatusInternalServerError, err
 	}
 	loop := &ReviewLoop{ID: "review-" + id, RepoID: repo.ID, OwnerID: repo.OwnerID, Repo: repo.Repo, PullRequest: number, PullRequestURL: pull.URL, Title: pull.Title,
-		HeadBranch: pull.HeadBranch, BaseBranch: pull.BaseBranch, HeadSHA: pull.HeadSHA, Status: "running", MaxRounds: cfg.MaxRounds, Rounds: []ReviewRound{}, CreatedAt: time.Now().UTC()}
+		HeadBranch: pull.HeadBranch, BaseBranch: pull.BaseBranch, HeadSHA: pull.HeadSHA, FromFork: pull.FromFork, Status: "running", MaxRounds: cfg.MaxRounds, Rounds: []ReviewRound{}, CreatedAt: time.Now().UTC()}
+	if chosen != nil {
+		// The chosen fixes come on top of the usual rounds.
+		cfg.MaxRounds++
+		loop.MaxRounds = cfg.MaxRounds
+		loop.Answers, loop.Remarks = chosen.Answers, chosen.Remarks
+		loop.Rounds = []ReviewRound{{Number: 1, Chosen: true, Summary: "Picked by a person from the previous review.", Findings: chosen.Findings}}
+	}
 	m := s.reviews()
 	key := reviewKey(repo.ID, number)
 	m.mu.Lock()
@@ -619,8 +654,9 @@ func parseReviewFile(raw string) (reviewFile, error) {
 		if f.ID == "" {
 			f.ID = fmt.Sprintf("finding-%d", i+1)
 		}
-		f.Issue = oneLine(f.Issue, 600)
-		f.Suggestion = oneLine(f.Suggestion, 600)
+		// Kept in full for whoever fixes it; the comment shortens them.
+		f.Issue = oneLine(f.Issue, 4000)
+		f.Suggestion = oneLine(f.Suggestion, 4000)
 	}
 	return file, nil
 }
@@ -647,6 +683,12 @@ func (s *Server) runReviewLoop(loop *ReviewLoop, cfg reviewConfig) {
 		s.postReviewComment(context.Background(), loop)
 	}
 	for round := 1; round <= cfg.MaxRounds; round++ {
+		if round == 1 && len(loop.Rounds) == 1 && loop.Rounds[0].Chosen {
+			if !s.fixReviewRound(loop, cfg, loop.Rounds[0].Findings, finish) {
+				return
+			}
+			continue
+		}
 		current := ReviewRound{Number: round, Findings: []ReviewFinding{}}
 		review, taskID, err := s.runReviewTask(loop, cfg, s.reviewerPrompt(loop, cfg), cfg.Reviewer, false, nil)
 		current.ReviewTask = taskID
@@ -679,25 +721,37 @@ func (s *Server) runReviewLoop(loop *ReviewLoop, cfg reviewConfig) {
 			finish("open-findings", fmt.Sprintf("Stopped after %d rounds, the most this repository allows, with %d finding(s) still to fix.", round, len(toFix)))
 			return
 		}
-		fix, fixTask, err := s.runReviewTask(loop, cfg, s.implementerPrompt(loop, toFix), cfg.Implementer, true, toFix)
-		last := &loop.Rounds[len(loop.Rounds)-1]
-		last.FixTask = fixTask
-		if err != nil {
-			finish("failed", fmt.Sprintf("Fixing round %d's findings did not finish: %s", round, err))
+		if !s.fixReviewRound(loop, cfg, toFix, finish) {
 			return
 		}
-		last.FixSummary, last.Fixed, last.Skipped = oneLine(fix.Summary, 1000), fix.Fixed, fix.Skipped
-		task := s.taskSnapshot(fixTask)
-		if task == nil || task.Result != "published" || task.Commit == "" {
-			s.saveReviewLoop(loop)
-			finish("stopped", fmt.Sprintf("Stopped in round %d: the implementer pushed no changes, so another review would find the same.", round))
-			return
-		}
-		last.FixCommit = task.Commit
-		loop.Pushed = append(loop.Pushed, task.Commit)
-		s.saveReviewLoop(loop)
-		s.postReviewComment(context.Background(), loop)
 	}
+}
+
+// fixReviewRound has the implementer fix findings of the loop's last round. It
+// reports whether there is something new to review, and otherwise finishes the
+// loop.
+func (s *Server) fixReviewRound(loop *ReviewLoop, cfg reviewConfig, toFix []ReviewFinding, finish func(status, outcome string)) bool {
+	last := &loop.Rounds[len(loop.Rounds)-1]
+	round := last.Number
+	fix, fixTask, err := s.runReviewTask(loop, cfg, s.implementerPrompt(loop, toFix), cfg.Implementer, true, toFix)
+	last.FixTask = fixTask
+	if err != nil {
+		finish("failed", fmt.Sprintf("Fixing round %d's findings did not finish: %s", round, err))
+		return false
+	}
+	last.FixSummary, last.Fixed, last.Skipped = oneLine(fix.Summary, 1000), fix.Fixed, fix.Skipped
+	loop.Questions = mergeQuestions(loop.Questions, fix.Questions)
+	task := s.taskSnapshot(fixTask)
+	if task == nil || task.Result != "published" || task.Commit == "" {
+		s.saveReviewLoop(loop)
+		finish("stopped", fmt.Sprintf("Stopped in round %d: the implementer pushed no changes, so another review would find the same.", round))
+		return false
+	}
+	last.FixCommit = task.Commit
+	loop.Pushed = append(loop.Pushed, task.Commit)
+	s.saveReviewLoop(loop)
+	s.postReviewComment(context.Background(), loop)
+	return true
 }
 
 func mergeQuestions(existing, added []string) []string {
@@ -706,7 +760,7 @@ func mergeQuestions(existing, added []string) []string {
 		seen[q] = true
 	}
 	for _, q := range added {
-		q = oneLine(q, 600)
+		q = oneLine(q, 2000)
 		if q != "" && !seen[q] {
 			existing = append(existing, q)
 			seen[q] = true
@@ -801,6 +855,7 @@ func (s *Server) reviewerPrompt(loop *ReviewLoop, cfg reviewConfig) string {
 	if len(cfg.Ignore) > 0 {
 		fmt.Fprintf(&b, "\nDo not review these paths: %s\n", strings.Join(cfg.Ignore, ", "))
 	}
+	writeDecisions(&b, loop.Answers, loop.Remarks)
 	if len(loop.Rounds) > 0 {
 		b.WriteString("\nEarlier rounds of this review, and what the implementer did:\n")
 		for _, round := range loop.Rounds {
@@ -827,16 +882,12 @@ func (s *Server) implementerPrompt(loop *ReviewLoop, toFix []ReviewFinding) stri
 	var b strings.Builder
 	fmt.Fprintf(&b, "A review of pull request #%d %q found problems to fix. The checked-out branch `%s` is the pull request; it targets `%s`. Fix them on this branch; Anvil commits and pushes your changes to the pull request.\n\nFindings:\n", loop.PullRequest, loop.Title, loop.HeadBranch, loop.BaseBranch)
 	for _, f := range toFix {
-		where := f.File
-		if f.Line > 0 {
-			where += ":" + strconv.Itoa(f.Line)
-		}
-		fmt.Fprintf(&b, "- [%s] %s %s: %s", f.ID, f.Severity, where, f.Issue)
-		if f.Suggestion != "" {
-			fmt.Fprintf(&b, " Suggestion: %s", f.Suggestion)
-		}
-		b.WriteString("\n")
+		b.WriteString(findingForAgent(f))
 	}
+	if len(toFix) == 0 {
+		b.WriteString("- none; carry out the decisions below\n")
+	}
+	writeDecisions(&b, loop.Answers, loop.Remarks)
 	b.WriteString("\nMake only the changes these findings need. If a finding is wrong, or fixing it needs a decision a person should make, do not fix it and say why. Run the relevant tests.\n\n")
 	b.WriteString("Then write .git/ANVIL_REVIEW.json in this JSON format:\n{\n  \"summary\": \"what you changed\",\n  \"fixed\": [\"ids of the findings you fixed\"],\n  \"skipped\": [{\"id\": \"finding id\", \"reason\": \"why you did not fix it\"}],\n  \"questions\": [\"decisions a person must make\"]\n}\n")
 	b.WriteString("Also write .git/ANVIL_MERGE_REQUEST.md with a first line \"# Fix review findings: <short summary>\", which becomes the commit message.\n")
@@ -904,11 +955,13 @@ func (s *Server) reviewCommentBody(loop *ReviewLoop) string {
 		for _, f := range round.Findings {
 			b.WriteString("- " + formatFinding(f) + "\n")
 		}
+		separator := "\n"
 		if links := s.reviewTaskLink(loop.ID, round.ReviewTask); links != "" {
 			fmt.Fprintf(&b, "\nReview: %s", links)
+			separator = " · "
 		}
 		if round.FixTask != "" {
-			fmt.Fprintf(&b, " · Fix: %s", s.reviewTaskLink(loop.ID, round.FixTask))
+			fmt.Fprintf(&b, "%sFix: %s", separator, s.reviewTaskLink(loop.ID, round.FixTask))
 			if round.FixCommit != "" {
 				fmt.Fprintf(&b, ", pushed %s", shortSHA(round.FixCommit))
 			}
@@ -926,10 +979,9 @@ func (s *Server) reviewCommentBody(loop *ReviewLoop) string {
 		b.WriteString("\n")
 	}
 	if loop.Status != "running" && len(loop.Rounds) > 0 {
-		last := loop.Rounds[len(loop.Rounds)-1]
-		if len(last.Findings) > 0 {
+		if open := loop.openFindings(); len(open) > 0 {
 			b.WriteString("### Still open\n\n")
-			for _, f := range last.Findings {
+			for _, f := range open {
 				b.WriteString("- " + formatFinding(f) + "\n")
 			}
 			b.WriteString("\n")
@@ -938,7 +990,7 @@ func (s *Server) reviewCommentBody(loop *ReviewLoop) string {
 	if len(loop.Questions) > 0 {
 		b.WriteString("### Needs a person\n\n")
 		for _, q := range loop.Questions {
-			b.WriteString("- " + q + "\n")
+			b.WriteString("- " + oneLine(q, 600) + "\n")
 		}
 		b.WriteString("\n")
 	}
@@ -958,9 +1010,9 @@ func formatFinding(f ReviewFinding) string {
 	if where != "" {
 		text += " `" + strings.ReplaceAll(where, "`", "'") + "`"
 	}
-	text += ": " + f.Issue
+	text += ": " + oneLine(f.Issue, 600)
 	if f.Suggestion != "" {
-		text += " _Suggestion: " + f.Suggestion + "_"
+		text += " _Suggestion: " + oneLine(f.Suggestion, 600) + "_"
 	}
 	return text
 }

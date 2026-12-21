@@ -22,6 +22,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /schedules/{id}/run", s.runScheduleNow)
 	mux.HandleFunc("GET /pr-reviews", s.listReviewLoops)
 	mux.HandleFunc("POST /pr-reviews", s.startReviewHandler)
+	mux.HandleFunc("GET /pr-reviews/needs-you", s.countReviewsNeedingYou)
+	mux.HandleFunc("POST /pr-reviews/{id}/follow-up", s.reviewFollowUpHandler)
 	mux.HandleFunc("GET /pr-reviews/repos", s.listReviewRepos)
 	mux.HandleFunc("POST /pr-reviews/repos", s.addReviewRepo)
 	mux.HandleFunc("DELETE /pr-reviews/repos/{id}", s.deleteReviewRepo)

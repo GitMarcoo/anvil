@@ -1,20 +1,26 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { ReviewFollowUp, type FollowUpRequest } from "./ReviewFollowUp";
 import { RunConversation } from "./RunConversation";
 import { SmithingMark } from "./SmithingMark";
 
 // PullRequestReview is one review loop's page: each round's review and fix,
 // every finding with what became of it, and the agents' sessions, which open
-// beside the page (?view=tasks&review=<id>&run=<task id>).
+// beside the page (?view=reviews&review=<id>&run=<task id>).
 
 export type ReviewFinding = { id: string; file?: string; line?: number; severity: string; issue: string; suggestion?: string };
 export type ReviewRound = {
-  number: number; reviewTask?: string; summary?: string; findings: ReviewFinding[];
+  // chosen: a person picked the findings from an earlier review.
+  number: number; chosen?: boolean; reviewTask?: string; summary?: string; findings: ReviewFinding[];
   fixTask?: string; fixCommit?: string; fixSummary?: string; fixed?: string[]; skipped?: { id: string; reason: string }[];
 };
 export type ReviewLoop = {
   id: string; repoId: string; repo: string; pullRequest: number; pullRequestUrl: string; title?: string; headBranch: string; baseBranch?: string; headSha?: string;
   status: string; outcome?: string; note?: string; maxRounds: number; rounds: ReviewRound[]; questions?: string[]; createdAt: string; updatedAt: string;
-  runningTask?: string; runningStep?: "review" | "fix";
+  runningTask?: string; runningStep?: "review" | "fix"; fromFork?: boolean; closed?: boolean;
+  followUp?: { action: string; status: "sending" | "sent" | "fixing" | "done" | "failed"; error?: string; session?: string; thread?: string; created?: boolean; review?: string; at: string };
+  // latest is the pull request's newest review, needsYou one that left
+  // something nobody dealt with, and agent who made the pull request.
+  latest?: boolean; needsYou?: boolean; agent?: { session: string; thread?: string; status: string };
 };
 
 export const statusLabels: Record<string, string> = {
@@ -37,6 +43,12 @@ function duration(from?: string, to?: string) {
   return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
 }
 
+// openFindings are the last round's findings that were not fixed.
+export function openFindings(loop: ReviewLoop) {
+  const last = loop.rounds[loop.rounds.length - 1];
+  return last && loop.status !== "running" ? last.findings.filter((finding) => !last.fixed?.includes(finding.id)) : [];
+}
+
 function findingState(round: ReviewRound, finding: ReviewFinding, isLast: boolean, running: boolean) {
   if (round.fixed?.includes(finding.id)) return { kind: "fixed", label: "Fixed" };
   const skip = round.skipped?.find((item) => item.id === finding.id);
@@ -45,15 +57,22 @@ function findingState(round: ReviewRound, finding: ReviewFinding, isLast: boolea
   return { kind: isLast ? "open" : "listed", label: isLast ? "Open" : "Listed" };
 }
 
-export function PullRequestReview({ loop, repoName, run, onRun, onBack }: {
+export function PullRequestReview({ loop, repoName, run, onRun, onBack, onReviewAgain, ...followUp }: {
   loop: ReviewLoop; repoName: (url?: string) => string; run: string; onRun: (task: string) => void; onBack: () => void;
+  // onReviewAgain is unset when the repository no longer gets reviews.
+  onReviewAgain?: () => Promise<void>;
+  workspaceName: (id: string) => string | undefined; onFollowUp: (request: FollowUpRequest) => Promise<void>;
+  onOpenWorkspace: (id: string, thread?: string) => void; onOpenReview: (id: string) => void;
 }) {
   const running = loop.status === "running";
+  const left = openFindings(loop);
+  const [againBusy, setAgainBusy] = useState(false);
+  const [againError, setAgainError] = useState("");
   const last = loop.rounds[loop.rounds.length - 1];
   const found = loop.rounds.reduce((sum, round) => sum + round.findings.length, 0);
   const fixed = loop.rounds.reduce((sum, round) => sum + (round.fixed?.length || 0), 0);
   const pushed = loop.rounds.filter((round) => round.fixCommit).length;
-  const open = !running && last ? last.findings.length : 0;
+  const open = left.length;
   // The agent working now: a review opens the next round, a fix belongs to
   // the last one.
   const liveTask = running ? loop.runningTask : undefined;
@@ -99,6 +118,11 @@ export function PullRequestReview({ loop, repoName, run, onRun, onBack }: {
         {loop.note && <p className="prr-note">{loop.note}</p>}
         <div className="prr-hero-actions">
           <a className="prr-link" href={loop.pullRequestUrl} target="_blank" rel="noreferrer">Open pull request ↗</a>
+          {!running && loop.latest && !loop.closed && onReviewAgain && <button type="button" className="prr-again" disabled={againBusy} onClick={async () => {
+            setAgainBusy(true); setAgainError("");
+            try { await onReviewAgain(); } catch (err) { setAgainError(err instanceof Error ? err.message : String(err)); } finally { setAgainBusy(false); }
+          }}>{againBusy ? "Starting…" : "Review again"}</button>}
+          {againError && <span className="prr-again-error" role="alert">{againError}</span>}
         </div>
       </header>
 
@@ -111,11 +135,8 @@ export function PullRequestReview({ loop, repoName, run, onRun, onBack }: {
         <div><strong>{duration(loop.createdAt, running ? new Date().toISOString() : loop.updatedAt) || "–"}</strong><span>{running ? "so far" : "took"}</span></div>
       </div>
 
-      {!!loop.questions?.length && <section className="prr-questions">
-        <h3><span aria-hidden="true">?</span> Needs a person</h3>
-        <p>Decisions the agents left to you. Nothing waits on them: decide, then change the branch or merge as you see fit.</p>
-        <ul>{loop.questions.map((question) => <li key={question}>{question}</li>)}</ul>
-      </section>}
+      {!running && (left.length > 0 || !!loop.questions?.length || !!loop.followUp) && <ReviewFollowUp key={loop.id} loop={loop} findings={left} {...followUp} />}
+      {running && !!loop.questions?.length && <section className="prr-left"><h3>Questions so far</h3><ul className="prr-left-plain">{loop.questions.map((question) => <li key={question}>{question}</li>)}</ul></section>}
 
       <ol className="prr-timeline">
         {loop.rounds.map((round, index) => {
@@ -129,7 +150,7 @@ export function PullRequestReview({ loop, repoName, run, onRun, onBack }: {
               <span className="prr-node">{round.number}</span>
               <div className="prr-step">
                 <div className="prr-step-head">
-                  <strong>Round {round.number} · Review</strong>
+                  <strong>Round {round.number} · {round.chosen ? "Picked by you" : "Review"}</strong>
                   <span className={`prr-verdict ${round.findings.length ? "warn" : "ok"}`}>{round.findings.length ? `${round.findings.length} finding${round.findings.length === 1 ? "" : "s"}` : "No findings"}</span>
                   {sessionButton(round.reviewTask, "Reviewer session")}
                 </div>
