@@ -64,11 +64,12 @@ func TestMemberTasksNeverUseTheServersForgejoToken(t *testing.T) {
 		return nil
 	}
 
-	// A GitHub connection lets the member clone, but gives them no Forgejo
-	// token: the server's must not stand in for it, at any URL they name.
-	github := &Connection{ID: "c1", OwnerID: "m1", Kind: ConnectionGit, Provider: "github", BaseURL: "https://github.test", SecretSealed: "member-github"}
-	srv := memberServer(t, executor, nil, github)
-	req := CreateTaskRequest{RepositoryURL: "https://github.test/o/r.git", Task: "x", CreatePR: true, ForgejoURL: "https://attacker.test"}
+	// A connection to a host Anvil can't open pull requests on lets the
+	// member clone, but gives no API token: the server's must not stand in
+	// for it, at any URL they name.
+	other := &Connection{ID: "c1", OwnerID: "m1", Kind: ConnectionGit, Provider: "bitbucket", BaseURL: "https://bitbucket.test", SecretSealed: "member-other"}
+	srv := memberServer(t, executor, nil, other)
+	req := CreateTaskRequest{RepositoryURL: "https://bitbucket.test/o/r.git", Task: "x", CreatePR: true, ForgejoURL: "https://attacker.test"}
 	if _, status, err := srv.submitTaskFor(req, "", "m1"); status != http.StatusForbidden || err == nil {
 		t.Fatalf("member task with the server's token = %d, %v; want 403", status, err)
 	}
@@ -78,20 +79,23 @@ func TestMemberTasksNeverUseTheServersForgejoToken(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 	}
 
-	// Their own Forgejo connection is used instead of the URL they named.
-	forgejo := &Connection{ID: "c2", OwnerID: "m1", Kind: ConnectionGit, Provider: "forgejo", BaseURL: "https://forgejo.member.test", SecretSealed: "member-forgejo"}
-	srv = memberServer(t, executor, nil, forgejo)
-	req.RepositoryURL = "https://forgejo.member.test/o/r.git"
-	if _, status, err := srv.submitTaskFor(req, "", "m1"); err != nil {
-		t.Fatalf("member task with own forgejo = %d, %v", status, err)
-	}
-	select {
-	case cfg := <-ran:
-		if cfg.ForgejoURL != "https://forgejo.member.test" || cfg.ForgejoToken != "member-forgejo" {
-			t.Fatalf("task forgejo = %q %q, want the member's own", cfg.ForgejoURL, cfg.ForgejoToken)
+	// Their own Forgejo, GitLab or GitHub connection is used instead of the
+	// URL they named.
+	for _, provider := range []string{"forgejo", "gitlab", "github"} {
+		own := &Connection{ID: "c2", OwnerID: "m1", Kind: ConnectionGit, Provider: provider, BaseURL: "https://" + provider + ".member.test", SecretSealed: "member-" + provider}
+		srv = memberServer(t, executor, nil, own)
+		req.RepositoryURL = "https://" + provider + ".member.test/o/r.git"
+		if _, status, err := srv.submitTaskFor(req, "", "m1"); err != nil {
+			t.Fatalf("member task with own %s = %d, %v", provider, status, err)
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("the run never started")
+		select {
+		case cfg := <-ran:
+			if cfg.ForgejoURL != own.BaseURL || cfg.ForgejoToken != "member-"+provider || cfg.ForgeProvider != provider {
+				t.Fatalf("task git host = %q %q %q, want the member's own %s", cfg.ForgeProvider, cfg.ForgejoURL, cfg.ForgejoToken, provider)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("the run never started")
+		}
 	}
 }
 
@@ -103,9 +107,9 @@ func TestMemberSessionPublishNeverUsesTheServersForgejoToken(t *testing.T) {
 		published <- req
 		return PublishSessionResponse{}, nil
 	}
-	github := &Connection{ID: "c1", OwnerID: "m1", Kind: ConnectionGit, Provider: "github", BaseURL: "https://github.test", SecretSealed: "member-github"}
-	srv := memberServer(t, nil, publisher, github)
-	srv.setSession(&Session{ID: "s1", OwnerID: "m1", Status: "running", WorkspacePath: t.TempDir(), RepositoryURL: "https://github.test/o/r.git"})
+	other := &Connection{ID: "c1", OwnerID: "m1", Kind: ConnectionGit, Provider: "bitbucket", BaseURL: "https://bitbucket.test", SecretSealed: "member-other"}
+	srv := memberServer(t, nil, publisher, other)
+	srv.setSession(&Session{ID: "s1", OwnerID: "m1", Status: "running", WorkspacePath: t.TempDir(), RepositoryURL: "https://bitbucket.test/o/r.git"})
 
 	publish := func(body string) int {
 		req := httptest.NewRequest(http.MethodPost, "/sessions/s1/publish", strings.NewReader(body))
@@ -127,6 +131,17 @@ func TestMemberSessionPublishNeverUsesTheServersForgejoToken(t *testing.T) {
 		t.Fatalf("publish without a pull request = %d, want 200", code)
 	}
 	<-published
+
+	// With their own GitLab connection, the pull request uses it.
+	gitlab := &Connection{ID: "c2", OwnerID: "m1", Kind: ConnectionGit, Provider: "gitlab", BaseURL: "https://gitlab.member.test", SecretSealed: "member-gitlab"}
+	srv = memberServer(t, nil, publisher, gitlab)
+	srv.setSession(&Session{ID: "s1", OwnerID: "m1", Status: "running", WorkspacePath: t.TempDir(), RepositoryURL: "https://gitlab.member.test/g/r.git"})
+	if code := publish(`{"createPR":true,"forgejoURL":"https://attacker.test"}`); code != http.StatusOK {
+		t.Fatalf("publish with own GitLab = %d, want 200", code)
+	}
+	if req := <-published; req.ForgeProvider != "gitlab" || req.ForgejoURL != "https://gitlab.member.test" || req.ForgejoToken != "member-gitlab" {
+		t.Fatalf("published with %q %q %q, want the member's GitLab", req.ForgeProvider, req.ForgejoURL, req.ForgejoToken)
+	}
 }
 
 func TestMemberGitNeverFallsBackToTheServersAccess(t *testing.T) {

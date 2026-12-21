@@ -97,34 +97,18 @@ func handleRepositoryChanges(ctx context.Context, cfg config.RunConfig, gitClien
 	return result, nil
 }
 
-// reviewersOtherThan drops the pull request's author: Forgejo refuses to make
-// the poster a reviewer, which would fail the whole publish.
-func reviewersOtherThan(reviewers []string, author string) []string {
-	kept := make([]string, 0, len(reviewers))
-	for _, reviewer := range reviewers {
-		if !strings.EqualFold(strings.TrimSpace(reviewer), author) {
-			kept = append(kept, reviewer)
-		}
-	}
-	return kept
-}
-
 func noMeaningfulChanges(summary gitpkg.ChangeSummary) bool {
 	return summary.ChangedFileCount() == 0 && strings.TrimSpace(summary.DiffStat) == ""
 }
 
 func createPullRequest(ctx context.Context, cfg config.RunConfig, t taskpkg.Task, sha string, results []validation.Result, summary gitpkg.ChangeSummary, agent agentSummary) (forge.PullRequest, error) {
-	repo, err := forge.ParseRepositoryURL(t.RepositoryURL)
+	host, err := forge.NewHost(cfg.ForgeProvider, cfg.ForgejoURL, cfg.ForgejoToken, nil)
 	if err != nil {
 		return forge.PullRequest{}, err
 	}
-	client, err := forge.NewForgejo(cfg.ForgejoURL, cfg.ForgejoToken, nil)
+	repo, err := forge.RepositoryAt(cfg.ForgejoURL, t.RepositoryURL)
 	if err != nil {
 		return forge.PullRequest{}, err
-	}
-	user, err := client.AuthenticatedUser(ctx)
-	if err != nil {
-		return forge.PullRequest{}, fmt.Errorf("get pull request assignee: %w", err)
 	}
 	title, body := pullRequestTitle(t.Description), pullRequestBody(t, sha, summary, results)
 	if agent.Title != "" {
@@ -133,19 +117,11 @@ func createPullRequest(ctx context.Context, cfg config.RunConfig, t taskpkg.Task
 	if agent.Body != "" {
 		body = agentPullRequestBody(t, sha, summary, results, agent)
 	}
-	pr, err := client.CreatePullRequest(ctx, forge.CreatePullRequestRequest{
+	return host.OpenPullRequest(ctx, forge.CreatePullRequestRequest{
 		Repository: repo,
 		Title:      title,
 		Body:       body,
 		HeadBranch: t.WorkingBranch,
 		BaseBranch: t.BaseBranch,
-		Assignees:  []string{user.Username},
-	})
-	if err != nil {
-		return forge.PullRequest{}, err
-	}
-	if err := client.RequestReviewers(ctx, forge.RequestReviewersRequest{Repository: repo, PRIndex: pr.Index, Reviewers: reviewersOtherThan(cfg.PRReviewers, user.Username)}); err != nil {
-		return forge.PullRequest{}, err
-	}
-	return pr, nil
+	}, cfg.PRReviewers)
 }

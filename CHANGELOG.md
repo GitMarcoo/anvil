@@ -16,6 +16,11 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
   branch and the reviewer looks again, for at most `max_rounds` rounds. Anvil
   keeps one comment on the pull request with each round, what is still open and
   what needs a person. Settings are in `.anvil/review.yml` on the base branch.
+- **GitLab and GitHub for pull requests.** Pull request reviews, pull requests
+  opened by tasks, schedules and workspaces, schedule follow-ups, pull request
+  states in the Studio, and the agents' `anvil` tools (merge requests, comments,
+  issues, merging) now work with GitLab and GitHub connections as well as
+  Forgejo and Gitea. GitLab tokens need the `api` scope for this.
 
 - **Slash command suggestions in the Claude Code chat.** Typing `/` lists the
   commands with what they do: Claude Code's built-in ones and the project's and

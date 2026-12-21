@@ -99,8 +99,8 @@ func (s *Server) submitTaskFor(req CreateTaskRequest, scheduleID string, ownerID
 	if ownerID != "" && strings.TrimSpace(req.ForgejoToken) == "" {
 		// Tasks use their owner's git host connection, for cloning and for
 		// opening the pull request. Members never use the server's token.
-		if forgejoURL, token, ok := s.ownForgejo(context.Background(), ownerID, "", cfg.RepositoryURL); ok {
-			cfg.ForgejoURL, cfg.ForgejoToken = forgejoURL, token
+		if access, ok := s.ownGitHost(context.Background(), ownerID, "", cfg.RepositoryURL); ok {
+			cfg.ForgeProvider, cfg.ForgejoURL, cfg.ForgejoToken = access.Provider, access.BaseURL, access.Token
 		} else if cfg.CreatePR && s.mustUseOwnGit(context.Background(), ownerID) {
 			return nil, http.StatusForbidden, errNoOwnForgejo
 		}

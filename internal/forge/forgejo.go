@@ -187,7 +187,7 @@ func (c *ForgejoClient) do(req *http.Request, operation string) ([]byte, error) 
 	defer resp.Body.Close()
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("%s: status %d: %s", operation, resp.StatusCode, strings.TrimSpace(string(respBody)))
+		return nil, &HTTPError{Operation: operation, Status: resp.StatusCode, Body: strings.TrimSpace(string(respBody))}
 	}
 	return respBody, nil
 }
