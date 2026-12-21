@@ -35,6 +35,19 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
 - **Dialogs Claude Code shows before it starts appear in the app.** A settings
   warning, the folder trust question and the like now show the agent as
   "Waiting to start", and the chat shows the dialog's choices to answer.
+- **The Claude Code chat works in sandboxes without tmux.** Messages and
+  answers go through the agent's own terminal, so Enter no longer silently
+  fails there, and prompts are read from its output. A message that could not
+  be sent now says so until you dismiss it, instead of the error vanishing at
+  the next refresh.
+- **Questions Claude asks show their choices in the chat.** AskUserQuestion's
+  options come from the conversation itself, with their descriptions, as
+  buttons to click.
+
+### Changed
+
+- **Messages written while Claude works are queued**, as in Claude Code: they
+  go together when it is done. Ctrl+Enter or "Send now" sends one at once.
 
 ## v0.5.0
 

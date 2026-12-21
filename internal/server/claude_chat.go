@@ -50,6 +50,45 @@ type chatItem struct {
 	ToolUseID string `json:"toolUseId,omitempty"`
 	IsError   bool   `json:"isError,omitempty"`
 	Time      string `json:"time,omitempty"`
+	// Questions are what an AskUserQuestion call asks, so the chat can offer
+	// the choices without reading them off the screen.
+	Questions []chatQuestion `json:"questions,omitempty"`
+}
+
+type chatQuestion struct {
+	Question    string               `json:"question"`
+	Header      string               `json:"header,omitempty"`
+	MultiSelect bool                 `json:"multiSelect,omitempty"`
+	Options     []chatQuestionOption `json:"options"`
+}
+
+type chatQuestionOption struct {
+	Label       string `json:"label"`
+	Description string `json:"description,omitempty"`
+}
+
+// askedQuestions reads the questions of an AskUserQuestion call. Claude Code
+// numbers the options from 1 in this order.
+func askedQuestions(raw json.RawMessage) []chatQuestion {
+	var input struct {
+		Questions []chatQuestion `json:"questions"`
+	}
+	if json.Unmarshal(raw, &input) != nil {
+		return nil
+	}
+	var questions []chatQuestion
+	for _, question := range input.Questions {
+		if strings.TrimSpace(question.Question) == "" || len(question.Options) == 0 || len(question.Options) > 8 {
+			continue
+		}
+		question.Question = truncateChat(question.Question, chatTextLimit)
+		for i := range question.Options {
+			question.Options[i].Label = truncateChat(question.Options[i].Label, 200)
+			question.Options[i].Description = truncateChat(question.Options[i].Description, 500)
+		}
+		questions = append(questions, question)
+	}
+	return questions
 }
 
 type chatOption struct {
@@ -168,9 +207,15 @@ func (s *Server) agentChatHandler(w http.ResponseWriter, r *http.Request) {
 		response.State, response.WaitingFor = report.state, report.reason
 		if report.state == "waiting" {
 			screen, err := s.codexRunner()(ctx, "exec", sandboxNameFor(target.session), "--", "sh", "-c", "tmux -L anvil capture-pane -p -J -t "+terminalShellQuote(target.kind)+" 2>/dev/null; true")
-			if err == nil {
-				response.Screen, response.Options = promptFromScreen(string(screen))
+			text := string(screen)
+			if err != nil || strings.TrimSpace(stripSBXTerminalNoise(text)) == "" {
+				// No tmux in the sandbox: read the end of the agent's output instead.
+				text = ""
+				if process := s.chatProcess(target); process != nil {
+					text = process.recentScreen()
+				}
 			}
+			response.Screen, response.Options = promptFromScreen(text)
 		}
 	}
 	writeJSON(w, http.StatusOK, response)
@@ -294,7 +339,11 @@ func parseClaudeTranscript(data []byte, dir string) []chatItem {
 				}
 			case "tool_use":
 				summary, detail := describeToolUse(block.Name, block.Input, dir)
-				add(index, chatItem{Role: "tool", Tool: block.Name, Summary: summary, Detail: detail, ToolUseID: block.ID})
+				item := chatItem{Role: "tool", Tool: block.Name, Summary: summary, Detail: detail, ToolUseID: block.ID}
+				if block.Name == "AskUserQuestion" {
+					item.Questions = askedQuestions(block.Input)
+				}
+				add(index, item)
 			case "tool_result":
 				add(index, chatItem{Role: "result", ToolUseID: block.ToolUseID, Text: truncateChat(toolResultText(block.Content), chatDetailLimit), IsError: block.IsError})
 			}
@@ -535,30 +584,44 @@ func (s *Server) agentInputHandler(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, message)
 		return
 	}
+	if req.Key != "" {
+		if _, ok := chatKeys[req.Key]; !ok {
+			writeError(w, http.StatusBadRequest, "unknown key")
+			return
+		}
+	} else if strings.TrimSpace(req.Text) == "" {
+		writeError(w, http.StatusBadRequest, "nothing to send")
+		return
+	} else if len(req.Text) > chatInputLimit {
+		writeError(w, http.StatusRequestEntityTooLarge, "the message is too long")
+		return
+	}
+	// The terminal Anvil started the agent in takes input at once, with or
+	// without tmux in the sandbox; sbx exec is slower and needs tmux.
+	if process := s.chatProcess(target); process != nil && !process.hasExited() {
+		if err := typeIntoTerminal(process, req.Text, req.Key); err != nil {
+			writeError(w, http.StatusBadGateway, "could not reach the agent: "+err.Error())
+			return
+		}
+		if req.Key != "" {
+			s.noteChatKey(target, req.Key)
+		}
+		s.touchSession(target.session.ID)
+		writeJSON(w, http.StatusOK, map[string]string{"status": "sent"})
+		return
+	}
 	tmux := "tmux -L anvil "
 	pane := terminalShellQuote(target.kind)
 	var script string
 	switch {
 	case req.Key != "":
-		key, ok := chatKeys[req.Key]
-		if !ok {
-			writeError(w, http.StatusBadRequest, "unknown key")
-			return
-		}
-		script = tmux + "send-keys -t " + pane + " " + key
-	case strings.TrimSpace(req.Text) != "":
-		if len(req.Text) > chatInputLimit {
-			writeError(w, http.StatusRequestEntityTooLarge, "the message is too long")
-			return
-		}
+		script = tmux + "send-keys -t " + pane + " " + chatKeys[req.Key]
+	default:
 		// A bracketed paste keeps line breaks in the message instead of sending
 		// each line on its own; Enter then sends it.
 		encoded := base64.StdEncoding.EncodeToString([]byte(strings.TrimRight(req.Text, "\n")))
 		script = "printf '%s' " + terminalShellQuote(encoded) + " | base64 -d | " + tmux + "load-buffer -b anvil-chat - && " +
 			tmux + "paste-buffer -p -d -b anvil-chat -t " + pane + " && sleep 0.3 && " + tmux + "send-keys -t " + pane + " Enter"
-	default:
-		writeError(w, http.StatusBadRequest, "nothing to send")
-		return
 	}
 	script = tmux + "has-session -t " + pane + " 2>/dev/null || { echo ANVIL-NO-AGENT; exit 0; }; " + script
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
@@ -577,6 +640,34 @@ func (s *Server) agentInputHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	s.touchSession(target.session.ID)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "sent"})
+}
+
+// chatKeyBytes are what the chat's keys send when typed into the terminal.
+var chatKeyBytes = map[string]string{"escape": "\x1b", "enter": "\r", "shift-tab": "\x1b[Z", "up": "\x1b[A", "down": "\x1b[B"}
+
+// chatPasteDelay is the pause between pasting a message and pressing Enter, so
+// the agent takes the paste as text before the Enter that sends it.
+var chatPasteDelay = 300 * time.Millisecond
+
+// typeIntoTerminal sends a key, or a message as a bracketed paste and then
+// Enter, through the terminal the agent runs in.
+func typeIntoTerminal(process *terminalProcess, text, key string) error {
+	if key != "" {
+		data, ok := chatKeyBytes[key]
+		if !ok {
+			data = key
+		}
+		_, err := io.WriteString(process.pty, data)
+		return err
+	}
+	// The message must not end the paste early.
+	text = strings.ReplaceAll(strings.TrimRight(text, "\n"), "\x1b[201~", "")
+	if _, err := io.WriteString(process.pty, "\x1b[200~"+text+"\x1b[201~"); err != nil {
+		return err
+	}
+	time.Sleep(chatPasteDelay)
+	_, err := io.WriteString(process.pty, "\r")
+	return err
 }
 
 // noteChatKey tells the agent's terminal that a prompt was answered from the

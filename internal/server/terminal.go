@@ -569,6 +569,34 @@ func (p *terminalProcess) finish(message string) {
 	close(p.done)
 }
 
+// cursorLinePattern moves the cursor to another line.
+var cursorLinePattern = regexp.MustCompile(`\x1b\[[0-9;]*[ABEFHf]`)
+
+// recentScreen approximates the bottom of the screen from the latest output,
+// for a sandbox without tmux to ask: escape sequences are dropped and a line
+// keeps what was written after its last carriage return. Full-screen redraws
+// repeat earlier frames above the last one, which promptFromScreen's last 24
+// lines leave out.
+func (p *terminalProcess) recentScreen() string {
+	p.mu.Lock()
+	tail := p.scrollback
+	if len(tail) > 16*1024 {
+		tail = tail[len(tail)-16*1024:]
+	}
+	text := string(tail)
+	p.mu.Unlock()
+	// Moving the cursor to another line starts a new one.
+	text = cursorLinePattern.ReplaceAllString(text, "\n")
+	text = stripANSI(strings.ReplaceAll(text, "\r\n", "\n"))
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		if cut := strings.LastIndexByte(line, '\r'); cut >= 0 {
+			lines[i] = line[cut+1:]
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 func (p *terminalProcess) hasExited() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
