@@ -154,6 +154,8 @@ type reviewConfig struct {
 	// FixBy is author (the agent that made the pull request, with the
 	// implementer as its stand-in) or implementer.
 	FixBy       string          `yaml:"fix_by"`
+	// note tells about a setting Anvil doesn't know, for the review's page.
+	note string
 	Drafts      bool            `yaml:"drafts"`
 	Reviewer    reviewAgentSpec `yaml:"reviewer"`
 	Implementer reviewAgentSpec `yaml:"implementer"`
@@ -193,7 +195,13 @@ func parseReviewConfig(data []byte) (reviewConfig, error) {
 		cfg.MaxRounds = 3
 	}
 	cfg.MaxRounds = min(cfg.MaxRounds, reviewMaxRoundsLimit)
-	if cfg.FixBy != "implementer" {
+	switch fixBy := strings.ToLower(strings.TrimSpace(cfg.FixBy)); fixBy {
+	case "author", "implementer":
+		cfg.FixBy = fixBy
+	default:
+		if fixBy != "" {
+			cfg.note = fmt.Sprintf("%s: fix_by is %q, but must be author or implementer; using author.", reviewConfigPath, oneLine(cfg.FixBy, 40))
+		}
 		cfg.FixBy = "author"
 	}
 	for _, spec := range []*reviewAgentSpec{&cfg.Reviewer, &cfg.Implementer} {
@@ -618,6 +626,7 @@ func (s *Server) startReviewLoop(ctx context.Context, repo *ReviewRepo, number i
 	}
 	m.running[key] = loop.ID
 	m.mu.Unlock()
+	loop.Note = cfg.note
 	if cfgErr != nil {
 		loop.Note = "Could not read " + reviewConfigPath + " (" + cfgErr.Error() + "); using the defaults."
 	}

@@ -104,6 +104,9 @@ func TestReviewGoesBackAndForthWithTheAuthor(t *testing.T) {
 	if len(*runs) != 2 || (*runs)[1].CreatePR {
 		t.Fatalf("want two reviews and no fixer: %d runs", len(*runs))
 	}
+	if message := messages()[0]; strings.Index(message, "These are smaller") < strings.Index(message, "[bug]") || strings.Index(message, "These are smaller") > strings.Index(message, "[taste]") {
+		t.Fatalf("only what the settings say must be fixed: %s", message)
+	}
 	if message := messages()[0]; !strings.Contains(message, "[taste]") || !strings.Contains(message, "[q2] Which colour?") {
 		t.Fatalf("the author should get everything: %s", message)
 	}
@@ -120,12 +123,14 @@ func TestReviewGoesBackAndForthWithTheAuthor(t *testing.T) {
 }
 
 func TestReviewerJudgesTheAuthorsReasons(t *testing.T) {
-	fake := &fakeForgejo{comments: map[int64]string{}, config: "max_rounds: 2\n"}
+	fake := &fakeForgejo{comments: map[int64]string{}, config: "max_rounds: 5\nfix_by: ' Author'\n"}
 	s, runs := reviewTestServer(t, fake, []string{`{"findings":[{"id":"bug","severity":"major","issue":"broken"}]}`}, true)
-	reviewAuthorIn(t, s, fake, func() string { return `{"skipped":[{"id":"bug","reason":"it can't happen"}]}` })
+	dispute := func() string { return `{"skipped":[{"id":"bug","reason":"it can't happen"}]}` }
+	reviewAuthorIn(t, s, fake, dispute, dispute)
 	webhook(t, s, "opened", "head1")
 	loop := waitForLoop(t, s, func(l *ReviewLoop) bool { return l.Status != "running" })
-	if loop.Status != "open-findings" || len(*runs) != 2 || !strings.Contains((*runs)[1].Task, "it can't happen") {
+	// Two reviewers saw the same thing; a third on the same commit adds nothing.
+	if loop.Status != "open-findings" || len(*runs) != 2 || loop.Note != "" || !strings.Contains((*runs)[1].Task, "it can't happen") {
 		t.Fatalf("a disagreement ends with the person: %+v, %d runs", loop, len(*runs))
 	}
 	if waitIdle(t, s); needingYou(t, s) != 1 {
@@ -196,5 +201,20 @@ func TestReviewStopsWhenThePullRequestIsMerged(t *testing.T) {
 	loop := waitForLoop(t, s, func(l *ReviewLoop) bool { return l.Status != "running" })
 	if loop.Status != "stopped" || len(*runs) != 1 {
 		t.Fatalf("loop = %+v, %d runs", loop, len(*runs))
+	}
+}
+
+func TestFixBySetting(t *testing.T) {
+	for value, want := range map[string]struct {
+		fixBy string
+		note  bool
+	}{"": {"author", false}, "fix_by: Implementer": {"implementer", false}, "fix_by: implementor\nenabled: false": {"author", true}} {
+		cfg, err := parseReviewConfig([]byte(value))
+		if err != nil || cfg.FixBy != want.fixBy || (cfg.note != "") != want.note {
+			t.Errorf("%q = %+v, %v", value, cfg, err)
+		}
+		if want.note && cfg.enabled() {
+			t.Error("a typo in fix_by should not drop the other settings")
+		}
 	}
 }

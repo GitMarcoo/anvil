@@ -144,7 +144,7 @@ func (s *Server) askReviewAuthor(loop *ReviewLoop, cfg reviewConfig, questions [
 		return authorReview
 	}
 	// Nothing was pushed, so what it says it fixed is still open.
-	disputed, ignored := 0, 0
+	disputed, again, ignored := 0, 0, 0
 	for _, finding := range last.Findings {
 		skipped := slices.ContainsFunc(last.Skipped, func(skip ReviewSkip) bool { return skip.ID == finding.ID })
 		switch {
@@ -154,6 +154,9 @@ func (s *Server) askReviewAuthor(loop *ReviewLoop, cfg reviewConfig, questions [
 			}
 		case skipped:
 			disputed++
+			if loop.disputedBefore(finding.ID) {
+				again++
+			}
 		default:
 			ignored++
 		}
@@ -161,6 +164,10 @@ func (s *Server) askReviewAuthor(loop *ReviewLoop, cfg reviewConfig, questions [
 	switch {
 	case ignored > 0:
 		finish("stopped", fmt.Sprintf("Stopped in round %d: the agent that made the pull request pushed no fix for %d finding(s).", last.Number, ignored))
+		return authorDone
+	case disputed > 0 && again == disputed:
+		// A second reviewer didn't accept its reasons either.
+		finish("open-findings", fmt.Sprintf("Stopped in round %d: the reviewer and the agent that made the pull request disagree on %d finding(s).", last.Number, disputed))
 		return authorDone
 	case disputed > 0:
 		// A new reviewer weighs its reasons.
@@ -170,6 +177,17 @@ func (s *Server) askReviewAuthor(loop *ReviewLoop, cfg reviewConfig, questions [
 	}
 	finish("approved", fmt.Sprintf("Approved in round %d: the agent that made the pull request answered what was left.", last.Number))
 	return authorDone
+}
+
+// disputedBefore reports whether the author gave a reason not to fix the
+// finding in a round before the last.
+func (loop *ReviewLoop) disputedBefore(id string) bool {
+	for _, round := range loop.Rounds[:len(loop.Rounds)-1] {
+		if round.Author != nil && round.Author.Error == "" && slices.ContainsFunc(round.Skipped, func(skip ReviewSkip) bool { return skip.ID == id }) {
+			return true
+		}
+	}
+	return false
 }
 
 // reviewedCommit is the commit the latest round looked at.
@@ -269,12 +287,16 @@ func authorMessage(loop *ReviewLoop, cfg reviewConfig, questions []string, reply
 	var b strings.Builder
 	round := loop.Rounds[len(loop.Rounds)-1]
 	fmt.Fprintf(&b, "Anvil's reviewer looked at your pull request #%d %q (%s), branch `%s`. This is round %d of at most %d. A new reviewer reads your answer, so no person needs to pass it on.\n", loop.PullRequest, loop.Title, loop.PullRequestURL, loop.HeadBranch, round.Number, loop.MaxRounds)
-	if len(round.Findings) > 0 {
-		b.WriteString("\nFindings. Fix each one, or if it is wrong or not worth it, leave it and say why:\n")
+	writeFindings := func(title string, fixes bool) {
 		for _, finding := range round.Findings {
-			b.WriteString(findingForAgent(finding))
+			if cfg.fixes(finding) == fixes {
+				b.WriteString(title + findingForAgent(finding))
+				title = ""
+			}
 		}
 	}
+	writeFindings("\nFix these findings. If one is wrong, leave it and say why:\n", true)
+	writeFindings("\nThese are smaller. Fix one only if that is quick and makes the change better; otherwise leave it and say why:\n", false)
 	if len(questions) > 0 {
 		b.WriteString("\nQuestions. Answer those you can from the code, the task you were given and what the person told you. Don't guess: leave out what only the person can decide, and Anvil asks them.\n")
 		for i, question := range questions {
