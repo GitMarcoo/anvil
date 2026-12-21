@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 )
@@ -60,8 +61,10 @@ func TestSessionListReturnsPromptlyAndRefreshesTitleAsynchronously(t *testing.T)
 
 func TestOpenCodeDefaultTitlesAreNotAppliedAsAnvilSessionTitles(t *testing.T) {
 	requestStarted := make(chan struct{})
+	var started sync.Once
 	opencode := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		close(requestStarted)
+		// The refresh may ask more than once.
+		started.Do(func() { close(requestStarted) })
 		_ = json.NewEncoder(w).Encode([]openCodeSessionSummary{{ID: "opencode-1", Title: "New session - 2026-10-11", Directory: "/repo"}})
 	}))
 	defer opencode.Close()
