@@ -8,15 +8,17 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
 
 ## Unreleased
 
-### Changed
+### Security
 
-- **Pull requests from schedules and runs say what was done.** The agent
-  writes its own summary in `.git/ANVIL_MERGE_REQUEST.md` (a `# Title` line and
-  sections such as Why, What Was Implemented and Validation). Anvil uses it for
-  the pull request's title, description and commit message, followed by the
-  changed files and, folded away, the task the agent was given. Without a
-  summary, pull requests look as before. The Security & bug audit lists each fix
-  and each open decision in the pull request itself.
+- **Validation commands run inside the sandbox.** They used to run on the Anvil
+  host as the server's user, so anyone who could start a task, schedule or
+  publish could run programs there and read its keys and every account's
+  tokens, and even ordinary commands such as `go test ./...` ran code the agent
+  wrote. A task's commands now run in its own sandbox, which is kept until they
+  finish; a workspace's run in the workspace's sandbox. With no sandbox to run
+  in, validation is refused.
+
+## v0.5.0
 
 ### Added
 
@@ -47,12 +49,42 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
   to a shared lounge, and agents level up as they work and get pull requests
   opened and merged (merges count for Forgejo and Gitea).
 
+### Changed
+
+- **Pull requests from schedules and runs say what was done.** The agent
+  writes its own summary in `.git/ANVIL_MERGE_REQUEST.md` (a `# Title` line and
+  sections such as Why, What Was Implemented and Validation). Anvil uses it for
+  the pull request's title, description and commit message, followed by the
+  changed files and, folded away, the task the agent was given. Without a
+  summary, pull requests look as before. The Security & bug audit lists each fix
+  and each open decision in the pull request itself.
+
 ### Removed
 
 - **Native app for iPhone, iPad and Mac** (`apps/apple`) and the GitHub
   workflow that built `Anvil-macOS.zip`. Install the dashboard as an app
   instead (Safari → Add to Home Screen or Add to Dock, or the install icon in
   Chrome and Edge). `POST /auth/app-session` stays.
+
+### Security
+
+- **Fixes from the first weekly Security & bug audit**, each with a test:
+  - High: a member's pull request used the server's Forgejo token, also at a
+    Forgejo URL the member chose. Members now use their own Forgejo or Gitea
+    connection, or the request is refused.
+  - High: a branch name starting with `-` reached `git checkout` as an option.
+    Such names are refused.
+  - High: the preview and OpenCode proxies passed the Anvil sign-in (session
+    cookie and access tokens) on to code in the sandbox. Both now remove it.
+  - Medium: git fell back to the server's SSH access when a member's token
+    could not be read. Members are refused instead.
+  - Medium: MCP tools kept the role an account had when it first connected.
+    Each call now uses the account as it is, and disabled accounts are refused.
+  - Low: a Linear webhook could be replayed by changing the case or spacing of
+    its signature.
+- `golang.org/x/net` v0.64.0 (GO-2026-7052, GO-2026-7051) and
+  `golang.org/x/crypto` v0.60.0; vite 8.4.4 and source-map-js 1.2.2 in the
+  dashboard's lockfile.
 
 ## v0.4.1
 

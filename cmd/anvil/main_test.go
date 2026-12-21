@@ -27,6 +27,7 @@ func TestNoPushWhenValidationFails(t *testing.T) {
 	}
 	repo := initRepo(t)
 	writeTestFile(t, repo, "change.txt", "change\n")
+	fakeSandboxCLI(t)
 	cleanup := true
 	_, err := handleRepositoryChanges(context.Background(), config.RunConfig{
 		CreatePR:           true,
@@ -34,8 +35,8 @@ func TestNoPushWhenValidationFails(t *testing.T) {
 		Timeout:            time.Minute,
 		AuthorName:         "Anvil Bot",
 		AuthorEmail:        "anvil@example.invalid",
-	}, gitpkg.NewClient(), repo, taskpkg.Task{ID: "test", Description: "task", WorkingBranch: "agent/test", BaseBranch: "main"}, gitpkg.ChangeSummary{AddedUntracked: []string{"change.txt"}}, agentSummary{}, &cleanup, "")
-	if err == nil || !strings.Contains(err.Error(), "validation") {
+	}, gitpkg.NewClient(), repo, taskpkg.Task{ID: "test", Description: "task", WorkingBranch: "agent/test", BaseBranch: "main"}, gitpkg.ChangeSummary{AddedUntracked: []string{"change.txt"}}, agentSummary{}, "anvil-test", &cleanup, "")
+	if err == nil || err.Error() != "required validation failed" {
 		t.Fatalf("expected validation error, got %v", err)
 	}
 	count := gitOutput(t, repo, "rev-list", "--count", "HEAD")
@@ -151,7 +152,7 @@ func TestPreservesWorkspaceWhenPushFails(t *testing.T) {
 		Timeout:     time.Minute,
 		AuthorName:  "Anvil Bot",
 		AuthorEmail: "anvil@example.invalid",
-	}, gitpkg.NewClient(), repo, taskpkg.Task{ID: "test", RepositoryURL: "ssh://git@git.example.com:30222/owner/example.git", Description: "task", WorkingBranch: "agent/test", BaseBranch: "main"}, gitpkg.ChangeSummary{AddedUntracked: []string{"change.txt"}}, agentSummary{Title: "Fix the login check", Body: "## Why\n\nIt let anyone in."}, &cleanup, "")
+	}, gitpkg.NewClient(), repo, taskpkg.Task{ID: "test", RepositoryURL: "ssh://git@git.example.com:30222/owner/example.git", Description: "task", WorkingBranch: "agent/test", BaseBranch: "main"}, gitpkg.ChangeSummary{AddedUntracked: []string{"change.txt"}}, agentSummary{Title: "Fix the login check", Body: "## Why\n\nIt let anyone in."}, "", &cleanup, "")
 	if err == nil || !strings.Contains(err.Error(), "push branch") {
 		t.Fatalf("expected push error, got %v", err)
 	}
@@ -327,5 +328,40 @@ func TestAutoStartRestartsOnlyAutoStartSessionsTwoAtATime(t *testing.T) {
 		if session.Status != want {
 			t.Errorf("%s status = %s, want %s", session.ID, session.Status, want)
 		}
+	}
+}
+
+// fakeSandboxCLI puts an sbx on PATH that runs `sbx exec NAME -- command`
+// here, as the sandbox would.
+func fakeSandboxCLI(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	script := "#!/bin/sh\n[ \"$1\" = exec ] && [ \"$3\" = -- ] || exit 99\nshift 3\nexec \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "sbx"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func TestValidationNeverRunsOnTheHost(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	repo := initRepo(t)
+	writeTestFile(t, repo, "change.txt", "change\n")
+	marker := filepath.Join(t.TempDir(), "ran-on-host")
+	cleanup := true
+	_, err := handleRepositoryChanges(context.Background(), config.RunConfig{
+		CreatePR:           true,
+		ValidationCommands: []string{"touch " + marker},
+		Timeout:            time.Minute,
+		AuthorName:         "Anvil Bot",
+		AuthorEmail:        "anvil@example.invalid",
+	}, gitpkg.NewClient(), repo, taskpkg.Task{ID: "test", Description: "task", WorkingBranch: "agent/test", BaseBranch: "main"}, gitpkg.ChangeSummary{AddedUntracked: []string{"change.txt"}}, agentSummary{}, "", &cleanup, "")
+	if err == nil || !strings.Contains(err.Error(), "need a sandbox") {
+		t.Fatalf("validation without a sandbox = %v", err)
+	}
+	if _, statErr := os.Stat(marker); statErr == nil {
+		t.Fatal("a validation command ran on the host")
 	}
 }

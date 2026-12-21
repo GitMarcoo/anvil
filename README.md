@@ -231,7 +231,7 @@ These endpoints inherit Anvil's existing **unauthenticated API** access model an
 - `--db-path`: SQLite database path for persistent Anvil state. Default `/var/lib/anvil/anvil.db`.
 - `--keep-workspace`: preserve workspace after execution.
 - `--verbose`: enable debug logging.
-- `--validation-command`: required validation command; may be supplied multiple times. Parsed into program and arguments, not executed through `sh -c`.
+- `--validation-command`: required validation command; may be supplied multiple times. Parsed into program and arguments, not executed through `sh -c`. It runs inside the task's sandbox (or, when publishing a workspace, the workspace's sandbox), never on the Anvil host, because it runs code the agent wrote.
 - `--commit-message`: commit message. Default `Apply Anvil task <task-id>`.
 - `--create-pr`: stage, commit, push the agent branch, and create a pull request. Default false.
 - `--forge-provider`: forge provider used for pull requests. Default `forgejo`.
@@ -277,7 +277,7 @@ Do not store secrets in Anvil configuration. HTTPS repository URLs containing cr
 
 When `--create-pr` is set and meaningful changes exist, Anvil:
 
-1. Runs configured validation commands.
+1. Runs configured validation commands inside the sandbox.
 2. Stops if required validation fails.
 3. Stages changed files.
 4. Creates a commit on the existing `agent/<task-id>` branch.
