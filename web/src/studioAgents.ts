@@ -24,6 +24,8 @@ export type StudioWorkspace = Omit<WorkspaceLike, "threads"> & {
 export type Mood = "working" | "needs-you" | "starting" | "idle" | "off" | "sleeping";
 
 export type StudioAgent = {
+  // name is what the agent is, such as Main or Reviewer · #59. The Studio adds
+  // a person's name to it (see studioNames.ts).
   key: string; workspace: StudioWorkspace; threadId?: string; name: string; kind: string; mood: Mood;
   // watchable agents have a terminal whose screen can be shown.
   watchable: boolean;
@@ -59,8 +61,26 @@ export function scheduledRoom(runs: StudioRun[], now = Date.now()): StudioWorksp
 }
 
 // reviewRoom is the same for the reviewers and fixers of pull request reviews.
+// Each repository has one of both, who take on run after run: only the run they
+// are doing, or did last, is at their desk. The review's page has the others.
 export function reviewRoom(runs: StudioRun[], now = Date.now()): StudioWorkspace | undefined {
-  return runRoom(runs.filter((run) => run.reviewStep), reviewRoomId, "Pull request reviews", now);
+  const rank = (run: StudioRun) => run.status === "running" ? 2 : run.status === "queued" ? 1 : 0;
+  const current = new Map<string, StudioRun>();
+  for (const run of runs) {
+    if (!run.reviewStep) continue;
+    const other = current.get(runKey(run));
+    if (!other || rank(run) > rank(other) || (rank(run) === rank(other) && (run.createdAt || "") > (other.createdAt || ""))) current.set(runKey(run), run);
+  }
+  const room = runRoom([...current.values()], reviewRoomId, "Pull request reviews", now);
+  // By repository, the reviewer first, so nobody changes desks with each run.
+  room?.runs?.sort((left, right) => (left.repo || "").localeCompare(right.repo || "") || (right.reviewStep || "").localeCompare(left.reviewStep || ""));
+  return room;
+}
+
+// runKey is who does a run: a repository's reviewer or fixer, or someone hired
+// for just this run.
+function runKey(run: StudioRun) {
+  return run.reviewStep ? `${run.reviewStep}:${run.repo || ""}` : `run:${run.id}`;
 }
 
 function runRoom(runs: StudioRun[], id: string, title: string, now: number): StudioWorkspace | undefined {
@@ -102,7 +122,7 @@ function runName(run: StudioRun) {
 // agentsOf lists a workspace's agents: Main, then one per extra session.
 export function agentsOf(workspace: StudioWorkspace): StudioAgent[] {
   if (workspace.runs) return workspace.runs.map((run) => ({
-    key: `run:${run.id}`, workspace, name: runName(run), kind: run.agent || "opencode",
+    key: runKey(run), workspace, name: runName(run), kind: run.agent || "opencode",
     mood: runMood(run), watchable: false, reported: true, task: run.prompt, branch: run.branch, since: run.startedAt, pullRequestUrl: run.pullRequestUrl, run
   }));
   // OpenCode's web chat has no agent terminal, so Anvil can't tell whether it

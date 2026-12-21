@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 import type { Terminal } from "@xterm/xterm";
 import { sleepLabel } from "./WorkspaceSessions";
 import { SparkBurst } from "./SmithingMark";
 import { Cubicle, hash, walls } from "./StudioArt";
 import { agentsOf, kindLabels, shortRepo, statusText, type Mood, type StudioAgent, type StudioRun, type StudioWorkspace } from "./studioAgents";
 import { Lounge, People, useOutings } from "./StudioLounge";
+import { peopleNames } from "./studioNames";
 import { levelFor, noProgress, workedMinutes, xpOf, type Ledger, type Progress } from "./studioProgress";
 import { RunConversation } from "./RunConversation";
 
@@ -120,7 +121,11 @@ type StudioActions = {
 type PanelSize = { width: number; onWidth: (width: number) => void; expanded: boolean; onExpand: (expanded: boolean) => void };
 
 const panelWidthKey = "anvil.studioPanelWidth";
-const clampWidth = (width: number) => Math.round(Math.max(30, Math.min(80, width)));
+const minWidth = 30, maxWidth = 70, defaultWidth = 45;
+const clampWidth = (width: number) => Math.round(Math.max(minWidth, Math.min(maxWidth, width)));
+// On narrow windows the panel is a sheet over the lower half of the office
+// instead of beside it (the same width as in styles.css).
+const isSheet = () => window.matchMedia("(max-width: 1050px)").matches;
 
 // PanelDivider resizes the panel by dragging or with the arrow keys. The width
 // is a percentage of the Studio.
@@ -130,7 +135,7 @@ function PanelDivider({ width, onWidth }: Pick<PanelSize, "width" | "onWidth">) 
     document.body.classList.remove("resizing-workspace");
   };
   useEffect(() => () => document.body.classList.remove("resizing-workspace"), []);
-  return <div className="studio-divider" role="separator" aria-label="Resize agent panel" aria-orientation="vertical" aria-valuemin={30} aria-valuemax={80} aria-valuenow={width} tabIndex={0}
+  return <div className="studio-divider" role="separator" aria-label="Resize agent panel" aria-orientation="vertical" aria-valuemin={minWidth} aria-valuemax={maxWidth} aria-valuenow={width} tabIndex={0}
     onPointerDown={(event) => { event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); document.body.classList.add("resizing-workspace"); }}
     onPointerMove={(event) => {
       const bounds = event.currentTarget.closest(".studio-view")?.getBoundingClientRect();
@@ -138,7 +143,7 @@ function PanelDivider({ width, onWidth }: Pick<PanelSize, "width" | "onWidth">) 
     }}
     onPointerUp={stop} onPointerCancel={stop}
     onKeyDown={(event) => {
-      const next = { ArrowLeft: width + 2, ArrowRight: width - 2, Home: 80, End: 30 }[event.key];
+      const next = { ArrowLeft: width + 2, ArrowRight: width - 2, Home: maxWidth, End: minWidth }[event.key];
       if (next !== undefined) { event.preventDefault(); onWidth(next); }
     }} />;
 }
@@ -165,7 +170,7 @@ function runNote(run: StudioRun) {
   return run.result === "no_changes" ? "Finished without changing anything, so there is no pull request." : run.branch ? `Finished and pushed ${run.branch}.` : "Finished.";
 }
 
-function AgentPanel({ agent, progress, onClose, width, onWidth, expanded, onExpand, displayName, repoName, canWake, onOpen, onWake, onStartAgent, onOpenRuns, onOpenReview, renderAgent }: StudioActions & PanelSize & { agent: StudioAgent; progress: Progress; onClose: () => void }) {
+function AgentPanel({ agent, person, progress, onClose, width, onWidth, expanded, onExpand, displayName, repoName, canWake, onOpen, onWake, onStartAgent, onOpenRuns, onOpenReview, renderAgent }: StudioActions & PanelSize & { agent: StudioAgent; person: string; progress: Progress; onClose: () => void }) {
   const { workspace, mood } = agent;
   const xp = xpOf(progress), level = levelFor(xp);
   const count = (items: string[]) => `${items.length} pull request${items.length === 1 ? "" : "s"}`;
@@ -206,7 +211,7 @@ function AgentPanel({ agent, progress, onClose, width, onWidth, expanded, onExpa
   }}>
     {!expanded && <PanelDivider width={width} onWidth={onWidth} />}
     <header>
-      <div><h2 id="studio-panel-title" ref={headingRef} tabIndex={-1}>{agent.name}</h2><span className={`studio-status ${mood}`}><i />{statusText(agent)}</span></div>
+      <div><h2 id="studio-panel-title" ref={headingRef} tabIndex={-1}>{person}</h2><span className={`studio-status ${mood}`}><i />{statusText(agent)}</span><small className="studio-role">{agent.name}{!agent.run && ` · ${displayName(workspace)}`}</small></div>
       <button type="button" className="studio-expand" aria-pressed={expanded} onClick={() => onExpand(!expanded)}>{expanded ? "Shrink" : "Expand"}</button>
       <button type="button" className="studio-close" aria-label="Close" onClick={onClose}>×</button>
     </header>
@@ -249,7 +254,7 @@ type Cheer = { id: number; key: string; text: string; banner?: string };
 
 // useCheers watches for finished work, pull requests and new levels. What was
 // already so when the page opened is not news.
-function useCheers(agents: StudioAgent[], ledger: Ledger, settled: boolean) {
+function useCheers(agents: StudioAgent[], people: Record<string, string>, ledger: Ledger, settled: boolean) {
   const [cheers, setCheers] = useState<Cheer[]>([]);
   const seen = useRef<Map<string, { xp: number; opened: number; merged: number; level: number; mood: Mood }>>(new Map());
   const nextId = useRef(0);
@@ -271,7 +276,7 @@ function useCheers(agents: StudioAgent[], ledger: Ledger, settled: boolean) {
       else if (now.opened > before.opened) { add(gained); news.push("opened a pull request"); }
       else if (before.mood === "working" && agent.mood === "idle" && agent.reported) add("Done!");
       if (level > before.level) { add(`Level ${level}!`); news.push(`reached level ${level} · ${title}`); }
-      if (news.length > 0) found[found.length - 1].banner = `${agent.name} ${news.join(" and ")}`;
+      if (news.length > 0) found[found.length - 1].banner = `${people[agent.key]} ${news.join(" and ")}`;
     }
     if (found.length === 0) return;
     setCheers((current) => [...current, ...found]);
@@ -298,7 +303,7 @@ export function Studio({ workspaces, loaded, ledger, settled, visible, onNew, ..
   const [selectedKey, setSelectedKey] = useState("");
   const [expanded, setExpanded] = useState(false);
   const [panelWidth, setPanelWidth] = useState(() => {
-    try { return clampWidth(Number(window.localStorage.getItem(panelWidthKey)) || 55); } catch { return 55; }
+    try { return clampWidth(Number(window.localStorage.getItem(panelWidthKey)) || defaultWidth); } catch { return defaultWidth; }
   });
   const floorRef = useRef<HTMLDivElement | null>(null);
   // Pinned rooms first, then the oldest, and scheduled runs last. Rooms don't
@@ -307,21 +312,32 @@ export function Studio({ workspaces, loaded, ledger, settled, visible, onNew, ..
     .sort((left, right) => Number(!!left.runs) - Number(!!right.runs) || Number(!!right.isMain) - Number(!!left.isMain) || (left.createdAt || "").localeCompare(right.createdAt || "") || left.id.localeCompare(right.id))
     .map((workspace) => ({ workspace, agents: agentsOf(workspace) }));
   const agents = rooms.flatMap((room) => room.agents);
+  // Workspaces came before the runs, and the oldest first: pinning a room
+  // shouldn't rename anyone.
+  const people = peopleNames([...agents].sort((left, right) => Number(!!left.run) - Number(!!right.run) || (left.run ? 0 : (left.workspace.createdAt || "").localeCompare(right.workspace.createdAt || "") || left.workspace.id.localeCompare(right.workspace.id))));
   const selected = agents.find((agent) => agent.key === selectedKey);
   const count = (...moods: Mood[]) => agents.filter((agent) => moods.includes(agent.mood)).length;
   const pullRequests = new Set(agents.map((agent) => agent.pullRequestUrl).filter(Boolean)).size;
   const { outings, arrive } = useOutings(agents, visible);
-  const cheers = useCheers(agents, ledger, settled);
+  const cheers = useCheers(agents, people, ledger, settled);
   const banner = [...cheers].reverse().find((cheer) => cheer.banner);
   // The studio's level counts everyone who ever worked here, closed sessions too.
   const studioXp = Object.values(ledger).reduce((sum, progress) => sum + xpOf(progress), 0), studio = levelFor(studioXp, 100);
+
+  const deskOf = (key: string) => [...(floorRef.current?.querySelectorAll<HTMLButtonElement>("[data-agent]") || [])].find((desk) => desk.dataset.agent === key);
+  // Opening the panel rearranges the rooms, so bring the desk back into view.
+  useLayoutEffect(() => { if (selectedKey) deskOf(selectedKey)?.scrollIntoView({ block: "nearest" }); }, [selectedKey]);
 
   function close() {
     const key = selectedKey;
     setSelectedKey("");
     setExpanded(false);
     // After the render, because the desks can't be focused behind an expanded panel.
-    window.requestAnimationFrame(() => [...(floorRef.current?.querySelectorAll<HTMLButtonElement>("[data-agent]") || [])].find((desk) => desk.dataset.agent === key)?.focus({ preventScroll: true }));
+    window.requestAnimationFrame(() => {
+      const desk = deskOf(key);
+      desk?.focus({ preventScroll: true });
+      desk?.scrollIntoView({ block: "nearest" });
+    });
   }
 
   function resizePanel(width: number) {
@@ -334,8 +350,8 @@ export function Studio({ workspaces, loaded, ledger, settled, visible, onNew, ..
     {banner && <Confetti key={`confetti-${banner.id}`} />}
     <div className="studio-banner-place" role="status">{banner && <div key={banner.id} className="studio-banner"><SparkBurst />★ {banner.banner}</div>}</div>
     <div className="studio-main" inert={!!selected && expanded} onPointerDown={(event) => {
-      // Like a popover: clicking the office away from any agent closes the panel.
-      if (selected && !(event.target as Element).closest("button, a, input, select, textarea")) { setSelectedKey(""); setExpanded(false); }
+      // A sheet closes like a popover, by clicking the office away from any agent.
+      if (selected && isSheet() && !(event.target as Element).closest("button, a, input, select, textarea")) { setSelectedKey(""); setExpanded(false); }
     }}>
       <div className="home-header"><h1>Studio</h1><button type="button" className="action-button compact" onClick={onNew}>＋ New workspace</button></div>
       <ul className="studio-score" aria-label="Studio at a glance">
@@ -354,10 +370,11 @@ export function Studio({ workspaces, loaded, ledger, settled, visible, onNew, ..
           return <section key={workspace.id} className={`studio-room${dark ? " dark" : ""}`} aria-label={name} style={{ "--desks": Math.min(team.length, 4) } as CSSProperties}>
             <h2 title={name}>{workspace.isMain && <span role="img" aria-label="Pinned">★</span>}<span>{name}</span>{repo && repo !== name && !name.startsWith(`${repo} ·`) && <small>{repo}</small>}</h2>
             <div className="studio-desks">
-              {team.map((agent) => { const level = levelFor(xpOf(ledger[agent.key] || noProgress)).level; return <button key={agent.key} type="button" data-agent={agent.key} className={`studio-desk${selectedKey === agent.key ? " selected" : ""}`} aria-pressed={selectedKey === agent.key} aria-label={`${agent.name}, ${kindLabels[agent.kind] || agent.kind}, level ${level}, ${statusText(agent)}`} title={agent.task || agent.name} onClick={() => setSelectedKey(selectedKey === agent.key ? "" : agent.key)}>
+              {team.map((agent) => { const level = levelFor(xpOf(ledger[agent.key] || noProgress)).level; return <button key={agent.key} type="button" data-agent={agent.key} className={`studio-desk${selectedKey === agent.key ? " selected" : ""}`} aria-pressed={selectedKey === agent.key} aria-label={`${people[agent.key]}, ${agent.name}, ${kindLabels[agent.kind] || agent.kind}, level ${level}, ${statusText(agent)}`} title={agent.task ? `${agent.name}: ${agent.task}` : agent.name} onClick={() => setSelectedKey(selectedKey === agent.key ? "" : agent.key)}>
                 <Cubicle agent={agent} wall={walls[hash(workspace.id) % walls.length]} away={!!outings[agent.key]} merged={!!agent.pullRequestUrl && !!ledger[agent.key]?.merged.includes(agent.pullRequestUrl)} />
                 {agent.mood === "needs-you" && <span className="studio-bubble" aria-hidden="true">!</span>}
-                <strong>{agent.name}</strong>
+                <strong>{people[agent.key]}</strong>
+                <small className="studio-role">{agent.name}</small>
                 <em className="studio-badge">{level}</em>
                 {cheers.filter((cheer) => cheer.key === agent.key).map((cheer, i) => <span key={cheer.id} className="studio-float" style={{ animationDelay: `${i * 350}ms`, marginTop: i * 26 }} aria-hidden="true">{cheer.text}</span>)}
                 <span className={`studio-status ${agent.mood}`}><i />{statusText(agent)}</span>
@@ -365,11 +382,11 @@ export function Studio({ workspaces, loaded, ledger, settled, visible, onNew, ..
             </div>
           </section>;
         })}
-        <People agents={agents} outings={outings} floorRef={floorRef} cheering={new Set(cheers.map((cheer) => cheer.key))} onArrive={arrive} onSelect={setSelectedKey} />
+        <People agents={agents} people={people} outings={outings} floorRef={floorRef} cheering={new Set(cheers.map((cheer) => cheer.key))} onArrive={arrive} onSelect={setSelectedKey} />
         {rooms.length === 0 && <div className="empty-card">{loaded ? "The studio is empty. Create a workspace to hire your first agent." : "Opening the studio…"}</div>}
       </div>
       {rooms.length > 0 && <p className="home-note">Agents earn 1 XP a minute at work, 100 for opening a pull request and 300 more when it is merged. The cup on a desk is silver until then, and gold after. XP is kept in this browser.</p>}
     </div>
-    {selected && <AgentPanel key={selected.key} agent={selected} progress={ledger[selected.key] || noProgress} onClose={close} width={panelWidth} onWidth={resizePanel} expanded={expanded} onExpand={setExpanded} {...actions} />}
+    {selected && <AgentPanel key={selected.key} agent={selected} person={people[selected.key]} progress={ledger[selected.key] || noProgress} onClose={close} width={panelWidth} onWidth={resizePanel} expanded={expanded} onExpand={setExpanded} {...actions} />}
   </section>;
 }

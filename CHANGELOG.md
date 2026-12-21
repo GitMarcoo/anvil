@@ -43,6 +43,12 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
   commands with what they do: Claude Code's built-in ones and the project's and
   your own custom commands and skills, read from the sandbox. ↑↓ choose, Tab or
   Enter fill in, Esc closes.
+- **Studio: a panel beside the office, and names for everyone.** Clicking an
+  agent no longer covers other desks: the office makes room for the panel, and
+  on narrow windows and phones the panel covers the lower half until you expand
+  it. Every agent has a first name that stays the same, with what it is (Main, a
+  session, a schedule) underneath. A repository's reviewer and fixer are the
+  same two people for every pull request, at one desk each.
 
 ### Fixed
 

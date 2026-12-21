@@ -1738,6 +1738,10 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
 .studio-desk { position: relative; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 6px 9px; border: 2px solid transparent; border-radius: 6px; background: transparent; color: #ecedee; text-align: center; cursor: pointer; }
 .studio-desk:hover { background: rgba(255, 255, 255, .08); }
 .studio-desk.selected { border-color: var(--accent); background: rgba(242, 153, 74, .14); }
+.studio-role { max-width: 100%; overflow: hidden; color: #b5bac0; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.studio-desk { scroll-margin: 40px 0 24px; }
+.studio-desk > .studio-role { margin-top: -2px; color: #dfe1e4; text-shadow: 0 1px 2px rgba(0, 0, 0, .8); }
+.studio-panel header .studio-role { flex-basis: 100%; margin-top: -6px; font-size: 13px; }
 .studio-desk > strong { max-width: 100%; overflow: hidden; font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; text-shadow: 0 1px 2px rgba(0, 0, 0, .7); }
 .studio-status { max-width: 100%; display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 4px; background: #17191d; color: #c9cdd2; font-size: 11px; font-weight: 600; white-space: nowrap; }
 .studio-status i { width: 7px; height: 7px; flex: none; background: #6b7178; }
@@ -1773,9 +1777,10 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
 @keyframes studio-eyes { 95% { transform: scaleY(.1); } }
 @keyframes studio-bounce { 50%, 100% { transform: translateY(-3px); } }
 
-.studio-panel { position: absolute; z-index: 20; top: 12px; right: 12px; bottom: 12px; width: var(--studio-panel, 55%); min-width: min(440px, calc(100% - 24px)); max-width: calc(100% - 24px); display: flex; flex-direction: column; gap: 12px; overflow: auto; padding: 16px 18px; border: 1px solid #3a3e45; border-radius: 14px; box-shadow: 0 24px 70px rgba(0, 0, 0, .55), 0 0 0 1px rgba(0, 0, 0, .3); background: #131417; }
+/* The panel sits beside the office, which gets narrower; expanded, it covers it. */
+.studio-panel { position: relative; z-index: 20; flex: none; margin: 12px 12px 12px 0; width: calc(var(--studio-panel, 45%) - 12px); min-width: 400px; display: flex; flex-direction: column; gap: 12px; overflow: auto; padding: 16px 18px; border: 1px solid #3a3e45; border-radius: 14px; background: #131417; }
 .studio-panel.has-screen { overflow: hidden; }
-.studio-panel.expanded { left: 12px; width: auto; max-width: none; }
+.studio-panel.expanded { position: absolute; inset: 12px; margin: 0; width: auto; }
 .studio-panel > * { flex: none; }
 .studio-divider { position: absolute; z-index: 3; left: 0; top: 0; bottom: 0; width: 9px; border-radius: 14px 0 0 14px; cursor: col-resize; touch-action: none; }
 .studio-divider::after { content: ""; position: absolute; left: 2px; top: calc(50% - 22px); width: 4px; height: 44px; border-radius: 2px; background: #4a505a; }
@@ -1860,10 +1865,12 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
 @keyframes studio-banner { from { opacity: 0; transform: translateY(-30px) scale(.8); } }
 @keyframes studio-confetti { 0% { opacity: 1; transform: none; } 80% { opacity: 1; } 100% { opacity: 0; transform: translate(var(--drift), 80vh) rotate(540deg); } }
 @media (max-width: 1050px) {
-  .studio-panel { position: fixed; z-index: 40; inset: 5dvh 0 0; width: auto; min-width: 0; max-width: none; padding-bottom: calc(22px + env(safe-area-inset-bottom)); border: 0; border-top: 1px solid #3a3e45; border-radius: 16px 16px 0 0; box-shadow: 0 -20px 60px rgba(0, 0, 0, .6); }
-  .studio-panel.expanded { inset: 5dvh 0 0; width: auto; }
-  .studio-divider, .studio-expand { display: none; }
-  .studio-close, .studio-panel footer button, .studio-panel footer a { min-width: 44px; min-height: 44px; }
+  .studio-panel { position: fixed; z-index: 40; inset: 48dvh 0 0; margin: 0; width: auto; min-width: 0; padding-bottom: calc(22px + env(safe-area-inset-bottom)); border: 0; border-top: 1px solid #3a3e45; border-radius: 16px 16px 0 0; box-shadow: 0 -20px 60px rgba(0, 0, 0, .6); }
+  .studio-panel.expanded { position: fixed; inset: 5dvh 0 0; }
+  /* Room to scroll any desk above the sheet. */
+  .studio-view.has-panel .studio-main { padding-bottom: 60dvh; scroll-padding-bottom: 52dvh; }
+  .studio-divider { display: none; }
+  .studio-expand, .studio-close, .studio-panel footer button, .studio-panel footer a { min-width: 44px; min-height: 44px; }
 }
 @media (max-width: 760px) {
   .studio-main { padding: 16px 12px 24px; }
