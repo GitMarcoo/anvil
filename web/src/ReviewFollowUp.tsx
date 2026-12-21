@@ -40,7 +40,7 @@ export function ReviewFollowUp({ loop, findings, workspaceName, onFollowUp, onOp
 
   if (done && done.status !== "failed" && !again) {
     const name = done.session ? workspaceName(done.session) : undefined;
-    const sent = done.created ? <>Started a new workspace on <code>{loop.headBranch}</code> with this.</> : <>Sent to <strong>{name || "the agent that made the pull request"}</strong>. It pushes its changes to the pull request; press <strong>Review again</strong> to have them checked.</>;
+    const sent = done.created ? <>Started a new workspace on <code>{loop.headBranch}</code> with this.</> : <>Sent to <strong>{name || "the agent that made the pull request"}</strong>. Once it pushes its changes to the pull request, they are reviewed, unless <code>on_push</code> is off.</>;
     return <section className={`prr-left ${done.status === "sending" ? "busy" : "handled"}`} aria-live="polite">
       <div className="prr-left-done">
         <p>{done.status === "sending" ? <><span className="loader small" /> {done.session ? <>Sending to <strong>{name || "the agent"}</strong>. A sleeping workspace takes a minute to wake.</> : "Starting a new workspace…"}</>

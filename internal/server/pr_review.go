@@ -78,6 +78,11 @@ type ReviewLoop struct {
 	// Remarks what else they said, for the agents of this one.
 	Answers []ReviewAnswer `json:"answers,omitempty"`
 	Remarks string         `json:"remarks,omitempty"`
+	// Earlier is what the pull request's previous review left open, and
+	// Dismissed and DismissedQuestions what a person said needs nothing.
+	Earlier            []ReviewFinding `json:"earlier,omitempty"`
+	Dismissed          []ReviewFinding `json:"dismissed,omitempty"`
+	DismissedQuestions []string        `json:"dismissedQuestions,omitempty"`
 	// FollowUp is what a person did with what the review left open.
 	FollowUp *ReviewFollowUp `json:"followUp,omitempty"`
 	// RunningTask is the agent run working now, a review or a fix
@@ -114,6 +119,8 @@ type ReviewFinding struct {
 	Severity   string `json:"severity"`
 	Issue      string `json:"issue"`
 	Suggestion string `json:"suggestion,omitempty"`
+	// Commented means it was posted on its line.
+	Commented bool `json:"commented,omitempty"`
 }
 
 type ReviewSkip struct {
@@ -159,7 +166,7 @@ const (
 var reviewSeverities = []string{"blocking", "major", "minor", "nit"}
 
 func defaultReviewConfig() reviewConfig {
-	return reviewConfig{MaxRounds: 3, Reviewer: reviewAgentSpec{Agent: "claude"}, Implementer: reviewAgentSpec{Agent: "claude"}, Fix: []string{"blocking", "major"}, Timeout: "30m"}
+	return reviewConfig{MaxRounds: 3, OnPush: true, Reviewer: reviewAgentSpec{Agent: "claude"}, Implementer: reviewAgentSpec{Agent: "claude"}, Fix: []string{"blocking", "major"}, Timeout: "30m"}
 }
 
 // parseReviewConfig reads .anvil/review.yml over the defaults.
@@ -590,6 +597,9 @@ func (s *Server) startReviewLoop(ctx context.Context, repo *ReviewRepo, number i
 			loop.CommentID = previous.CommentID
 		}
 	}
+	if previous := m.latestLoopsLocked()[key]; previous != nil {
+		loop.carryOver(previous)
+	}
 	m.running[key] = loop.ID
 	m.mu.Unlock()
 	if cfgErr != nil {
@@ -654,6 +664,7 @@ func parseReviewFile(raw string) (reviewFile, error) {
 		if f.ID == "" {
 			f.ID = fmt.Sprintf("finding-%d", i+1)
 		}
+		f.Commented = false // ours to say, not the agent's
 		// Kept in full for whoever fixes it; the comment shortens them.
 		f.Issue = oneLine(f.Issue, 4000)
 		f.Suggestion = oneLine(f.Suggestion, 4000)
@@ -702,6 +713,8 @@ func (s *Server) runReviewLoop(loop *ReviewLoop, cfg reviewConfig) {
 		loop.Rounds = append(loop.Rounds, current)
 		s.saveReviewLoop(loop)
 		s.postReviewComment(context.Background(), loop)
+		// Before a fix moves the lines.
+		s.postLineComments(context.Background(), loop)
 
 		toFix := []ReviewFinding{}
 		for _, finding := range review.Findings {
@@ -848,7 +861,7 @@ func (s *Server) reviewerPrompt(loop *ReviewLoop, cfg reviewConfig) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Review pull request #%d %q. The checked-out branch `%s` is the pull request; it targets `%s`.\n\n", loop.PullRequest, loop.Title, loop.HeadBranch, loop.BaseBranch)
 	fmt.Fprintf(&b, "See the change with `git diff origin/%s...HEAD` and `git log origin/%s..HEAD`, and read the surrounding code as needed. You may run the project's tests. Do not change any files: this run only reviews, and changes are thrown away.\n\n", loop.BaseBranch, loop.BaseBranch)
-	b.WriteString("Report real problems only: bugs, security issues, missing error handling, broken or missing tests, and changes that contradict the rest of the code. Severity: blocking (must not merge), major (should be fixed before merging), minor (worth fixing), nit (style or taste). Give each problem a short id that stays the same if you see it again. Put decisions that need a person (product or design choices, unclear requirements) under questions instead of findings.\n")
+	b.WriteString("Report real problems only: bugs, security issues, missing error handling, broken or missing tests, and changes that contradict the rest of the code. Severity: blocking (must not merge), major (should be fixed before merging), minor (worth fixing), nit (style or taste). Give each problem a short id that stays the same if you see it again, and the file and line it is on in the checked-out version, preferably a line the pull request changes: it is shown there. Put decisions that need a person (product or design choices, unclear requirements) under questions instead of findings.\n")
 	if strings.TrimSpace(cfg.Focus) != "" {
 		fmt.Fprintf(&b, "\nThis repository asks reviews to focus on: %s\n", strings.TrimSpace(cfg.Focus))
 	}
@@ -856,6 +869,7 @@ func (s *Server) reviewerPrompt(loop *ReviewLoop, cfg reviewConfig) string {
 		fmt.Fprintf(&b, "\nDo not review these paths: %s\n", strings.Join(cfg.Ignore, ", "))
 	}
 	writeDecisions(&b, loop.Answers, loop.Remarks)
+	writeEarlierReview(&b, loop)
 	if len(loop.Rounds) > 0 {
 		b.WriteString("\nEarlier rounds of this review, and what the implementer did:\n")
 		for _, round := range loop.Rounds {

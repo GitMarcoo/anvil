@@ -164,6 +164,14 @@ func (h *githubHost) EditComment(ctx context.Context, repo Repository, _ int64, 
 	return h.rest.call(ctx, http.MethodPatch, h.repoPath(repo, "/issues/comments/"+strconv.FormatInt(id, 10)), map[string]string{"body": body}, nil)
 }
 
+func (h *githubHost) AddLineComments(ctx context.Context, repo Repository, number int64, commit, _ string, comments []LineComment) ([]int, error) {
+	return placeEach(comments, func(comment LineComment) error {
+		return h.rest.call(ctx, http.MethodPost, h.repoPath(repo, fmt.Sprintf("/pulls/%d/comments", number)), map[string]any{
+			"body": comment.Body, "commit_id": commit, "path": comment.Path, "line": comment.Line, "side": "RIGHT",
+		}, nil)
+	})
+}
+
 func (h *githubHost) Issues(ctx context.Context, repo Repository, state string) ([]Issue, error) {
 	var issues []giteaIssue
 	if err := h.rest.call(ctx, http.MethodGet, h.repoPath(repo, "/issues?per_page=50&state="+issueState(state)), nil, &issues); err != nil {
