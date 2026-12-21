@@ -28,6 +28,9 @@ const (
 	// chatReadLimit is how much of the transcript one request reads; the
 	// dashboard asks again for the rest.
 	chatReadLimit = 2 << 20
+	// chatTailLimit is how much of the end of a conversation the chat shows
+	// first; earlier parts are read when asked for.
+	chatTailLimit = 384 << 10
 	// chatTextLimit and chatDetailLimit keep large tool output out of the page.
 	chatTextLimit   = 20000
 	chatDetailLimit = 4000
@@ -105,6 +108,9 @@ type chatResponse struct {
 	Reset bool       `json:"reset,omitempty"`
 	More  bool       `json:"more,omitempty"`
 	Items []chatItem `json:"items"`
+	// Start is where in the file the items begin: with reset, the earliest
+	// one the chat has. Earlier items are read with before=Start.
+	Start int64 `json:"start"`
 	// State is working, waiting or idle when the agent reports it.
 	State      string `json:"state,omitempty"`
 	WaitingFor string `json:"waitingFor,omitempty"`
@@ -156,6 +162,8 @@ func (s *Server) chatTargetFor(r *http.Request, threadID string) (*chatTarget, i
 }
 
 // agentChatHandler is GET /sessions/{id}/agent/chat?thread=&file=&offset=.
+// A first read, or one of another conversation, starts near the end. With
+// before=<start>, it reads the part of file just before start instead.
 func (s *Server) agentChatHandler(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	target, status, message := s.chatTargetFor(r, query.Get("thread"))
@@ -168,18 +176,27 @@ func (s *Server) agentChatHandler(w http.ResponseWriter, r *http.Request) {
 		file = ""
 	}
 	offset, _ := strconv.ParseInt(query.Get("offset"), 10, 64)
+	before, _ := strconv.ParseInt(query.Get("before"), 10, 64)
 	if offset < 0 || file == "" {
 		offset = 0
+	}
+	if before < 0 || file == "" {
+		before = 0
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	recorded := readTranscriptRecord(transcriptRecordPath(target.session.WorkspacePath, target.kind))
-	output, err := s.codexRunner()(ctx, "exec", sandboxNameFor(target.session), "--", "sh", "-lc", transcriptReadScript(recorded, target.dir, file, offset))
+	output, err := s.codexRunner()(ctx, "exec", sandboxNameFor(target.session), "--", "sh", "-lc", transcriptReadScript(recorded, target.dir, file, offset, chatTailLimit, before))
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "could not read the conversation: "+err.Error())
 		return
 	}
-	response := transcriptReadResponse(output, file, offset, target.dir)
+	response := transcriptReadResponse(output, file, offset, before, target.dir)
+	if before > 0 {
+		// Only the earlier items; the chat keeps reading on as before.
+		writeJSON(w, http.StatusOK, response)
+		return
+	}
 	report, reported := readAgentReport(agentStatePath(target.session.WorkspacePath, target.kind))
 	if process := s.chatProcess(target); process != nil {
 		process.mu.Lock()
@@ -207,25 +224,47 @@ func (s *Server) agentChatHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 // transcriptReadResponse turns what transcriptReadScript printed into the
-// chat's answer for a read asked from file at offset.
-func transcriptReadResponse(output []byte, file string, offset int64, dir string) chatResponse {
+// chat's answer for a read asked from file at offset, or before before.
+func transcriptReadResponse(output []byte, file string, offset, before int64, dir string) chatResponse {
 	response := chatResponse{Items: []chatItem{}}
 	header, body, ok := bytes.Cut(output, []byte("\n"))
-	fields := strings.SplitN(string(header), " ", 4)
-	if !ok || !bytes.HasPrefix(header, []byte("ANVIL-TRANSCRIPT ")) || len(fields) != 4 {
-		response.Reset = file != ""
+	fields := strings.SplitN(string(header), " ", 5)
+	if !ok || !bytes.HasPrefix(header, []byte("ANVIL-TRANSCRIPT ")) || len(fields) != 5 {
+		response.Reset = file != "" && before == 0
 		return response
 	}
 	size, _ := strconv.ParseInt(fields[1], 10, 64)
 	start, _ := strconv.ParseInt(fields[2], 10, 64)
-	response.File = fields[3]
+	end, _ := strconv.ParseInt(fields[3], 10, 64)
+	response.File = fields[4]
+	earlier := before > 0 && response.File == file && end == before
+	if before > 0 && !earlier {
+		// The conversation changed; the next ordinary read says so.
+		response.File = file
+		return response
+	}
+	// A read that does not go on from where the last one ended can start in
+	// the middle of a line, which is left out.
+	if start > 0 && (earlier || response.File != file || start != offset) {
+		if cut := bytes.IndexByte(body, '\n'); cut >= 0 {
+			body, start = body[cut+1:], start+int64(cut)+1
+		} else {
+			body, start = nil, start+int64(len(body))
+		}
+	}
+	response.Start = start
+	if dir == "" {
+		dir = transcriptCwd(body)
+	}
+	if earlier {
+		response.Offset = offset
+		response.Items = parseClaudeTranscript(body, dir)
+		return response
+	}
 	response.Reset = response.File != file || start != offset
 	consumed := bytes.LastIndexByte(body, '\n') + 1
 	response.Offset = start + int64(consumed)
 	response.More = response.Offset < size
-	if dir == "" {
-		dir = transcriptCwd(body[:consumed])
-	}
 	response.Items = parseClaudeTranscript(body[:consumed], dir)
 	return response
 }
@@ -244,25 +283,32 @@ func transcriptCwd(data []byte) string {
 	return ""
 }
 
-// transcriptReadScript prints "ANVIL-TRANSCRIPT <size> <start> <path>" and the
-// transcript from start on. The transcript is the one Claude Code's hooks
-// recorded, or else the newest one for the directory it runs in (any
-// directory when dir is empty). Reading on from offset only happens in the
-// same file and while it has not shrunk.
-func transcriptReadScript(recorded, dir, file string, offset int64) string {
+// transcriptReadScript prints "ANVIL-TRANSCRIPT <size> <start> <end> <path>"
+// and the transcript from start to end. The transcript is the one Claude
+// Code's hooks recorded, or else the newest one for the directory it runs in
+// (any directory when dir is empty). In the same file, while it has not
+// shrunk, it reads on from offset, or with before the part before that; else
+// it starts at the last tail bytes (from the start when tail is 0).
+func transcriptReadScript(recorded, dir, file string, offset, tail, before int64) string {
 	projects := `"$d"/*.jsonl`
 	if dir == "" {
 		projects = `"${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/*.jsonl`
 	}
+	number := func(n int64) string { return strconv.FormatInt(n, 10) }
+	limit := strconv.Itoa(chatReadLimit)
 	return `f=` + terminalShellQuote(recorded) + `; ` +
 		`if [ -z "$f" ] || [ ! -f "$f" ]; then ` +
 		`d="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$(printf '%s' ` + terminalShellQuote(dir) + ` | sed 's/[^A-Za-z0-9]/-/g')"; ` +
 		`f=$(ls -t ` + projects + ` 2>/dev/null | head -n 1); fi; ` +
 		`[ -n "$f" ] && [ -f "$f" ] || exit 0; ` +
-		`size=$(wc -c <"$f" | tr -d ' '); off=0; ` +
-		`if [ "$f" = ` + terminalShellQuote(file) + ` ] && [ ` + strconv.FormatInt(offset, 10) + ` -le "$size" ]; then off=` + strconv.FormatInt(offset, 10) + `; fi; ` +
-		`printf 'ANVIL-TRANSCRIPT %s %s %s\n' "$size" "$off" "$f"; ` +
-		`tail -c +$((off + 1)) "$f" | head -c ` + strconv.Itoa(chatReadLimit)
+		`size=$(wc -c <"$f" | tr -d ' '); off=-1; end=$size; ` +
+		`if [ "$f" = ` + terminalShellQuote(file) + ` ]; then ` +
+		`if [ ` + number(before) + ` -gt 0 ] && [ ` + number(before) + ` -le "$size" ]; then end=` + number(before) + `; off=$((end > ` + limit + ` ? end - ` + limit + ` : 0)); ` +
+		`elif [ ` + number(before) + ` -eq 0 ] && [ ` + number(offset) + ` -le "$size" ]; then off=` + number(offset) + `; fi; fi; ` +
+		`if [ "$off" -lt 0 ]; then off=0; if [ ` + number(tail) + ` -gt 0 ] && [ "$size" -gt ` + number(tail) + ` ]; then off=$((size - ` + number(tail) + `)); fi; fi; ` +
+		`n=$((end - off)); if [ "$n" -gt ` + limit + ` ]; then n=` + limit + `; fi; ` +
+		`printf 'ANVIL-TRANSCRIPT %s %s %s %s\n' "$size" "$off" "$end" "$f"; ` +
+		`tail -c +$((off + 1)) "$f" | head -c "$n"`
 }
 
 func transcriptRecordPath(workspacePath, kind string) string {

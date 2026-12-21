@@ -88,12 +88,12 @@ func (s *Server) taskChatHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 		defer cancel()
-		output, execErr := s.codexRunner()(ctx, "exec", sandbox.Name(id), "--", "sh", "-lc", transcriptReadScript("", "", file, offset))
+		output, execErr := s.codexRunner()(ctx, "exec", sandbox.Name(id), "--", "sh", "-lc", transcriptReadScript("", "", file, offset, 0, 0))
 		// Before its sandbox is up and after it is gone, a running task has
 		// nothing to read yet.
 		response, err = chatResponse{Items: []chatItem{}}, nil
 		if execErr == nil {
-			response = transcriptReadResponse(output, file, offset, "")
+			response = transcriptReadResponse(output, file, offset, 0, "")
 		}
 		response.State = "working"
 	}

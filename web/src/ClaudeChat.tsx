@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { SmithingMark } from "./SmithingMark";
@@ -18,7 +18,7 @@ export type ChatItem = {
 type AskedQuestion = { question: string; header?: string; multiSelect?: boolean; options: { label: string; description?: string }[] };
 type ChatOption = { key: string; label: string };
 export type ChatRead = {
-  file?: string; offset: number; reset?: boolean; more?: boolean; items: ChatItem[];
+  file?: string; offset: number; start?: number; reset?: boolean; more?: boolean; items: ChatItem[];
   state?: string; waitingFor?: string; screen?: string; options?: ChatOption[];
 };
 type Turn = { id: string; role: "user" | "assistant"; items: ChatItem[]; time?: string };
@@ -133,6 +133,12 @@ export function ClaudeChat({ sessionId, thread, autoStart = true, onShowTerminal
   const poke = useRef<() => void>(() => undefined);
   const feedRef = useRef<HTMLDivElement>(null);
   const pinnedToBottom = useRef(true);
+  // The chat opens at the end of the conversation; earliest is where in its
+  // file the oldest item shown begins, and earlier ones load on request.
+  const [earliest, setEarliest] = useState(0);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  // keepFromBottom holds the scroll position while earlier items are added above.
+  const keepFromBottom = useRef<number | null>(null);
   const base = `/sessions/${encodeURIComponent(sessionId)}/agent`;
 
   // The agent normally starts with the workspace; this covers one that was
@@ -147,7 +153,8 @@ export function ClaudeChat({ sessionId, thread, autoStart = true, onShowTerminal
     let timer = 0;
     position.current = { file: "", offset: 0 };
     seen.current = new Set();
-    setItems([]); setRead(null); setLoaded(false); setError("");
+    pinnedToBottom.current = true;
+    setItems([]); setRead(null); setLoaded(false); setError(""); setEarliest(0);
     const load = async () => {
       window.clearTimeout(timer);
       let delay = 3000;
@@ -160,7 +167,7 @@ export function ClaudeChat({ sessionId, thread, autoStart = true, onShowTerminal
         if (next.reset) seen.current = new Set();
         const fresh = next.items.filter((item) => !seen.current.has(item.id));
         fresh.forEach((item) => seen.current.add(item.id));
-        if (next.reset) setItems(fresh);
+        if (next.reset) { setItems(fresh); setEarliest(next.start || 0); pinnedToBottom.current = true; }
         else if (fresh.length > 0) setItems((current) => [...current, ...fresh]);
         position.current = { file: next.file || "", offset: next.offset };
         setRead(next); setLoaded(true); setError("");
@@ -181,10 +188,38 @@ export function ClaudeChat({ sessionId, thread, autoStart = true, onShowTerminal
     return () => { cancelled = true; window.clearTimeout(timer); document.removeEventListener("visibilitychange", visible); };
   }, [base, thread]);
 
-  useEffect(() => {
+  // Before the browser paints, so the chat never shows its top first.
+  useLayoutEffect(() => {
     const feed = feedRef.current;
-    if (feed && pinnedToBottom.current) feed.scrollTop = feed.scrollHeight;
-  }, [items, read?.screen, read?.state]);
+    if (!feed) return;
+    if (keepFromBottom.current !== null) {
+      feed.scrollTop = feed.scrollHeight - keepFromBottom.current;
+      keepFromBottom.current = null;
+    } else if (pinnedToBottom.current) feed.scrollTop = feed.scrollHeight;
+  }, [items, read?.screen, read?.state, loaded]);
+
+  async function loadEarlier() {
+    const { file, offset } = position.current;
+    if (!file || earliest <= 0 || loadingEarlier) return;
+    setLoadingEarlier(true);
+    try {
+      const query = new URLSearchParams({ file, offset: String(offset), before: String(earliest) });
+      if (thread) query.set("thread", thread);
+      const older = await call<ChatRead>(`${base}/chat?${query}`);
+      // A conversation that changed meanwhile is replaced by the next read.
+      if (older.file !== position.current.file || (older.start ?? earliest) >= earliest) return;
+      const fresh = older.items.filter((item) => !seen.current.has(item.id));
+      fresh.forEach((item) => seen.current.add(item.id));
+      const feed = feedRef.current;
+      if (feed) keepFromBottom.current = feed.scrollHeight - feed.scrollTop;
+      setItems((current) => [...fresh, ...current]);
+      setEarliest(older.start || 0);
+    } catch (err) {
+      setSendError(`Could not load earlier messages: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setLoadingEarlier(false);
+    }
+  }
 
   const query = slashQuery(draft);
   const suggestions = useMemo(() => (query === null ? [] : matchingCommands(commands, query)), [commands, query]);
@@ -311,6 +346,7 @@ export function ClaudeChat({ sessionId, thread, autoStart = true, onShowTerminal
         pinnedToBottom.current = target.scrollHeight - target.scrollTop - target.clientHeight < 96;
       }}>
         {!loaded && <div className="oc-chat-empty"><span className="loader" /><p>Loading the conversation…</p></div>}
+        {loaded && earliest > 0 && <button type="button" className="claude-earlier" disabled={loadingEarlier} onClick={() => void loadEarlier()}>{loadingEarlier ? "Loading earlier messages…" : "Show earlier messages"}</button>}
         {loaded && turns.length === 0 && !waiting && <div className="oc-chat-empty"><span className="oc-empty-spark">✳</span><strong>{read?.file ? "What should Claude work on?" : "Claude Code is starting"}</strong><p>{read?.file ? "Describe a change, ask a question, or type a slash command such as /model." : "The conversation shows up here once Claude Code has started. You can already send a message."}</p></div>}
         <ChatTurns items={items} working={working} />
         {working && !waiting && <div className="oc-step-mark claude-working"><SmithingMark working /> Claude is working…</div>}

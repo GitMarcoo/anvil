@@ -46,6 +46,10 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
 
 ### Fixed
 
+- **The Claude Code chat opens at the bottom right away.** It read the whole
+  conversation from the start, a piece at a time, so a long one scrolled
+  through its history for a while. It now reads the end first, and "Show
+  earlier messages" loads older parts when you want them.
 - **Claude Code continues its conversation after the workspace sleeps.**
   Sleeping removes the sandbox, and Claude Code's conversations went with it,
   so waking the workspace started a new one. They are now kept in the
