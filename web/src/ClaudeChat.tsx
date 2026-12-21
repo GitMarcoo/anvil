@@ -13,7 +13,9 @@ import { builtInCommands, matchingCommands, mergeCommands, slashQuery, type Slas
 export type ChatItem = {
   id: string; role: "user" | "assistant" | "tool" | "result" | "system"; text?: string;
   tool?: string; summary?: string; detail?: string; toolUseId?: string; isError?: boolean; time?: string;
+  questions?: AskedQuestion[];
 };
+type AskedQuestion = { question: string; header?: string; multiSelect?: boolean; options: { label: string; description?: string }[] };
 type ChatOption = { key: string; label: string };
 export type ChatRead = {
   file?: string; offset: number; reset?: boolean; more?: boolean; items: ChatItem[];
@@ -21,7 +23,7 @@ export type ChatRead = {
 };
 type Turn = { id: string; role: "user" | "assistant"; items: ChatItem[]; time?: string };
 
-const waitingTitles: Record<string, string> = { permission: "Claude needs your permission", question: "Claude has a question", error: "Claude stopped with an error" };
+const waitingTitles: Record<string, string> = { permission: "Claude needs your permission", question: "Claude has a question", error: "Claude stopped with an error", startup: "Claude Code needs you before it starts" };
 
 export async function call<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { ...init, headers: { "Content-Type": "application/json", ...init?.headers }, signal: init?.signal ?? AbortSignal.timeout(30000) });
@@ -105,6 +107,18 @@ export function ClaudeChat({ sessionId, thread, autoStart = true, onShowTerminal
   const [error, setError] = useState("");
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  // sendError is kept until dismissed; error is the connection's, which the
+  // next successful read clears.
+  const [sendError, setSendError] = useState("");
+  // Messages written while Claude works wait here and go together when it is
+  // done, as Claude Code queues them. "Send now" sends one at once.
+  const queueKey = `anvil-claude-queue:${sessionId}:${thread || ""}`;
+  const [queued, setQueued] = useState<string[]>(() => {
+    try { return JSON.parse(sessionStorage.getItem(queueKey) || "[]") as string[]; } catch { return []; }
+  });
+  const flushing = useRef(false);
+  // questionStep is how many of an AskUserQuestion call's questions were answered here.
+  const [questionStep, setQuestionStep] = useState({ id: "", step: 0 });
   // The prompt that was just answered stays hidden until the screen changes.
   const [answered, setAnswered] = useState("");
   // Slash command suggestions: the built-ins, plus the sandbox's own commands
@@ -192,7 +206,38 @@ export function ClaudeChat({ sessionId, thread, autoStart = true, onShowTerminal
 
   const turns = useMemo(() => turnsOf(items), [items]);
   const working = read?.state === "working";
-  const waiting = read?.state === "waiting" && !!read.screen && read.screen !== answered;
+  // The question Claude asks with AskUserQuestion, from the conversation
+  // itself, so its choices show even when the screen can't be read.
+  const asking = useMemo(() => {
+    if (read?.state !== "waiting" || read.waitingFor !== "question") return undefined;
+    for (let index = items.length - 1; index >= 0; index--) {
+      const item = items[index];
+      if (item.role === "tool" && item.tool === "AskUserQuestion") return item.questions?.length && !items.some((other) => other.role === "result" && other.toolUseId === item.toolUseId) ? item : undefined;
+    }
+    return undefined;
+  }, [items, read?.state, read?.waitingFor]);
+  const step = asking && questionStep.id === asking.id ? questionStep.step : 0;
+  const question = asking?.questions?.[step];
+  const waiting = read?.state === "waiting" && (!!question || (!!read.screen && read.screen !== answered));
+
+  useEffect(() => {
+    try {
+      if (queued.length) sessionStorage.setItem(queueKey, JSON.stringify(queued));
+      else sessionStorage.removeItem(queueKey);
+    } catch { /* storage full or off */ }
+  }, [queued, queueKey]);
+
+  // Once Claude is done, the queued messages go as one, as in Claude Code.
+  useEffect(() => {
+    if (read?.state !== "idle" || queued.length === 0 || sending || flushing.current) return;
+    flushing.current = true;
+    const batch = queued;
+    void send({ text: batch.join("\n\n") }).then((sent) => {
+      if (sent) setQueued((current) => current.slice(batch.length));
+      // Wait for the next read, which shows Claude working on them.
+      window.setTimeout(() => { flushing.current = false; }, 4000);
+    });
+  }, [read?.state, queued, sending]);
 
   async function send(body: { text?: string; key?: string }) {
     setSending(true);
@@ -200,24 +245,41 @@ export function ClaudeChat({ sessionId, thread, autoStart = true, onShowTerminal
       await call(`${base}/input`, { method: "POST", body: JSON.stringify({ ...body, thread }) });
       pinnedToBottom.current = true;
       poke.current();
+      setSendError("");
       return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setSendError(`Not sent: ${err instanceof Error ? err.message : String(err)}`);
       return false;
     } finally {
       setSending(false);
     }
   }
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
+  // submit sends the draft, or queues it while Claude works unless now is set.
+  async function submit(event: FormEvent | null, now = false) {
+    event?.preventDefault();
     const text = draft.trim();
     if (!text || sending) return;
+    if (working && !waiting && !now) {
+      setQueued((current) => [...current, text]);
+      setDraft("");
+      return;
+    }
     if (await send({ text })) setDraft("");
+  }
+
+  async function sendQueuedNow(index: number) {
+    const text = queued[index];
+    if (text !== undefined && await send({ text })) setQueued((current) => current.filter((_, other) => other !== index));
   }
 
   async function answer(key: string) {
     if (await send({ key })) setAnswered(read?.screen || "");
+  }
+
+  async function choose(key: string) {
+    if (!asking) return;
+    if (await send({ key }) && !question?.multiSelect) setQuestionStep({ id: asking.id, step: step + 1 });
   }
 
   function newChat() {
@@ -242,7 +304,7 @@ export function ClaudeChat({ sessionId, thread, autoStart = true, onShowTerminal
         </div>
       </div>
 
-      {error && <div className="oc-chat-error" role="alert"><span>{error}</span><button type="button" onClick={() => setError("")} aria-label="Dismiss error">×</button></div>}
+      {(sendError || error) && <div className="oc-chat-error" role="alert"><span>{sendError || error}</span><button type="button" onClick={() => { setSendError(""); setError(""); }} aria-label="Dismiss error">×</button></div>}
 
       <div className="oc-chat-feed" ref={feedRef} onScroll={(event) => {
         const target = event.currentTarget;
@@ -252,7 +314,20 @@ export function ClaudeChat({ sessionId, thread, autoStart = true, onShowTerminal
         {loaded && turns.length === 0 && !waiting && <div className="oc-chat-empty"><span className="oc-empty-spark">✳</span><strong>{read?.file ? "What should Claude work on?" : "Claude Code is starting"}</strong><p>{read?.file ? "Describe a change, ask a question, or type a slash command such as /model." : "The conversation shows up here once Claude Code has started. You can already send a message."}</p></div>}
         <ChatTurns items={items} working={working} />
         {working && !waiting && <div className="oc-step-mark claude-working"><SmithingMark working /> Claude is working…</div>}
-        {waiting && read && <div className="oc-permission-card claude-prompt" role="group" aria-label={waitingTitles[read.waitingFor || ""] || "Claude is waiting"}>
+        {waiting && question && asking && <div className="oc-permission-card claude-prompt claude-question" role="group" aria-label="Claude has a question">
+          <div className="oc-permission-heading"><span className="oc-permission-icon">?</span><div><strong>{question.question}</strong><small>{[question.header, (asking.questions?.length || 0) > 1 ? `Question ${step + 1} of ${asking.questions?.length}` : "", question.multiSelect ? "Pick any" : ""].filter(Boolean).join(" · ")}</small></div></div>
+          <div className="claude-question-options">
+            {question.options.map((option, index) => <button type="button" key={index} disabled={sending} onClick={() => void choose(String(index + 1))}>
+              <strong>{index + 1}. {option.label}</strong>{option.description && <span>{option.description}</span>}
+            </button>)}
+          </div>
+          <div className="oc-permission-actions">
+            {question.multiSelect && <button type="button" className="allow-once" disabled={sending} onClick={() => void send({ key: "enter" }).then((sent) => sent && setQuestionStep({ id: asking.id, step: step + 1 }))}>Done</button>}
+            <button type="button" disabled={sending} onClick={() => void answer("escape")}>Cancel (Esc)</button>
+            {onShowTerminal && <button type="button" onClick={onShowTerminal}>Answer in the terminal</button>}
+          </div>
+        </div>}
+        {waiting && !question && read && <div className="oc-permission-card claude-prompt" role="group" aria-label={waitingTitles[read.waitingFor || ""] || "Claude is waiting"}>
           <div className="oc-permission-heading"><span className="oc-permission-icon">!</span><div><strong>{waitingTitles[read.waitingFor || ""] || "Claude is waiting"}</strong><small>From Claude Code's screen</small></div></div>
           <pre className="claude-prompt-screen">{read.screen}</pre>
           <div className="oc-permission-actions">
@@ -265,6 +340,14 @@ export function ClaudeChat({ sessionId, thread, autoStart = true, onShowTerminal
       </div>
 
       <form className="oc-composer" onSubmit={(event) => void submit(event)}>
+        {queued.length > 0 && <ul className="claude-queue" aria-label="Queued messages">
+          {queued.map((text, index) => <li key={index}>
+            <span className="claude-queue-label">Sends when Claude is done</span>
+            <p>{text}</p>
+            <button type="button" disabled={sending} onClick={() => void sendQueuedNow(index)}>Send now</button>
+            <button type="button" aria-label="Remove queued message" onClick={() => setQueued((current) => current.filter((_, other) => other !== index))}>×</button>
+          </li>)}
+        </ul>}
         {menuOpen && <div className="claude-slash-menu" role="listbox" id="claude-slash-menu" aria-label="Slash commands">
           {suggestions.map((command, index) => (
             <button type="button" role="option" aria-selected={index === highlighted} key={command.source + command.name} id={`claude-slash-${index}`}
@@ -295,10 +378,11 @@ export function ClaudeChat({ sessionId, thread, autoStart = true, onShowTerminal
               return;
             }
           }
-          // On phones Return adds a line; the Send button sends.
-          if (event.key === "Enter" && !event.shiftKey && !touchKeyboard()) {
+          // On phones Return adds a line; the Send button sends. Enter that
+          // ends an input method's composition is not a send.
+          if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && !touchKeyboard()) {
             event.preventDefault();
-            event.currentTarget.form?.requestSubmit();
+            void submit(null, event.ctrlKey || event.metaKey);
           }
         }} placeholder={touchKeyboard() ? "Message Claude…" : "Message Claude, or type a slash command…"} aria-label="Message Claude Code" />
         <div className="oc-composer-footer">
@@ -307,8 +391,9 @@ export function ClaudeChat({ sessionId, thread, autoStart = true, onShowTerminal
           </div>
           <div className="oc-composer-actions">
             {working && <button type="button" className="oc-stop-button" disabled={sending} onClick={() => void send({ key: "escape" })}>Stop</button>}
-            <span className="oc-composer-hint">{touchKeyboard() ? "Return adds a line" : "Enter to send · Shift+Enter for newline"}</span>
-            <button type="submit" className="oc-send-button" disabled={!draft.trim() || sending}>{sending ? "Sending" : "Send"}<span>↑</span></button>
+            <span className="oc-composer-hint">{touchKeyboard() ? "Return adds a line" : working && !waiting ? "Enter queues until Claude is done · Ctrl+Enter sends now" : "Enter to send · Shift+Enter for newline"}</span>
+            {working && !waiting && <button type="button" className="oc-send-now" disabled={!draft.trim() || sending} onClick={() => void submit(null, true)}>Send now</button>}
+            <button type="submit" className="oc-send-button" disabled={!draft.trim() || sending}>{sending ? "Sending" : working && !waiting ? "Queue" : "Send"}<span>↑</span></button>
           </div>
         </div>
       </form>
