@@ -39,6 +39,8 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
   up are left to **Review now**. The list shows when each repository was last
   checked and whether it has a webhook.
 
+- **Shorter review list.** Recent reviews shows two lines per pull request,
+  those that need you first, with earlier reviews folded away.
 - **Reviews comment on the code.** Findings are posted on the lines they are
   about, next to the summary comment.
 - **New commits start a new review**, with its own `max_rounds`, now that

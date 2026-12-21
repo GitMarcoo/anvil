@@ -47,6 +47,21 @@ function relative(value?: string) {
   return `${Math.round(seconds / 86400)} d ago`;
 }
 
+const shownPulls = 10;
+
+// groupByPull puts a pull request's reviews together, newest first; those
+// that run or need a person go before the rest.
+function groupByPull(loops: ReviewLoop[]) {
+  const groups = new Map<string, ReviewLoop[]>();
+  for (const loop of [...loops].sort((a, b) => b.createdAt.localeCompare(a.createdAt))) {
+    const key = `${loop.repoId}#${loop.pullRequest}`;
+    groups.set(key, [...(groups.get(key) || []), loop]);
+  }
+  const pulls = [...groups].map(([key, [latest, ...earlier]]) => ({ key, latest, earlier }));
+  const rank = (loop: ReviewLoop) => loop.needsYou || loop.status === "running" ? 0 : 1;
+  return pulls.sort((a, b) => rank(a.latest) - rank(b.latest));
+}
+
 export function PullRequestReviews({ repositories, repoName, pageVisible, workspaceName, onOpenWorkspace, onChanged }: {
   repositories: Repository[]; repoName: (url?: string) => string; pageVisible: boolean;
   workspaceName: (id: string) => string | undefined; onOpenWorkspace: (id: string, thread?: string) => void;
@@ -61,6 +76,8 @@ export function PullRequestReviews({ repositories, repoName, pageVisible, worksp
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [expandedPull, setExpandedPull] = useState("");
+  const [showAll, setShowAll] = useState(false);
   // ?review= opens a review's page and &run= one of its agents' sessions;
   // links in the pull request comment use them.
   const [selected, setSelected] = useState(() => new URLSearchParams(window.location.search).get("review") || "");
@@ -128,6 +145,37 @@ export function PullRequestReviews({ repositories, repoName, pageVisible, worksp
     }} />;
   if (selected && !loaded) return <div className="empty-card loading-card"><span className="loader small" /> Loading the review…</div>;
 
+  const pulls = groupByPull(loops);
+  // reviewRow is two short lines; the review's page has the rest.
+  function reviewRow(loop: ReviewLoop, isEarlier: boolean, more?: React.ReactNode) {
+    const last = loop.rounds[loop.rounds.length - 1], left = openFindings(loop).length, questions = loop.questions?.length || 0;
+    const fixes = loop.rounds.filter((round) => round.fixCommit).length;
+    const facts = [
+      // "Needs you" takes the place of the status, so say here what went wrong.
+      loop.needsYou && loop.status !== "approved" && (statusLabels[loop.status] || loop.status),
+      loop.status === "running" && `round ${last?.number || 1} of ${loop.maxRounds}`,
+      fixes > 0 && `${fixes} fix${fixes === 1 ? "" : "es"} pushed`,
+      left > 0 && `${left} open`,
+      questions > 0 && `${questions} question${questions === 1 ? "" : "s"}`,
+      relative(loop.updatedAt || loop.createdAt),
+      // Last, as it is what may be cut off; a repository Anvil has no name for is shown by its address.
+      !isEarlier && repoName(loop.repo).replace(/^https?:\/\/[^/]+\/|\.git$/g, ""),
+    ].filter(Boolean).join(" · ");
+    // The button covers the card (styles.css), so all of it opens the review.
+    return <article key={loop.id} className={`task-card pr-review-card ${isEarlier ? "earlier" : ""}`} title={loop.outcome || undefined}>
+      <span className={`status-dot ${statusDots[loop.status] ?? ""}`} />
+      <div className="task-card-copy">
+        {isEarlier ? <small><button type="button" className="pr-review-link" aria-label={`Open the earlier review of #${loop.pullRequest}: ${facts}`} onClick={() => open(loop.id)}>{facts}</button></small>
+          : <><strong className="task-title"><button type="button" className="pr-review-link" onClick={() => open(loop.id)}>#{loop.pullRequest} {loop.title || loop.headBranch}</button></strong><small>{facts}</small></>}
+      </div>
+      <div className="task-card-actions">
+        {more}
+        {loop.needsYou ? <span className="pr-review-needs-you">Needs you</span>
+          : <span className={`task-status ${loop.status === "approved" ? "completed" : loop.status === "running" ? "running" : "failed"}`}>{statusLabels[loop.status] || loop.status}</span>}
+      </div>
+    </article>;
+  }
+
   return (
     <div className="pr-reviews">
       {selected && <p className="inline-error" role="alert">That review is no longer listed. <button type="button" className="link-button" onClick={() => open("")}>Show all reviews</button></p>}
@@ -188,33 +236,18 @@ export function PullRequestReviews({ repositories, repoName, pageVisible, worksp
         ))}
       </ul>}
 
-      <div className="tasks-heading"><h2>Recent reviews</h2><span>{loops.length}</span></div>
+      <div className="tasks-heading"><h2>Recent reviews</h2><span>{pulls.length} {pulls.length === 1 ? "pull request" : "pull requests"}</span></div>
       {!loaded ? <div className="empty-card loading-card"><span className="loader small" /> Loading reviews…</div>
         : loops.length === 0 ? <div className="empty-card">No reviews yet. They start when a pull request is opened in a repository above, or with Review now.</div>
         : <div className="task-list pr-review-loops">
-          {loops.map((loop) => {
-            const last = loop.rounds[loop.rounds.length - 1], left = openFindings(loop);
-            const fixes = loop.rounds.filter((round) => round.fixCommit).length;
-            return (
-              <article key={loop.id} className="task-card pr-review-card" role="button" tabIndex={0} aria-label={`Open the review of #${loop.pullRequest}`}
-                onClick={(event) => { if (!(event.target as HTMLElement).closest("a")) open(loop.id); }}
-                onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(loop.id); } }}>
-                <span className={`status-dot ${statusDots[loop.status] ?? ""}`} />
-                <div className="task-card-copy">
-                  <strong className="task-title">#{loop.pullRequest} {loop.title || loop.headBranch}</strong>
-                  <small>{[repoName(loop.repo), `round ${last?.number || 1} of ${loop.maxRounds}`, fixes ? `${fixes} fix${fixes === 1 ? "" : "es"} pushed` : "", relative(loop.updatedAt || loop.createdAt)].filter(Boolean).join(" · ")}</small>
-                  {loop.outcome && <p className="task-progress-copy">{loop.outcome}</p>}
-                  {left.length > 0 && <p className="task-progress-copy">{left.length} open: {left.slice(0, 3).map((finding) => `${finding.severity} ${finding.issue}`).join("; ")}{left.length > 3 ? "…" : ""}</p>}
-                  {!!loop.questions?.length && <p className="task-progress-copy">{loop.needsYou ? "Questions for you: " : "Questions: "}{loop.questions.join("; ")}</p>}
-                </div>
-                <div className="task-card-actions">
-                  {loop.needsYou && <span className="pr-review-needs-you">Needs you</span>}
-                  <span className={`task-status ${loop.status === "approved" ? "completed" : loop.status === "running" ? "running" : "failed"}`}>{statusLabels[loop.status] || loop.status}</span>
-                  <span className="pr-review-open">Details →</span>
-                </div>
-              </article>
-            );
+          {(showAll ? pulls : pulls.slice(0, shownPulls)).map(({ key, latest, earlier }) => {
+            const expanded = expandedPull === key;
+            return <div key={key} className="pr-review-pull">
+              {reviewRow(latest, false, earlier.length > 0 && <button type="button" className="pr-review-earlier" aria-expanded={expanded} onClick={() => setExpandedPull(expanded ? "" : key)}>{expanded ? "Hide" : `${earlier.length} earlier`}</button>)}
+              {expanded && earlier.map((loop) => reviewRow(loop, true))}
+            </div>;
           })}
+          {pulls.length > shownPulls && <button type="button" className="pr-review-more" onClick={() => setShowAll(!showAll)}>{showAll ? "Show fewer" : `Show all ${pulls.length}`}</button>}
         </div>}
 
       <details className="pr-review-config">
