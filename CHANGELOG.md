@@ -6,6 +6,15 @@ A release pull request into `public` adds a `## vX.Y.Z` section here. That
 section becomes the notes of the Forgejo and GitHub releases, and its version is
 the tag the merge gets. Changes not released yet go under `## Unreleased`.
 
+## Unreleased
+
+### Added
+
+- **Slash command suggestions in the Claude Code chat.** Typing `/` lists the
+  commands with what they do: Claude Code's built-in ones and the project's and
+  your own custom commands and skills, read from the sandbox. ↑↓ choose, Tab or
+  Enter fill in, Esc closes.
+
 ## v0.5.0
 
 ### Added
