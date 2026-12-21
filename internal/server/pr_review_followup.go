@@ -65,7 +65,8 @@ type reviewListItem struct {
 	Agent    *reviewAgent `json:"agent,omitempty"`
 }
 
-// openFindings are the last round's findings that were not fixed.
+// openFindings are the last round's findings that were neither fixed nor
+// settled.
 func (loop *ReviewLoop) openFindings() []ReviewFinding {
 	open := []ReviewFinding{}
 	if len(loop.Rounds) == 0 {
@@ -73,7 +74,7 @@ func (loop *ReviewLoop) openFindings() []ReviewFinding {
 	}
 	last := loop.Rounds[len(loop.Rounds)-1]
 	for _, finding := range last.Findings {
-		if !slices.Contains(last.Fixed, finding.ID) {
+		if !slices.Contains(last.Fixed, finding.ID) && !slices.Contains(last.Settled, finding.ID) {
 			open = append(open, finding)
 		}
 	}
