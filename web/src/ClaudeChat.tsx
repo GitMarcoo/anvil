@@ -10,12 +10,12 @@ import { builtInCommands, matchingCommands, mergeCommands, slashQuery, type Slas
 // messages and prompt answers are typed into the same terminal (see
 // internal/server/claude_chat.go). Slash commands work as in the terminal.
 
-type ChatItem = {
+export type ChatItem = {
   id: string; role: "user" | "assistant" | "tool" | "result" | "system"; text?: string;
   tool?: string; summary?: string; detail?: string; toolUseId?: string; isError?: boolean; time?: string;
 };
 type ChatOption = { key: string; label: string };
-type ChatRead = {
+export type ChatRead = {
   file?: string; offset: number; reset?: boolean; more?: boolean; items: ChatItem[];
   state?: string; waitingFor?: string; screen?: string; options?: ChatOption[];
 };
@@ -23,7 +23,7 @@ type Turn = { id: string; role: "user" | "assistant"; items: ChatItem[]; time?: 
 
 const waitingTitles: Record<string, string> = { permission: "Claude needs your permission", question: "Claude has a question", error: "Claude stopped with an error" };
 
-async function call<T>(url: string, init?: RequestInit): Promise<T> {
+export async function call<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { ...init, headers: { "Content-Type": "application/json", ...init?.headers }, signal: init?.signal ?? AbortSignal.timeout(30000) });
   const text = await response.text();
   if (!response.ok) {
@@ -71,6 +71,31 @@ function ToolCall({ item, result, running }: { item: ChatItem; result?: ChatItem
       {result?.text && <pre className="oc-tool-output">{result.text}</pre>}
     </details>
   );
+}
+
+// ChatTurns is the conversation itself: your messages, Claude's replies and
+// each tool call with its result. A finished run's page shows it read-only.
+export function ChatTurns({ items, working, you = "You", foldLong = false }: { items: ChatItem[]; working: boolean; you?: string; foldLong?: boolean }) {
+  const turns = useMemo(() => turnsOf(items), [items]);
+  const results = useMemo(() => new Map(items.filter((item) => item.role === "result" && item.toolUseId).map((item) => [item.toolUseId!, item])), [items]);
+  return <>{turns.map((turn) => (
+    <article className={`oc-message ${turn.role}`} key={turn.id}>
+      <div className="oc-message-avatar">{turn.role === "user" ? you.slice(0, 1) : "✳"}</div>
+      <div className="oc-message-body">
+        <div className="oc-message-meta"><strong>{turn.role === "user" ? you : "Claude"}</strong><span>{formatTime(turn.time)}</span></div>
+        <div className="oc-message-content">{turn.items.map((item) => item.role === "tool"
+          ? <ToolCall key={item.id} item={item} result={item.toolUseId ? results.get(item.toolUseId) : undefined} running={working} />
+          : item.role === "system"
+            ? <div className="oc-step-mark" key={item.id}>{item.text}</div>
+            : <div className="oc-message-text" key={item.id}>{turn.role === "user"
+              ? foldLong && (item.text || "").length > 400
+                ? <details className="claude-user-folded"><summary>{(item.text || "").split("\n").find((line) => line.trim()) || "Instructions"} <span>Show all</span></summary><p className="claude-user-text">{item.text}</p></details>
+                : <p className="claude-user-text">{item.text}</p>
+              : <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownLinks}>{item.text || ""}</ReactMarkdown>}</div>)}
+        </div>
+      </div>
+    </article>
+  ))}</>;
 }
 
 export function ClaudeChat({ sessionId, thread, autoStart = true, onShowTerminal }: { sessionId: string; thread?: string; autoStart?: boolean; onShowTerminal?: () => void }) {
@@ -166,7 +191,6 @@ export function ClaudeChat({ sessionId, thread, autoStart = true, onShowTerminal
   }
 
   const turns = useMemo(() => turnsOf(items), [items]);
-  const results = useMemo(() => new Map(items.filter((item) => item.role === "result" && item.toolUseId).map((item) => [item.toolUseId!, item])), [items]);
   const working = read?.state === "working";
   const waiting = read?.state === "waiting" && !!read.screen && read.screen !== answered;
 
@@ -226,20 +250,7 @@ export function ClaudeChat({ sessionId, thread, autoStart = true, onShowTerminal
       }}>
         {!loaded && <div className="oc-chat-empty"><span className="loader" /><p>Loading the conversation…</p></div>}
         {loaded && turns.length === 0 && !waiting && <div className="oc-chat-empty"><span className="oc-empty-spark">✳</span><strong>{read?.file ? "What should Claude work on?" : "Claude Code is starting"}</strong><p>{read?.file ? "Describe a change, ask a question, or type a slash command such as /model." : "The conversation shows up here once Claude Code has started. You can already send a message."}</p></div>}
-        {turns.map((turn) => (
-          <article className={`oc-message ${turn.role}`} key={turn.id}>
-            <div className="oc-message-avatar">{turn.role === "user" ? "Y" : "✳"}</div>
-            <div className="oc-message-body">
-              <div className="oc-message-meta"><strong>{turn.role === "user" ? "You" : "Claude"}</strong><span>{formatTime(turn.time)}</span></div>
-              <div className="oc-message-content">{turn.items.map((item) => item.role === "tool"
-                ? <ToolCall key={item.id} item={item} result={item.toolUseId ? results.get(item.toolUseId) : undefined} running={working} />
-                : item.role === "system"
-                  ? <div className="oc-step-mark" key={item.id}>{item.text}</div>
-                  : <div className="oc-message-text" key={item.id}>{turn.role === "user" ? <p className="claude-user-text">{item.text}</p> : <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownLinks}>{item.text || ""}</ReactMarkdown>}</div>)}
-              </div>
-            </div>
-          </article>
-        ))}
+        <ChatTurns items={items} working={working} />
         {working && !waiting && <div className="oc-step-mark claude-working"><SmithingMark working /> Claude is working…</div>}
         {waiting && read && <div className="oc-permission-card claude-prompt" role="group" aria-label={waitingTitles[read.waitingFor || ""] || "Claude is waiting"}>
           <div className="oc-permission-heading"><span className="oc-permission-icon">!</span><div><strong>{waitingTitles[read.waitingFor || ""] || "Claude is waiting"}</strong><small>From Claude Code's screen</small></div></div>

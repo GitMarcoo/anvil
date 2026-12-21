@@ -442,6 +442,8 @@ timeout: 30m           # per agent run
 enabled: true
 ```
 
+Click a review in the list for its page: each round's findings by severity and whether they were fixed, the fix commits, what needs a person, and **Reviewer session** / **Fixer session**, which open that agent's Claude Code conversation (live while it works). The links in the pull request's comment open the same page (`/?view=tasks&review=<id>&run=<task>`). Claude Code task runs keep their conversation next to the database, in `transcripts/`; `GET /tasks/<id>/chat` returns it in the workspace chat's format. In the Studio, a review's agents sit in a **Pull request reviews** room as "Reviewer · #59" and "Fixer · #59"; their panel shows the conversation and **Open review**.
+
 Pull requests from forks are reviewed once and not fixed, since Anvil cannot push to a fork. Pushes the loop makes itself never start another review. A review that was running when Anvil restarted is marked interrupted on the pull request. Over the API: `GET /pr-reviews`, `POST /pr-reviews` (`repoId`, `pullRequest`), and `GET`/`POST /pr-reviews/repos`, `DELETE /pr-reviews/repos/{id}`.
 
 ## API Keys and Claude Code

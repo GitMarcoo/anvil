@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { PullRequestReview, statusLabels, type ReviewLoop } from "./PullRequestReview";
 
 // Review loops on pull requests (internal/server/pr_review.go): a reviewer
 // agent reviews each new pull request, an implementer fixes what it finds on
@@ -6,17 +7,8 @@ import { useEffect, useState } from "react";
 // comment on the pull request with the outcome.
 
 type ReviewRepo = { id: string; repo: string; createdAt: string };
-type ReviewFinding = { id: string; file?: string; line?: number; severity: string; issue: string };
-type ReviewRound = { number: number; findings: ReviewFinding[]; fixCommit?: string; fixed?: string[]; skipped?: { id: string; reason: string }[] };
-type ReviewLoop = {
-  id: string; repoId: string; repo: string; pullRequest: number; pullRequestUrl: string; title?: string; headBranch: string;
-  status: string; outcome?: string; note?: string; maxRounds: number; rounds: ReviewRound[]; questions?: string[]; createdAt: string; updatedAt: string;
-};
 type Repository = { cloneUrl: string; fullName: string };
 
-const statusLabels: Record<string, string> = {
-  running: "Reviewing", approved: "Approved", "open-findings": "Findings left", stopped: "Stopped", failed: "Failed", interrupted: "Interrupted",
-};
 const statusDots: Record<string, string> = { running: "creating", approved: "running", "open-findings": "failed", stopped: "failed", failed: "failed", interrupted: "" };
 
 export const reviewConfigExample = `# .anvil/review.yml on the default branch; every setting is optional.
@@ -65,6 +57,20 @@ export function PullRequestReviews({ repositories, repoName, pageVisible }: { re
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  // ?review= opens a review's page and &run= one of its agents' sessions;
+  // links in the pull request comment use them.
+  const [selected, setSelected] = useState(() => new URLSearchParams(window.location.search).get("review") || "");
+  const [run, setRun] = useState(() => new URLSearchParams(window.location.search).get("run") || "");
+  const open = useCallback((review: string, task = "") => {
+    setSelected(review); setRun(task);
+    const params = new URLSearchParams(window.location.search);
+    if (review) { params.set("view", "tasks"); params.set("review", review); } else params.delete("review");
+    if (task) params.set("run", task); else params.delete("run");
+    const query = params.toString();
+    window.history.replaceState(window.history.state, "", `${window.location.pathname}${query ? `?${query}` : ""}`);
+    if (review && !task) window.scrollTo({ top: 0 });
+  }, []);
+  const onRun = useCallback((task: string) => open(selected, task), [open, selected]);
 
   async function load() {
     try {
@@ -103,8 +109,13 @@ export function PullRequestReviews({ repositories, repoName, pageVisible }: { re
     }
   }
 
+  const current = loops.find((loop) => loop.id === selected);
+  if (selected && current) return <PullRequestReview loop={current} repoName={repoName} run={run} onRun={onRun} onBack={() => open("")} />;
+  if (selected && !loaded) return <div className="empty-card loading-card"><span className="loader small" /> Loading the review…</div>;
+
   return (
     <div className="pr-reviews">
+      {selected && <p className="inline-error" role="alert">That review is no longer listed. <button type="button" className="link-button" onClick={() => open("")}>Show all reviews</button></p>}
       <div className="tasks-heading"><h2>Pull request reviews</h2><span>{repos.length} {repos.length === 1 ? "repository" : "repositories"}</span></div>
       <p className="task-base-branch-help">When a pull request is opened, a reviewer agent reviews it. If it finds something to fix, an implementer agent fixes it on the pull request's branch and the reviewer looks again, for at most the configured rounds. Anvil keeps one comment on the pull request with each round, what is left and what needs a person. It never merges.</p>
       {!webhookReady && <p className="inline-error" role="alert">Set <code>ANVIL_PUBLIC_URL</code> to the address your git host can reach Anvil at; the webhook sends pull request events there.</p>}
@@ -165,7 +176,9 @@ export function PullRequestReviews({ repositories, repoName, pageVisible }: { re
             const last = loop.rounds[loop.rounds.length - 1];
             const fixes = loop.rounds.filter((round) => round.fixCommit).length;
             return (
-              <article key={loop.id} className="task-card">
+              <article key={loop.id} className="task-card pr-review-card" role="button" tabIndex={0} aria-label={`Open the review of #${loop.pullRequest}`}
+                onClick={(event) => { if (!(event.target as HTMLElement).closest("a")) open(loop.id); }}
+                onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(loop.id); } }}>
                 <span className={`status-dot ${statusDots[loop.status] ?? ""}`} />
                 <div className="task-card-copy">
                   <strong className="task-title">#{loop.pullRequest} {loop.title || loop.headBranch}</strong>
@@ -176,7 +189,7 @@ export function PullRequestReviews({ repositories, repoName, pageVisible }: { re
                 </div>
                 <div className="task-card-actions">
                   <span className={`task-status ${loop.status === "approved" ? "completed" : loop.status === "running" ? "running" : "failed"}`}>{statusLabels[loop.status] || loop.status}</span>
-                  <a className="task-pr-link" href={loop.pullRequestUrl} target="_blank" rel="noreferrer">Pull request ↗</a>
+                  <span className="pr-review-open">Details →</span>
                 </div>
               </article>
             );

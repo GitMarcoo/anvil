@@ -21,6 +21,16 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
   states in the Studio, and the agents' `anvil` tools (merge requests, comments,
   issues, merging) now work with GitLab and GitHub connections as well as
   Forgejo and Gitea. GitLab tokens need the `api` scope for this.
+- **A page for each pull request review, with the agents' sessions.** Click a
+  review under Schedules → Pull request reviews to see each round: the
+  reviewer's summary, every finding by severity and whether it was fixed, the
+  fix and its commit, and what needs a person. **Reviewer session** and
+  **Fixer session** open that agent's conversation with its tool calls, live
+  while it works. The links in the pull request's comment open this page.
+  Claude Code task runs now keep their conversation (`GET /tasks/<id>/chat`).
+  In the Studio, reviewers and fixers work in a **Pull request reviews** room
+  (named like "Reviewer · #59"), and a Claude Code run's panel shows its
+  conversation, with **Open review** for review runs.
 
 - **Slash command suggestions in the Claude Code chat.** Typing `/` lists the
   commands with what they do: Claude Code's built-in ones and the project's and

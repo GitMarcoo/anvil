@@ -222,6 +222,12 @@ func TestReviewLoopFixesThenApproves(t *testing.T) {
 	if !fix.CreatePR || fix.AllowPushBranch != "feature/login" || fix.ContinueBranch != "feature/login" || fix.ExistingPullRequestURL != fake.pull.URL || strings.Join(fix.ValidationCommands, ",") != "go test ./..." {
 		t.Fatalf("fix run = %+v", fix)
 	}
+	for i, step := range []string{"review", "fix", "review"} {
+		task := s.taskSnapshot((*runs)[i].TaskID)
+		if task == nil || task.ExternalID != loop.ID || task.ReviewStep != step || task.ReviewPullRequest != loop.PullRequest {
+			t.Fatalf("run %d should be the loop's %s of #%d: %+v", i, step, loop.PullRequest, task)
+		}
+	}
 	if !strings.Contains(fix.Task, "[nil-deref]") || strings.Contains(fix.Task, "[name]") {
 		t.Fatalf("the fix should only get the findings to fix: %s", fix.Task)
 	}
@@ -232,7 +238,7 @@ func TestReviewLoopFixesThenApproves(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("%d comments, want one that is edited", count)
 	}
-	for _, want := range []string{reviewCommentMarker, "Anvil review: Approved", "### Round 1", "user can be nil", "pushed fix-1", "### Round 2", "No findings", "### Needs a person", "rate limited", "/tasks/"} {
+	for _, want := range []string{reviewCommentMarker, "Anvil review: Approved", "### Round 1", "user can be nil", "pushed fix-1", "### Round 2", "No findings", "### Needs a person", "rate limited", "review=", "run=", "agent session", "Open in Anvil"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("comment is missing %q:\n%s", want, body)
 		}
