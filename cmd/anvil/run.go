@@ -87,9 +87,9 @@ func executeRun(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) 
 		Model:         cfg.Model,
 		ExecutionMode: cfg.ExecutionMode,
 		// Validation runs in the agent's sandbox, so it stays until then.
-		KeepSandbox:   cfg.KeepSandbox || len(cfg.ValidationCommands) > 0,
-		PublishPorts:  cfg.PublishPorts,
-		Timeout:       cfg.Timeout,
+		KeepSandbox:  cfg.KeepSandbox || len(cfg.ValidationCommands) > 0,
+		PublishPorts: cfg.PublishPorts,
+		Timeout:      cfg.Timeout,
 	}
 
 	if !cfg.KeepSandbox && len(cfg.ValidationCommands) > 0 {
