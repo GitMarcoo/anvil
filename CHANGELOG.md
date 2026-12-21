@@ -10,6 +10,13 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
 
 ### Added
 
+- **Pull request reviews.** For a Forgejo repository set up under Schedules →
+  Pull request reviews, a reviewer agent reviews every new pull request. When it
+  finds something to fix, an implementer agent fixes it on the pull request's
+  branch and the reviewer looks again, for at most `max_rounds` rounds. Anvil
+  keeps one comment on the pull request with each round, what is still open and
+  what needs a person. Settings are in `.anvil/review.yml` on the base branch.
+
 - **Slash command suggestions in the Claude Code chat.** Typing `/` lists the
   commands with what they do: Claude Code's built-in ones and the project's and
   your own custom commands and skills, read from the sandbox. ↑↓ choose, Tab or

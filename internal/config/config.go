@@ -100,6 +100,13 @@ type RunConfig struct {
 	// the push then updates (schedule follow-ups).
 	ContinueBranch         string
 	ExistingPullRequestURL string
+	// AllowPushBranch lets the push go to this branch although it is not an
+	// agent/ branch: a review loop fixing the pull request it reviews. Only
+	// Anvil sets it, after checking the branch is that open pull request's.
+	AllowPushBranch string
+	// ReviewOutput makes the run return the review the agent wrote to
+	// .git/ANVIL_REVIEW.json.
+	ReviewOutput bool
 }
 
 func LoadRunConfig(flags RunFlags) (RunConfig, error) {

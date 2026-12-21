@@ -420,6 +420,30 @@ Automated tasks can run on a schedule. In the dashboard, choose a frequency unde
 
 Runs missed while Anvil is down are skipped rather than replayed, and a run is skipped while the previous run of the same schedule is still active. Tokens are not stored with a schedule; runs use the server's configuration. Task runs record their repository, prompt, branch, commit and pull request link. The agent writes the pull request's title and description itself, in `.git/ANVIL_MERGE_REQUEST.md` (never committed), so the pull request says what changed and why rather than repeating the task; Anvil adds the changed files, validation results and the task, folded away. A run whose agent wrote no summary gets the description from the task, as before.
 
+## Pull Request Reviews
+
+Anvil can review every new pull request in a repository and fix what it finds. A reviewer agent reviews the pull request. If it finds something to fix, an implementer agent fixes it on the pull request's own branch and pushes, and the reviewer looks again, for at most `max_rounds` rounds. It only loops when the review finds something. Anvil keeps one comment on the pull request, edited as the review goes: each round's findings and fixes, what is still open, and questions that need a person. It also comments when the review finds nothing. It never merges.
+
+Set it up under **Schedules → Pull request reviews**: pick a Forgejo repository and Anvil adds a webhook for pull request events, using your connection from **Settings → Keys & connections** (it needs admin rights on the repository). The git host must reach Anvil at `ANVIL_PUBLIC_URL`. **Review now** reviews an existing pull request by number.
+
+Settings go in `.anvil/review.yml` on the repository's default branch; every setting is optional. Anvil reads it from the pull request's base branch, never from the pull request itself, so a pull request cannot change how it is reviewed.
+
+```yaml
+max_rounds: 3          # review → fix → review …, at most 10
+on_push: false         # also review new pushes, not only new pull requests
+drafts: false          # also review draft pull requests
+reviewer:   { agent: claude, model: opus }
+implementer: { agent: claude, model: sonnet }
+fix: [blocking, major] # severities the implementer fixes; minor and nit are listed only
+focus: security and error handling
+ignore: ["docs/**"]
+validation: ["go test ./..."]  # must pass in the sandbox before a fix is pushed
+timeout: 30m           # per agent run
+enabled: true
+```
+
+Pull requests from forks are reviewed once and not fixed, since Anvil cannot push to a fork. Pushes the loop makes itself never start another review. A review that was running when Anvil restarted is marked interrupted on the pull request. Over the API: `GET /pr-reviews`, `POST /pr-reviews` (`repoId`, `pullRequest`), and `GET`/`POST /pr-reviews/repos`, `DELETE /pr-reviews/repos/{id}`.
+
 ## API Keys and Claude Code
 
 **Settings** in the dashboard manages provider API keys (Anthropic, OpenAI, GitHub, Google, OpenRouter and the other providers Docker Sandboxes supports). Keys are stored with `sbx secret set` in the Docker Sandboxes secret store: the sandbox proxy adds them to agents' API requests, so a key never enters a sandbox, and Anvil never returns a stored value. Keys still set in `/etc/anvil/anvil.env` are shown as coming from the environment. The Forgejo token stays in `anvil.env` because Anvil itself uses it.

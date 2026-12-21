@@ -146,6 +146,15 @@ func (s *SQLite) migrate(ctx context.Context) error {
 	)`); err != nil {
 		return fmt.Errorf("migrate schedules: %w", err)
 	}
+	for _, table := range []string{"review_repos", "review_loops"} {
+		if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+table+` (
+			id TEXT PRIMARY KEY,
+			item_json TEXT NOT NULL,
+			created_at TEXT NOT NULL
+		)`); err != nil {
+			return fmt.Errorf("migrate %s: %w", table, err)
+		}
+	}
 	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS workspace_templates (
 		id TEXT PRIMARY KEY,
 		template_json TEXT NOT NULL,
@@ -468,4 +477,61 @@ func formatTime(value time.Time) string {
 
 func parseTime(value string) (time.Time, error) {
 	return time.Parse(time.RFC3339Nano, value)
+}
+
+func loadJSONRows[T any](ctx context.Context, s *SQLite, table string) ([]*T, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT item_json FROM `+table+` ORDER BY created_at`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []*T
+	for rows.Next() {
+		var encoded string
+		if err := rows.Scan(&encoded); err != nil {
+			return nil, err
+		}
+		var item T
+		if err := json.Unmarshal([]byte(encoded), &item); err != nil {
+			return nil, fmt.Errorf("decode %s: %w", table, err)
+		}
+		items = append(items, &item)
+	}
+	return items, rows.Err()
+}
+
+func (s *SQLite) saveJSONRow(ctx context.Context, table, id string, createdAt time.Time, item any) error {
+	encoded, err := json.Marshal(item)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO `+table+` (id, item_json, created_at) VALUES (?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET item_json=excluded.item_json`, id, string(encoded), formatTime(createdAt))
+	if err != nil {
+		return fmt.Errorf("save %s %s: %w", table, id, err)
+	}
+	return nil
+}
+
+func (s *SQLite) LoadReviewRepos(ctx context.Context) ([]*server.ReviewRepo, error) {
+	return loadJSONRows[server.ReviewRepo](ctx, s, "review_repos")
+}
+
+func (s *SQLite) SaveReviewRepo(ctx context.Context, repo *server.ReviewRepo) error {
+	return s.saveJSONRow(ctx, "review_repos", repo.ID, repo.CreatedAt, repo)
+}
+
+func (s *SQLite) DeleteReviewRepo(ctx context.Context, id string) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM review_repos WHERE id = ?`, id); err != nil {
+		return fmt.Errorf("delete review repository %s: %w", id, err)
+	}
+	return nil
+}
+
+func (s *SQLite) LoadReviewLoops(ctx context.Context) ([]*server.ReviewLoop, error) {
+	return loadJSONRows[server.ReviewLoop](ctx, s, "review_loops")
+}
+
+func (s *SQLite) SaveReviewLoop(ctx context.Context, loop *server.ReviewLoop) error {
+	return s.saveJSONRow(ctx, "review_loops", loop.ID, loop.CreatedAt, loop)
 }
