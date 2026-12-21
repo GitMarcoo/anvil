@@ -15,6 +15,7 @@ import (
 	"anvil/internal/config"
 	"anvil/internal/forge"
 	gitpkg "anvil/internal/git"
+	"anvil/internal/safefs"
 	"anvil/internal/sandbox"
 	"anvil/internal/server"
 	taskpkg "anvil/internal/task"
@@ -793,7 +794,7 @@ func publishSession(ctx context.Context, session *server.Session, req server.Pub
 	if mergedPR {
 		existingPullRequestURL = ""
 	}
-	result, err := handleRepositoryChanges(ctx, cfg, gitClient, session.WorkspacePath, taskpkg.Task{ID: "session-" + session.ID, RepositoryURL: session.RepositoryURL, Description: cfg.Task, WorkingBranch: workingBranch, BaseBranch: baseBranch}, summary, &cleanupWorkspace, existingPullRequestURL)
+	result, err := handleRepositoryChanges(ctx, cfg, gitClient, session.WorkspacePath, taskpkg.Task{ID: "session-" + session.ID, RepositoryURL: session.RepositoryURL, Description: cfg.Task, WorkingBranch: workingBranch, BaseBranch: baseBranch}, summary, agentSummary{}, sessionSandboxName(session), &cleanupWorkspace, existingPullRequestURL)
 	if err != nil {
 		logger.Error("session publish failed", "error", err)
 		return server.PublishSessionResponse{}, err
@@ -813,7 +814,7 @@ func sessionPublishDescription(session *server.Session) string {
 	}
 	description.WriteString(title)
 	summaryPath := filepath.Join(session.WorkspacePath, ".git", "ANVIL_MERGE_REQUEST.md")
-	if summary, err := os.ReadFile(summaryPath); err == nil && len(summary) <= 64*1024 && strings.TrimSpace(string(summary)) != "" {
+	if summary, err := safefs.ReadGitFile(summaryPath, 64*1024); err == nil && strings.TrimSpace(string(summary)) != "" {
 		description.WriteString("\n\n")
 		description.WriteString(strings.TrimSpace(string(summary)))
 	}
@@ -885,4 +886,12 @@ func sessionSandboxInfo(id string, ports []string, webURL string, openCodeSessio
 		OpenCodeSessionID: openCodeSessionID,
 		PublishedPorts:    ports,
 	}
+}
+
+// sessionSandboxName is the sandbox a session's validation commands run in.
+func sessionSandboxName(session *server.Session) string {
+	if session.Sandbox != nil && session.Sandbox.Name != "" {
+		return session.Sandbox.Name
+	}
+	return sandbox.Name(session.ID)
 }

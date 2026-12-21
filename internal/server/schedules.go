@@ -166,6 +166,10 @@ func (s *Server) runSchedule(id string, now time.Time, manual bool) (*Task, erro
 			skipped = "Skipped: the merge request from the last run is still open (" + lastTask.PullRequestURL + ")"
 		} else {
 			task, _, runErr = s.submitTaskFor(prepared, id, ownerID)
+			if runErr == nil {
+				s.updateTask(task.ID, func(current *Task) { current.ScheduleName = scheduleCopy.Name })
+				task.ScheduleName = scheduleCopy.Name
+			}
 			if runErr == nil && followUpOf != "" {
 				s.updateTask(task.ID, func(current *Task) { current.FollowUpOf = followUpOf })
 				task.FollowUpOf = followUpOf

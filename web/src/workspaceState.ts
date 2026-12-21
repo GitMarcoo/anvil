@@ -5,9 +5,11 @@ export type WorkspaceLike = {
   sleepReason?: string;
   sleepsAt?: string;
   agentState?: string;
+  agentWaitingFor?: string;
+  agentStateReported?: boolean;
   agentWorkingSince?: string;
   agentOutputRate?: number;
-  threads?: { state?: string; workingSince?: string; outputRate?: number }[];
+  threads?: { state?: string; waitingFor?: string; stateReported?: boolean; workingSince?: string; outputRate?: number }[];
 };
 
 export type WorkspaceState = "needs-you" | "working" | "active" | "sleeping";
@@ -15,14 +17,22 @@ export type WorkspaceState = "needs-you" | "working" | "active" | "sleeping";
 export const workspaceStateLabels: Record<WorkspaceState, string> = { "needs-you": "Needs you", working: "Working", active: "Active", sleeping: "Sleeping" };
 
 // workspaceState puts a workspace in one of the four groups the sidebar and the
-// home table use. Working means an agent terminal printed output in the last
-// 90 seconds (or the sandbox is starting); a failed or lost sandbox needs you.
+// home table use. An agent that waits for an answer needs you, and so does a
+// failed or lost sandbox. Working means an agent says so or, when it can't
+// report, printed output in the last 90 seconds (or the sandbox is starting).
 export function workspaceState(workspace: WorkspaceLike): WorkspaceState {
   if (workspace.status === "failed" || workspace.status === "stale") return "needs-you";
   if (workspace.status === "creating" || workspace.status === "restoring") return "working";
   if (workspace.status !== "running") return "sleeping";
+  if (workspace.agentState === "waiting" || workspace.threads?.some((thread) => thread.state === "waiting")) return "needs-you";
   if (workspace.agentState === "working" || workspace.threads?.some((thread) => thread.state === "working")) return "working";
   return "active";
+}
+
+// waitingText says why an agent that reported "waiting" needs someone.
+export function waitingText(waitingFor?: string) {
+  if (waitingFor === "permission") return "Needs your permission";
+  return waitingFor === "error" ? "Stopped on an error" : "Asked you a question";
 }
 
 // workspaceHint is the short text next to a workspace in the sidebar.

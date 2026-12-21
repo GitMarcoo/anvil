@@ -108,11 +108,18 @@ func buildSBXCreateArgs(name string, spec Spec) []string {
 			args = append(args, "--publish", port)
 		}
 	}
-	return append(args, sbxOpenCodeAgent, spec.WorkspacePath)
+	agent := spec.Agent
+	if agent == "" {
+		agent = sbxOpenCodeAgent
+	}
+	return append(args, agent, spec.WorkspacePath)
 }
 
 func buildSBXExecArgs(name string, spec Spec) []string {
-	args := []string{"exec", "--env", openCodeConfigEnv(spec.Model, "")}
+	args := []string{"exec"}
+	if spec.Agent == "" || spec.Agent == sbxOpenCodeAgent {
+		args = append(args, "--env", openCodeConfigEnv(spec.Model, ""))
+	}
 	if spec.OpenAIAPIKey != "" {
 		args = append(args, "--env", "OPENAI_API_KEY")
 	}

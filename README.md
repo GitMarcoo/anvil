@@ -38,7 +38,8 @@ Anvil has its own user accounts, stored in its SQLite database. Each person only
 
 - **Sandboxes sleep on their own** after `ANVIL_IDLE_TIMEOUT` (30 minutes) without use; files and history stay, and opening the workspace wakes it. The header shows "Sleeps in …" and **Keep awake 2 h**.
 - **Several sessions per workspace:** "+ New session" above the panels starts another agent on its own branch and git worktree in the same sandbox. Each can be merged into Main or get its own pull request.
-- **Studio** shows every workspace as a room and every agent at its own cubicle, with what it is doing. Click an agent to see its task and watch its screen without disturbing it.
+- **Studio** shows every workspace as a room and every agent at its own cubicle, with what it is doing. Click an agent to watch its screen without disturbing it, or press **Reply here** to type to it; Claude Code agents show their chat instead, so you can answer them right there. The panel floats over the office: drag it wider, expand it over the whole page, or click the office to close it.
+- **Schedules can use Claude Code** as well as OpenCode, and their runs show up in the Studio's **Scheduled runs** room.
 - **Schedules follow up:** while a schedule's last pull request is open, the next run continues that branch, reads the review comments and CI results first, and pushes to the same pull request. It can also skip, or always start fresh.
 - **Environments** (Settings → Environments): pick an agent and tools; Anvil generates a Dockerfile, builds it with the host's Docker, versions it, and adds the environment's agent guide to the agent's instructions. **Save as environment** on a running workspace captures what was installed there.
 - Design and status: [docs/workspaces.md](docs/workspaces.md).
@@ -222,14 +223,15 @@ These endpoints inherit Anvil's existing **unauthenticated API** access model an
 - `--repo`: required HTTPS Git clone URL.
 - `--task`: required natural-language coding task.
 - `--base-branch`: optional base branch. If omitted, Anvil detects `origin/HEAD`.
-- `--template`: optional Docker Sandboxes template image, such as `docker.io/owner/anvil-opencode:v1`.
-- `--model`: OpenAI model used for execution. Default `openai/gpt-5.5`.
+- `--agent`: coding agent, `opencode` (default) or `claude` for Claude Code.
+- `--template`: optional Docker Sandboxes template image, such as `docker.io/owner/anvil-opencode:v1`. Defaults to the agent's own template.
+- `--model`: model used for execution. For OpenCode a provider/model, default `openai/gpt-5.5`; for Claude Code a Claude Code model such as `sonnet` or `opus`, default Claude Code's own.
 - `--timeout`: maximum task duration. Default `30m`.
 - `--workspace-root`: parent directory for task workspaces. Default OS temp directory.
 - `--db-path`: SQLite database path for persistent Anvil state. Default `/var/lib/anvil/anvil.db`.
 - `--keep-workspace`: preserve workspace after execution.
 - `--verbose`: enable debug logging.
-- `--validation-command`: required validation command; may be supplied multiple times. Parsed into program and arguments, not executed through `sh -c`.
+- `--validation-command`: required validation command; may be supplied multiple times. Parsed into program and arguments, not executed through `sh -c`. It runs inside the task's sandbox (or, when publishing a workspace, the workspace's sandbox), never on the Anvil host, because it runs code the agent wrote.
 - `--commit-message`: commit message. Default `Apply Anvil task <task-id>`.
 - `--create-pr`: stage, commit, push the agent branch, and create a pull request. Default false.
 - `--forge-provider`: forge provider used for pull requests. Default `forgejo`.
@@ -275,13 +277,15 @@ Do not store secrets in Anvil configuration. HTTPS repository URLs containing cr
 
 When `--create-pr` is set and meaningful changes exist, Anvil:
 
-1. Runs configured validation commands.
+1. Runs configured validation commands inside the sandbox.
 2. Stops if required validation fails.
 3. Stages changed files.
 4. Creates a commit on the existing `agent/<task-id>` branch.
 5. Pushes the current `agent/<task-id>` branch without force-pushing.
 6. Creates a Forgejo pull request from the pushed branch to the base branch.
 7. Assigns the pull request to the authenticated Forgejo token user and requests configured reviewers.
+
+Git on the Anvil host never trusts the workspace's `.git`, which the sandbox can change: it reads only the repository's format, remotes and branches from its config, runs no hooks, refuses links in `.git`, and pushes only over https, http or ssh.
 
 Anvil never merges a pull request automatically.
 
@@ -299,6 +303,8 @@ This milestone assumes Docker Sandboxes supports the OpenCode agent. Automated t
 sbx create --name <task-sandbox> [--template <template-image>] opencode <repository-path>
 sbx exec --env OPENAI_API_KEY=<configured-key> <task-sandbox> -- opencode run --auto --model <configured-model> <prompt>
 ```
+
+With `--agent claude` (or `"agent": "claude"` in a task request) the sandbox is created for Claude Code from `docker/sandbox-templates:claude-code`, and it runs `claude -p --permission-mode bypassPermissions [--model <model>] <prompt>`.
 
 Docker Sandboxes runs the agent inside an isolated microVM sandbox with its own Docker daemon, filesystem, and network.
 
@@ -399,7 +405,6 @@ The dashboard installs as an app, with its own icon and window and no browser ba
 
 - **iPhone or iPad:** open Anvil in Safari, tap Share → **Add to Home Screen**.
 - **Mac:** in Safari, File → **Add to Dock** (macOS Sonoma or later). In Chrome or Edge, use the install icon in the address bar.
-- **Native app:** [`apps/apple`](apps/apple/README.md) is a SwiftUI app for iPhone, iPad and Mac with the same Start screen, a workspace list and the full dashboard. Build it with Xcode; it signs in with a personal access token, and `POST /auth/app-session` signs its dashboard view in with the same token.
 
 On iPhone and iPad the app has its own sign-in, separate from Safari: sign in once in the app, and it lasts 30 days. Your phone must be able to reach Anvil, for example on your network or over a VPN such as Tailscale. HTTPS (see [Caddy Reverse Proxy](#caddy-reverse-proxy)) is recommended.
 
@@ -407,11 +412,13 @@ Over the API, `POST /sessions` takes `startAgent` and `instruction`, `POST /sess
 
 ## Scheduled Tasks
 
-Automated tasks can run on a schedule. In the dashboard, choose a frequency under **When** in the task composer (hourly, daily, weekdays, weekly or a custom cron expression); the schedule uses your browser's time zone. The Schedules list shows the next and last run and lets you run, pause or delete a schedule. Over the API, `POST /schedules` takes `cron`, `timezone`, optional `name` and a task request under `task`.
+Automated tasks can run on a schedule. In the dashboard, choose a frequency under **When** in the task composer (hourly, daily, weekdays, weekly or a custom cron expression); the schedule uses your browser's time zone. The Schedules list shows the next and last run and lets you run, pause or delete a schedule.
 
-**Security & bug audit** under **Start from** in the New schedule form fills in a weekly audit (Mondays at 06:00, up to an hour; change anything before saving). The agent runs the project's dependency scanners, reviews the code, fixes each confirmed problem with a test and opens a pull request. Problems that need a decision are listed in `.anvil/security-report.md` in the same pull request. When it finds nothing, there is no pull request. Add your test commands under **Validation commands** so a fix that breaks them is never published, and allow the scanners' databases (such as `vuln.go.dev` and `registry.npmjs.org`) in the sandbox network policy. Like every scheduled task, it runs with OpenCode and the model you pick.
+**Agent** picks who does the work: OpenCode, or Claude Code (with Opus, Sonnet, Haiku or Claude Code's default model). Every run starts in a fresh sandbox, so Claude Code needs the Anthropic API key from **Settings**; a `/login` sign-in made inside a workspace does not carry over. Runs that are going, and those that ended in the last three hours, sit in the **Scheduled runs** room in the Studio, with their status, result and pull request. Over the API, `POST /schedules` takes `cron`, `timezone`, optional `name` and a task request under `task`.
 
-Runs missed while Anvil is down are skipped rather than replayed, and a run is skipped while the previous run of the same schedule is still active. Tokens are not stored with a schedule; runs use the server's configuration. Task runs record their repository, prompt, branch, commit and pull request link.
+**Security & bug audit** under **Start from** in the New schedule form fills in a weekly audit (Mondays at 06:00, up to an hour; change anything before saving). The agent runs the project's dependency scanners, reviews the code, fixes each confirmed problem with a test and opens a pull request. Problems that need a decision are listed in `.anvil/security-report.md` in the same pull request. When it finds nothing, there is no pull request. Add your test commands under **Validation commands** so a fix that breaks them is never published, and allow the scanners' databases (such as `vuln.go.dev` and `registry.npmjs.org`) in the sandbox network policy. It runs with the agent and model you pick.
+
+Runs missed while Anvil is down are skipped rather than replayed, and a run is skipped while the previous run of the same schedule is still active. Tokens are not stored with a schedule; runs use the server's configuration. Task runs record their repository, prompt, branch, commit and pull request link. The agent writes the pull request's title and description itself, in `.git/ANVIL_MERGE_REQUEST.md` (never committed), so the pull request says what changed and why rather than repeating the task; Anvil adds the changed files, validation results and the task, folded away. A run whose agent wrote no summary gets the description from the task, as before.
 
 ## API Keys and Claude Code
 
@@ -419,7 +426,11 @@ Runs missed while Anvil is down are skipped rather than replayed, and a run is s
 
 To work with Claude Code, set the Anthropic key or sign in with `/login` inside the session, then choose **Start with → Claude Code** for a new session. To continue that session from the Claude app on your Mac or phone, turn on **Remote Control** in Settings (the `claude.remoteControl` sandbox setting) and Claude Code sessions start with Remote Control already running (`claude --remote-control`). Remote Control needs a Claude subscription sign-in rather than an API key.
 
-The workspace's Chat panel then shows **Open in Claude app** instead of the terminal: the Remote Control session is named after the workspace (for example "Anvil · Fix login", plus the session name for extra sessions), and the button opens it directly once Remote Control has connected, or the Claude app's session list before that. Codex sessions show their ChatGPT sign-in and **Pair phone** there instead. **Terminal** in the panel's toolbar switches back to the agent's terminal (for `/login`, for example); the choice is remembered in that browser. `GET /sessions/<id>/agent/link` returns the same link for other clients, such as the native app, which opens Claude Code workspaces in the Claude app when you tap them.
+The workspace's Chat panel then shows **Open in Claude app** instead of the terminal: the Remote Control session is named after the workspace (for example "Anvil · Fix login", plus the session name for extra sessions), and the button opens it directly once Remote Control has connected, or the Claude app's session list before that. Codex sessions show their ChatGPT sign-in and **Pair phone** there instead. **Terminal** in the panel's toolbar switches back to the agent's terminal (for `/login`, for example); the choice is remembered in that browser. `GET /sessions/<id>/agent/link` returns the same link for other clients, which can open Claude Code workspaces in the Claude app when you tap them.
+
+### Chat with Claude Code
+
+Claude Code sessions open as a **Chat** in the workspace's Chat panel: your messages, Claude's replies, and each tool call (commands, edited files with their changes, the to-do list) with its result, folded open when something failed. Claude Code itself keeps running in the sandbox's terminal, so nothing changes about how it works: the chat reads the conversation Claude Code writes, and what you send is typed into the same session. Slash commands such as `/model`, `/compact` and `/resume` work as in the terminal; **＋ New chat** sends `/clear`, **Stop** presses Escape, and **⇧⇥** switches Claude's mode as Shift+Tab does. When Claude asks for permission or asks a question, the chat shows that part of its screen with its choices as buttons. **Chat · App · Terminal** in the panel's toolbar switches views at any time, and Remote Control and the Claude app keep working next to the chat. The Studio's panel shows the same chat. Over the API, `GET /sessions/<id>/agent/chat` returns the conversation and `POST /sessions/<id>/agent/input` sends a message or presses a prompt's choice.
 
 To work with Codex, choose **Start with → Codex**. It uses the OpenAI key, or press **Sign in with ChatGPT** above the terminal: Anvil shows a link and a one-time code (ChatGPT's device code sign-in, so nothing has to reach the sandbox), then offers to restart Codex with the sign-in. The sign-in stays in the workspace's sandbox. Codex starts its remote control in the background; press **Pair phone** above the terminal for a short-lived code, then in the ChatGPT app open Codex → Remote → Enter code manually. Remote control needs a ChatGPT sign-in rather than an API key, and a Codex version with `codex remote-control` (update in the sandbox with `npm install -g @openai/codex@latest` if the button says it is missing).
 

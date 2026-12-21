@@ -798,9 +798,45 @@ func (s *Server) gitContext(ctx context.Context, ownerID, sessionID, repoURL str
 	token, err := s.connectionSecret(ctx, connection)
 	if err != nil {
 		s.logger.Warn("git connection token unavailable", "connection_id", connection.ID, "error", err)
+		if s.mustUseOwnGit(ctx, ownerID) {
+			return gitpkg.WithCredentials(ctx, &gitpkg.Credentials{DenyServerAccess: true})
+		}
 		return ctx
 	}
 	return gitpkg.WithCredentials(ctx, &gitpkg.Credentials{BaseURL: connection.BaseURL + "/", Rewrites: rewritePrefixes(connection.BaseURL, repoURL, true), Header: "Authorization: " + gitBasicAuth(connection.Provider, connection.Username, token)})
+}
+
+var errNoOwnForgejo = errors.New("opening a pull request needs your own Forgejo or Gitea connection for this repository; connect it under Settings → Keys & connections")
+
+// ownForgejo returns the Forgejo URL and token of ownerID's own Forgejo or
+// Gitea connection for the repository, when they have one.
+func (s *Server) ownForgejo(ctx context.Context, ownerID, sessionID, repoURL string) (string, string, bool) {
+	connection, err := s.gitConnectionFor(ctx, ownerID, sessionID, repoURL)
+	if err != nil || connection == nil || (connection.Provider != "forgejo" && connection.Provider != "gitea") {
+		return "", "", false
+	}
+	token, err := s.connectionSecret(ctx, connection)
+	if err != nil {
+		return "", "", false
+	}
+	return connection.BaseURL, token, true
+}
+
+// sessionForgejo makes a member's session publish open its pull request with
+// their own Forgejo or Gitea connection rather than the server's token. It
+// returns errNoOwnForgejo when the member has none.
+func (s *Server) sessionForgejo(ctx context.Context, session *Session, req *PublishSessionRequest) error {
+	if strings.TrimSpace(req.ForgejoToken) != "" || !s.mustUseOwnGit(ctx, session.OwnerID) {
+		return nil
+	}
+	if forgejoURL, token, ok := s.ownForgejo(ctx, session.OwnerID, session.ID, session.RepositoryURL); ok {
+		req.ForgejoURL, req.ForgejoToken = forgejoURL, token
+		return nil
+	}
+	if req.CreatePR {
+		return errNoOwnForgejo
+	}
+	return nil
 }
 
 // mustUseOwnGit reports whether ownerID may not use the server's git access.

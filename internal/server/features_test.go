@@ -432,3 +432,46 @@ func TestAutoStartDefaultsAndToggle(t *testing.T) {
 		t.Fatalf("pinned = %+v", updated)
 	}
 }
+
+func TestScheduledRunRecordsAgentAndScheduleName(t *testing.T) {
+	ran := make(chan config.RunConfig, 1)
+	srv := New(func(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) error {
+		ran <- cfg
+		return nil
+	}, slog.Default())
+	handler := srv.Handler()
+	rec := doJSON(t, handler, http.MethodPost, "/schedules", `{"name":"Nightly audit","cron":"@daily","task":{"repo":"https://git.example.com/o/r.git","task":"audit","agent":"claude","model":"opus"}}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	var schedule Schedule
+	_ = json.NewDecoder(rec.Body).Decode(&schedule)
+	if schedule.Task.Agent != "claude" {
+		t.Fatalf("schedule agent = %q", schedule.Task.Agent)
+	}
+	rec = doJSON(t, handler, http.MethodPost, "/schedules/"+schedule.ID+"/run", "")
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("run status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	var task Task
+	_ = json.NewDecoder(rec.Body).Decode(&task)
+	if task.Agent != "claude" || task.ScheduleName != "Nightly audit" {
+		t.Fatalf("task agent %q, schedule name %q", task.Agent, task.ScheduleName)
+	}
+	select {
+	case cfg := <-ran:
+		if cfg.Agent != "claude" || cfg.Model != "opus" || cfg.Template != "docker/sandbox-templates:claude-code" {
+			t.Fatalf("run config agent %q model %q template %q", cfg.Agent, cfg.Model, cfg.Template)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the run never started")
+	}
+	if stored := srv.taskSnapshot(task.ID); stored.ScheduleName != "Nightly audit" || stored.Agent != "claude" {
+		t.Fatalf("stored task = %+v", stored.TaskDetails)
+	}
+
+	// An agent Anvil can't run is refused when the run is asked for.
+	if rec := doJSON(t, handler, http.MethodPost, "/tasks", `{"repo":"https://git.example.com/o/r.git","task":"x","agent":"gemini"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown agent status = %d body = %s", rec.Code, rec.Body.String())
+	}
+}

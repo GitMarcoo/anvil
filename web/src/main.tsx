@@ -15,16 +15,18 @@ import { ThreadActions, WorkspaceSessions, sleepLabel, useWorkspaceThreads } fro
 import { EnvironmentsPanel, environmentPrefillKey } from "./Environments";
 import { WorkspacesHome } from "./WorkspacesHome";
 import { Studio } from "./Studio";
+import { scheduledRoom } from "./studioAgents";
 import { useStudioProgress } from "./studioProgress";
 import { QuickStart } from "./QuickStart";
 import { WorkspaceSide } from "./WorkspaceSide";
-import { workingActivity, workspaceHint, workspaceState } from "./workspaceState";
+import { waitingText, workingActivity, workspaceHint, workspaceState } from "./workspaceState";
 import { heatFor, SmithingMark, SparkBurst, sparksFor, useWorkingTab } from "./SmithingMark";
 import { announceFinish, FinishToasts, playFinishSound, type Finish } from "./FinishAlerts";
 import { loadWorkspaceTemplates, startChoiceFor, type WorkspaceTemplate } from "./WorkspaceTemplates";
 import { memorableName, sessionDisplayName } from "./sessionNames";
 import { CodexRemote } from "./CodexRemote";
-import { AgentLink, AgentViewToggle, storeAgentView, storedAgentView, type AgentView } from "./AgentLink";
+import { AgentLink, AgentViewToggle, storeAgentView, storedAgentView, viewFor, type AgentView } from "./AgentLink";
+import { ClaudeChat } from "./ClaudeChat";
 import { RepositoryPicker, type RepositoryOption, type RepositoryWarning } from "./RepositoryPicker";
 import "./styles.css";
 
@@ -62,9 +64,11 @@ type Session = {
   lastActivityAt?: string;
   template?: string;
   agentState?: string;
+  agentWaitingFor?: string;
+  agentStateReported?: boolean;
   agentWorkingSince?: string;
   agentOutputRate?: number;
-  threads?: { id: string; name: string; branch: string; agent?: string; instruction?: string; state?: string; workingSince?: string; outputRate?: number; pullRequestUrl?: string }[];
+  threads?: { id: string; name: string; branch: string; agent?: string; instruction?: string; state?: string; waitingFor?: string; stateReported?: boolean; workingSince?: string; outputRate?: number; pullRequestUrl?: string }[];
 };
 
 type Usage = {
@@ -171,7 +175,7 @@ function writeBrowserCache<T>(key: string, value: T) {
   }
 }
 
-function TerminalSurface({ session, shell, thread }: { session: Session; shell: boolean; thread?: string }) {
+function TerminalSurface({ session, shell, thread, autoFocus }: { session: Pick<Session, "id">; shell: boolean; thread?: string; autoFocus?: boolean }) {
   const elementRef = useRef<HTMLDivElement | null>(null);
   const terminalRef = useRef<Terminal | null>(null);
   // Starting a shell in the sandbox takes several seconds; show that instead of a blank screen.
@@ -201,6 +205,7 @@ function TerminalSurface({ session, shell, thread }: { session: Session; shell: 
     terminal.open(element);
     fit.fit();
     terminalRef.current = terminal;
+    if (autoFocus) terminal.focus();
 
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     const params = new URLSearchParams();
@@ -435,6 +440,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
   const [agentTerminalRun, setAgentTerminalRun] = useState(0);
   const [agentView, setAgentViewState] = useState<AgentView>(storedAgentView);
   const changeAgentView = (view: AgentView) => { setAgentViewState(view); storeAgentView(view); };
+  const shownAgentView = viewFor(agentView, chatAgent);
   useEffect(() => { if (activeThread && threadsLoaded && !currentThread) setActiveThread(""); }, [activeThread, threadsLoaded, currentThread]);
   const selectedModel = model.trim() || config?.defaultModel || "openai/gpt-5.5";
   const availableModelOptions = modelOptions.length > 0
@@ -516,7 +522,12 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
   const workingCount = sessions.filter((session) => workspaceState(session) === "working").length;
   const workingAgents = sessions.reduce((sum, session) => sum + (session.agentState === "working" ? 1 : 0) + (session.threads || []).filter((thread) => thread.state === "working").length, 0);
   const agentsWorking = workingAgents > 0;
-  const studioProgress = useStudioProgress(sessions, pageVisible);
+  // Studio shows the workspaces, and recent scheduled and one-off runs in a room of their own.
+  const studioWorkspaces = React.useMemo(() => {
+    const room = scheduledRoom(tasks);
+    return room ? [...sessions, room] : sessions;
+  }, [sessions, tasks]);
+  const studioProgress = useStudioProgress(studioWorkspaces, pageVisible);
   useWorkingTab(workingCount);
 
   // A background tab keeps polling, more slowly, while an agent works, so the
@@ -536,7 +547,8 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
     };
   }, [pageVisible, agentsWorking]);
 
-  // Finish alerts: an agent that was working went idle, or its sandbox failed.
+  // Finish alerts: an agent that was working went idle or
+  // waits for someone, or its sandbox failed.
   // Tracking starts with the first list from the server, so states cached from
   // an earlier visit don't raise alerts.
   const [finishes, setFinishes] = useState<Finish[]>([]);
@@ -551,14 +563,15 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
       const name = sessionDisplayName(session);
       const failed = session.status === "failed" || session.status === "stale";
       const agents = [
-        { key: session.id, threadId: undefined as string | undefined, name, detail: `${repositoryName(session.repo) || session.mode} · idle now`, working: session.agentState === "working" },
-        ...(session.threads || []).map((thread) => ({ key: `${session.id}:${thread.id}`, threadId: thread.id, name: thread.name, detail: `Session in ${name} · idle now`, working: thread.state === "working" }))
+        { key: session.id, threadId: undefined as string | undefined, name, place: repositoryName(session.repo) || session.mode, state: session.agentState, waitingFor: session.agentWaitingFor, reported: session.agentStateReported },
+        ...(session.threads || []).map((thread) => ({ key: `${session.id}:${thread.id}`, threadId: thread.id, name: thread.name, place: `Session in ${name}`, state: thread.state, waitingFor: thread.waitingFor, reported: thread.stateReported }))
       ];
       for (const agent of agents) {
-        next.set(agent.key, agent.working);
+        const working = agent.state === "working", waiting = session.status === "running" && agent.state === "waiting";
+        next.set(agent.key, working);
         // Stopping a sandbox by hand also ends the work; that is not news.
-        if (!previous?.get(agent.key) || agent.working || (!failed && session.status !== "running")) continue;
-        found.push({ key: `${agent.key}@${Date.now()}`, workspaceId: session.id, threadId: agent.threadId, name: agent.name, failed, detail: failed ? session.error || "The sandbox stopped with an error." : agent.detail });
+        if (!previous?.get(agent.key) || working || (!failed && session.status !== "running")) continue;
+        found.push({ key: `${agent.key}@${Date.now()}`, workspaceId: session.id, threadId: agent.threadId, name: agent.name, needsYou: failed || waiting, quiet: !agent.reported, detail: failed ? session.error || "The sandbox stopped with an error." : `${agent.place} · ${waiting ? waitingText(agent.waitingFor) : "idle now"}` });
       }
     }
     agentWorkingRef.current = next;
@@ -1463,7 +1476,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
           />
         ) : view === "studio" ? (
           <Studio
-            workspaces={sessions}
+            workspaces={studioWorkspaces}
             loaded={sessionsLoaded}
             ledger={studioProgress.ledger}
             settled={studioProgress.settled}
@@ -1474,6 +1487,12 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
             onOpen={(workspace, thread) => openFromStart(workspace.id, thread)}
             onWake={(workspace) => restartSession(workspace.id)}
             onStartAgent={async (workspace, thread) => { await request(`/sessions/${encodeURIComponent(workspace.id)}/agent/start`, { method: "POST", body: JSON.stringify({ thread }) }); await refresh(); }}
+            renderAgent={(workspace, thread, kind) => kind === "claude"
+              ? <ClaudeChat key={`${workspace.id}-chat-${thread || ""}`} sessionId={workspace.id} thread={thread} autoStart={false} />
+              : workspace.mode === "opencode-web" && !thread
+              ? <OpenCodeChat key={workspace.id} session={workspace} model={selectedModel} models={modelOptions} onModelChange={setModel} onModelsChange={setModelOptions} readOnly={workspace.status !== "running" || !(workspace as Session).sandbox?.webURL} />
+              : <TerminalSurface key={`${workspace.id}-${thread || ""}`} session={workspace} shell={false} thread={thread} autoFocus />}
+            onOpenRuns={() => openView("tasks")}
             onNew={() => openNewSession()}
           />
         ) : view === "tasks" ? (
@@ -1556,11 +1575,13 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
                   <>
                     <div className="panel-toolbar chat-toolbar">
                       <div className="panel-heading"><span className="panel-icon chat-icon">›_</span><div><strong>{activeThread ? `Session · ${currentThread?.name || activeThread}` : activeSession.agent === "claude" ? "Claude Code" : activeSession.agent === "codex" ? "Codex" : "Agent terminal"}</strong><small>{activeSession.agent === "claude" ? <>Remote Control starts automatically; continue in the Claude app</> : activeSession.agent === "codex" ? <>Pair the ChatGPT app to continue on your phone</> : `Interactive ${activeSession.agent || "agent"} session`}</small></div></div>
-                      {chatAgent === "codex" && agentView === "terminal" && <div className="codex-toolbar"><CodexRemote key={`${activeSession.id}-${activeThread}`} sessionId={activeSession.id} thread={activeThread || undefined} onRestarted={() => setAgentTerminalRun((run) => run + 1)} /></div>}
-                      {chatHasApp && <AgentViewToggle view={agentView} onChange={changeAgentView} />}
+                      {chatAgent === "codex" && shownAgentView === "terminal" && <div className="codex-toolbar"><CodexRemote key={`${activeSession.id}-${activeThread}`} sessionId={activeSession.id} thread={activeThread || undefined} onRestarted={() => setAgentTerminalRun((run) => run + 1)} /></div>}
+                      {chatHasApp && <AgentViewToggle view={shownAgentView} onChange={changeAgentView} chat={chatAgent === "claude"} />}
                     </div>
                     <div className="chat-content">
-                    {chatHasApp && agentView === "app"
+                    {chatHasApp && shownAgentView === "chat"
+                      ? <ClaudeChat key={`${activeSession.id}-chat-${activeThread}`} sessionId={activeSession.id} thread={activeThread || undefined} onShowTerminal={() => changeAgentView("terminal")} />
+                      : chatHasApp && shownAgentView === "app"
                       ? <AgentLink key={`${activeSession.id}-${activeThread}`} sessionId={activeSession.id} thread={activeThread || undefined} agent={chatAgent as "claude" | "codex"} onShowTerminal={() => changeAgentView("terminal")} onRestarted={() => setAgentTerminalRun((run) => run + 1)} />
                       : <TerminalSurface key={`${activeSession.id}-agent-${activeThread}-${agentTerminalRun}`} session={activeSession} shell={false} thread={activeThread || undefined} />}
                     </div>

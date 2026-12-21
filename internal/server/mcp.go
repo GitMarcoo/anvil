@@ -83,7 +83,16 @@ func (t *mcpTools) call(ctx context.Context, method, path string, body any) (int
 		reader = bytes.NewReader(nil)
 	}
 	if t.user != nil {
-		ctx = withUser(ctx, t.user)
+		// The MCP server outlives changes to its account, such as an admin
+		// made a member, so the tools act as the account is now.
+		user, err := t.server.auth.store.UserByID(ctx, t.user.ID)
+		if err != nil {
+			return 0, nil, fmt.Errorf("look up account: %w", err)
+		}
+		if user.Disabled {
+			return 0, nil, fmt.Errorf("account is disabled")
+		}
+		ctx = withUser(ctx, user)
 	}
 	req := httptest.NewRequestWithContext(ctx, method, path, reader)
 	req.Header.Set("Content-Type", "application/json")
@@ -161,7 +170,8 @@ type createTaskInput struct {
 	Repo               string   `json:"repo" jsonschema:"repository clone URL, from list_repositories"`
 	Task               string   `json:"task" jsonschema:"what the agent should do"`
 	BaseBranch         string   `json:"baseBranch,omitempty" jsonschema:"branch to start from"`
-	Model              string   `json:"model,omitempty" jsonschema:"provider/model"`
+	Agent              string   `json:"agent,omitempty" jsonschema:"coding agent: opencode (default) or claude"`
+	Model              string   `json:"model,omitempty" jsonschema:"provider/model for opencode; sonnet, opus or a claude- model for claude"`
 	ValidationCommands []string `json:"validationCommands,omitempty" jsonschema:"commands that must pass before publishing, e.g. go test ./..."`
 	CreatePR           bool     `json:"createPR,omitempty" jsonschema:"open a pull request when changes pass validation"`
 	Timeout            string   `json:"timeout,omitempty" jsonschema:"maximum duration such as 30m"`
@@ -184,6 +194,7 @@ func (in createTaskInput) request() CreateTaskRequest {
 		RepositoryURL:      in.Repo,
 		Task:               in.Task,
 		BaseBranch:         in.BaseBranch,
+		Agent:              in.Agent,
 		Model:              in.Model,
 		ValidationCommands: in.ValidationCommands,
 		CreatePR:           in.CreatePR,

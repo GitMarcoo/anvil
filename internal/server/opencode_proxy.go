@@ -385,6 +385,7 @@ func (s *Server) proxyOpenCodeWithID(w http.ResponseWriter, r *http.Request, id 
 		req.URL.RawQuery = r.URL.RawQuery
 		req.Host = target.Host
 		req.Header.Del("Accept-Encoding")
+		withoutAnvilSignIn(req)
 	}
 	proxy.ModifyResponse = func(resp *http.Response) error {
 		contentType := resp.Header.Get("Content-Type")

@@ -23,8 +23,9 @@ func New(sandbox Sandbox) *Runner {
 func (r *Runner) Run(ctx context.Context, t task.Task) error {
 	return r.sandbox.Run(ctx, sandbox.Spec{
 		ID:            t.ID,
+		Agent:         t.Agent,
 		Template:      t.Template,
-		Command:       buildOpenCodeCommand(t),
+		Command:       buildCommand(t),
 		WorkspacePath: t.WorkspacePath,
 		KeepSandbox:   t.KeepSandbox,
 		PublishPorts:  t.PublishPorts,
@@ -41,6 +42,23 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+func buildCommand(t task.Task) []string {
+	if t.Agent == "claude" {
+		return buildClaudeCommand(t)
+	}
+	return buildOpenCodeCommand(t)
+}
+
+// buildClaudeCommand runs Claude Code headless. The sandbox is the boundary,
+// so it doesn't stop to ask for permission.
+func buildClaudeCommand(t task.Task) []string {
+	command := []string{"claude", "-p", "--permission-mode", "bypassPermissions"}
+	if t.Model != "" {
+		command = append(command, "--model", t.Model)
+	}
+	return append(command, BuildPrompt(t, sandbox.WorkspacePath))
 }
 
 func buildOpenCodeCommand(t task.Task) []string {

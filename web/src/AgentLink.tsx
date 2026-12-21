@@ -3,23 +3,33 @@ import { CodexRemote } from "./CodexRemote";
 
 type AgentLinkInfo = { agent: string; name?: string; url?: string; listUrl?: string };
 
-export type AgentView = "app" | "terminal";
+export type AgentView = "chat" | "app" | "terminal";
 
 const viewKey = "anvil.agentView.v1";
 
-// The dashboard shows Claude Code and Codex sessions as a link to their own
-// app by default; the terminal stays one tap away (for /login, for example).
+// The dashboard shows Claude Code sessions as a chat and Codex sessions as a
+// link to their own app by default; the terminal stays one tap away (for
+// /login, for example).
 export function storedAgentView(): AgentView {
-  try { return localStorage.getItem(viewKey) === "terminal" ? "terminal" : "app"; } catch { return "app"; }
+  try {
+    const stored = localStorage.getItem(viewKey);
+    return stored === "terminal" || stored === "app" ? stored : "chat";
+  } catch { return "chat"; }
+}
+
+// viewFor is the view an agent gets: only Claude Code has the chat.
+export function viewFor(view: AgentView, agent: string): AgentView {
+  return view === "chat" && agent !== "claude" ? "app" : view;
 }
 
 export function storeAgentView(view: AgentView) {
   try { localStorage.setItem(viewKey, view); } catch { /* private mode */ }
 }
 
-export function AgentViewToggle({ view, onChange }: { view: AgentView; onChange: (view: AgentView) => void }) {
+export function AgentViewToggle({ view, onChange, chat = false }: { view: AgentView; onChange: (view: AgentView) => void; chat?: boolean }) {
   return (
     <div className="agent-view-toggle" role="group" aria-label="Show this session as">
+      {chat && <button type="button" aria-pressed={view === "chat"} onClick={() => onChange("chat")}>Chat</button>}
       <button type="button" aria-pressed={view === "app"} onClick={() => onChange("app")}>App</button>
       <button type="button" aria-pressed={view === "terminal"} onClick={() => onChange("terminal")}>Terminal</button>
     </div>

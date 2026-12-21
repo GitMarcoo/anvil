@@ -706,6 +706,33 @@ func TestRepeatedDeliveryIsHandledOnce(t *testing.T) {
 	l.work.Wait()
 }
 
+func TestRepeatedDeliveryWithARecasedSignatureIsHandledOnce(t *testing.T) {
+	l, host, _ := newTestLinear(t)
+	linkMarco(t, host)
+	body, _ := json.Marshal(createdEvent())
+	var event map[string]any
+	_ = json.Unmarshal(body, &event)
+	event["webhookTimestamp"] = float64(time.Now().UnixMilli()) + 0.5
+	body, _ = json.Marshal(event)
+	mac := hmac.New(sha256.New, []byte(webhookSecret))
+	mac.Write(body)
+	signature := hex.EncodeToString(mac.Sum(nil))
+	var statuses []string
+	for _, header := range []string{signature, " " + strings.ToUpper(signature) + " "} {
+		req := httptest.NewRequest(http.MethodPost, "/integrations/linear/webhook", strings.NewReader(string(body)))
+		req.Header.Set("Linear-Signature", header)
+		recorder := httptest.NewRecorder()
+		l.webhook(recorder, req)
+		statuses = append(statuses, strings.TrimSpace(recorder.Body.String()))
+	}
+	if !strings.Contains(statuses[0], "accepted") || !strings.Contains(statuses[1], "duplicate") {
+		t.Fatalf("responses = %q", statuses)
+	}
+	waitFor(t, "the agent's first message", func() bool { return len(host.sentMessages()) == 1 })
+	host.emit(t, "conv_1", integrations.AgentEvent{Type: integrations.EventIdle})
+	l.work.Wait()
+}
+
 func TestRepliesNeedALinkedAccountButAnyoneCanStop(t *testing.T) {
 	l, host, api := newTestLinear(t)
 	linkMarco(t, host)

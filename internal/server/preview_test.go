@@ -123,3 +123,40 @@ func TestLocalPreviewDetectsAndProxiesApp(t *testing.T) {
 		t.Fatalf("preview asset status = %d body = %s", assetResponse.Code, assetResponse.Body.String())
 	}
 }
+
+func TestPreviewNeverForwardsTheAnvilSignIn(t *testing.T) {
+	seen := make(chan *http.Request, 1)
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- r
+		_, _ = fmt.Fprint(w, "ok")
+	}))
+	defer app.Close()
+	target, err := url.Parse(app.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binDir := t.TempDir()
+	sbxScript := fmt.Sprintf("#!/bin/sh\nprintf '127.0.0.1:%s->5173/tcp\\n'\n", target.Port())
+	if err := os.WriteFile(filepath.Join(binDir, "sbx"), []byte(sbxScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	srv := New(nil, nil)
+	srv.setSession(&Session{ID: "session-1", Status: "running", Sandbox: &Sandbox{Name: "anvil-session-1", PublishedPorts: []string{"5173"}}})
+	req := httptest.NewRequest(http.MethodGet, "/preview/session-1/5173/", nil)
+	req.Header.Set("Cookie", sessionCookieName+"=secret-session; app=kept")
+	req.Header.Set("Authorization", "Bearer "+accessTokenPrefix+"secret-token")
+	response := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(response, req)
+	if response.Code != http.StatusOK {
+		t.Fatalf("preview status = %d body = %s", response.Code, response.Body.String())
+	}
+	got := <-seen
+	if cookie := got.Header.Get("Cookie"); strings.Contains(cookie, "secret-session") || !strings.Contains(cookie, "app=kept") {
+		t.Fatalf("sandbox got Cookie %q", cookie)
+	}
+	if auth := got.Header.Get("Authorization"); auth != "" {
+		t.Fatalf("sandbox got Authorization %q", auth)
+	}
+}

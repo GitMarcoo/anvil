@@ -127,11 +127,14 @@ type Task struct {
 
 // TaskDetails describes what a task was asked to do and what it produced.
 type TaskDetails struct {
-	Repo           string `json:"repo,omitempty"`
-	Prompt         string `json:"prompt,omitempty"`
-	BaseBranch     string `json:"baseBranch,omitempty"`
-	Model          string `json:"model,omitempty"`
-	ScheduleID     string `json:"scheduleId,omitempty"`
+	Repo       string `json:"repo,omitempty"`
+	Prompt     string `json:"prompt,omitempty"`
+	BaseBranch string `json:"baseBranch,omitempty"`
+	Agent      string `json:"agent,omitempty"`
+	Model      string `json:"model,omitempty"`
+	ScheduleID string `json:"scheduleId,omitempty"`
+	// ScheduleName is the schedule's name when the run started.
+	ScheduleName   string `json:"scheduleName,omitempty"`
 	Result         string `json:"result,omitempty"`
 	Branch         string `json:"branch,omitempty"`
 	Commit         string `json:"commit,omitempty"`
@@ -192,8 +195,10 @@ type Session struct {
 	KeepAwakeUntil time.Time `json:"keepAwakeUntil,omitempty"`
 	// Computed for responses.
 	LastActivityAt time.Time `json:"lastActivityAt,omitempty"`
-	// AgentState is the Main agent terminal's state: working, idle or not-started.
-	AgentState string `json:"agentState,omitempty"`
+	// AgentState is the Main agent terminal's state; see agentActivity.
+	AgentState         string `json:"agentState,omitempty"`
+	AgentWaitingFor    string `json:"agentWaitingFor,omitempty"`
+	AgentStateReported bool   `json:"agentStateReported,omitempty"`
 	// AgentWorkingSince and AgentOutputRate (bytes per second) are set while
 	// the Main agent is working.
 	AgentWorkingSince time.Time `json:"agentWorkingSince,omitempty"`
@@ -265,10 +270,12 @@ type CreateSessionRequest struct {
 }
 
 type CreateTaskRequest struct {
-	ExternalID         string   `json:"externalId,omitempty"`
-	RepositoryURL      string   `json:"repo"`
-	Task               string   `json:"task"`
-	BaseBranch         string   `json:"baseBranch,omitempty"`
+	ExternalID    string `json:"externalId,omitempty"`
+	RepositoryURL string `json:"repo"`
+	Task          string `json:"task"`
+	BaseBranch    string `json:"baseBranch,omitempty"`
+	// Agent is opencode (default) or claude.
+	Agent              string   `json:"agent,omitempty"`
 	Template           string   `json:"template,omitempty"`
 	Model              string   `json:"model,omitempty"`
 	ExecutionMode      string   `json:"executionMode,omitempty"`

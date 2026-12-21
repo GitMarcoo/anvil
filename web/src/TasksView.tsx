@@ -14,8 +14,10 @@ export type Task = {
   repo?: string;
   prompt?: string;
   baseBranch?: string;
+  agent?: string;
   model?: string;
   scheduleId?: string;
+  scheduleName?: string;
   result?: string;
   branch?: string;
   commit?: string;
@@ -27,6 +29,7 @@ type TaskRequest = {
   repo: string;
   task: string;
   baseBranch?: string;
+  agent?: RunAgent;
   model?: string;
   template?: string;
   workspaceRoot?: string;
@@ -49,6 +52,12 @@ type Schedule = {
   followUp?: "follow-up" | "skip" | "fresh";
   lastSkipped?: string;
 };
+
+// The agents a run can use. Claude Code takes its own model names, so it has
+// its own list; "" leaves the choice to Claude Code.
+export type RunAgent = "opencode" | "claude";
+export const runAgentLabels: Record<RunAgent, string> = { opencode: "OpenCode", claude: "Claude Code" };
+const claudeModels = [{ value: "", label: "Claude Code's default" }, { value: "opus", label: "Opus" }, { value: "sonnet", label: "Sonnet" }, { value: "haiku", label: "Haiku" }];
 
 const followUpLabels = { "follow-up": "Follow up on it", skip: "Skip runs while it's open", fresh: "Open a new one each time" } as const;
 const followUpNotes = {
@@ -163,7 +172,10 @@ function ScheduleEditor({ mode, schedule, initialRepo, initialBaseBranch, defaul
   const [repo, setRepo] = useState(schedule?.task.repo || initialRepo || repositories[0]?.cloneUrl || "");
   const [prompt, setPrompt] = useState(schedule?.task.task || "");
   const [baseBranch, setBaseBranch] = useState(schedule?.task.baseBranch || initialBaseBranch || "");
-  const [model, setModel] = useState(schedule?.task.model || defaultModel);
+  const savedAgent: RunAgent = schedule?.task.agent === "claude" ? "claude" : "opencode";
+  const [agent, setAgent] = useState<RunAgent>(savedAgent);
+  const [model, setModel] = useState(savedAgent === "opencode" && schedule?.task.model || defaultModel);
+  const [claudeModel, setClaudeModel] = useState(savedAgent === "claude" ? schedule?.task.model || "" : "");
   const [validation, setValidation] = useState((schedule?.task.validationCommands || []).join("\n"));
   const [createPR, setCreatePR] = useState(schedule?.task.createPR ?? true);
   const [frequency, setFrequency] = useState<Frequency>(initialWhen.frequency);
@@ -197,8 +209,11 @@ function ScheduleEditor({ mode, schedule, initialRepo, initialBaseBranch, defaul
       repo: repo.trim(),
       task: prompt.trim(),
       baseBranch: baseBranch.trim(),
-      model,
-      template: schedule?.task.template || defaultTemplate || "docker/sandbox-templates:opencode",
+      agent,
+      model: agent === "claude" ? claudeModel : model,
+      // A saved template is kept while the agent stays the same. Claude Code
+      // otherwise gets its own template from the server.
+      template: agent === savedAgent && schedule?.task.template ? schedule.task.template : agent === "claude" ? undefined : defaultTemplate || "docker/sandbox-templates:opencode",
       workspaceRoot: schedule?.task.workspaceRoot ?? (defaultWorkspaceRoot || ""),
       validationCommands: validation.split("\n").map((line) => line.trim()).filter(Boolean),
       createPR,
@@ -263,19 +278,29 @@ function ScheduleEditor({ mode, schedule, initialRepo, initialBaseBranch, defaul
     <input id="task-repo" list="task-repository-options" value={repo} onChange={(event) => setRepo(event.target.value)} placeholder="ssh://git@git.example.com/owner/repo.git" />
     <datalist id="task-repository-options">{repositories.map((repository) => <option key={repository.cloneUrl} value={repository.cloneUrl}>{repository.fullName}</option>)}</datalist>
     <small className="task-base-branch-help">{repoName(repo) !== repo ? repoName(repo) : "Choose a connected repository or paste its clone URL."}</small>
-    <div className="task-composer-grid">
+    <div className="task-composer-grid thirds">
       <div>
         <label htmlFor="task-base-branch">Base branch</label>
         <input id="task-base-branch" value={baseBranch} onChange={(event) => setBaseBranch(event.target.value)} placeholder="Repository default" />
       </div>
       <div>
-        <label htmlFor="task-model">Model</label>
-        <select id="task-model" value={model} onChange={(event) => setModel(event.target.value)}>
-          {model && !modelGroups.some((group) => group.options.some((option) => option.value === model)) && <option value={model}>{model}</option>}
-          {modelGroups.map((group) => <optgroup key={group.providerId} label={group.providerName}>{group.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</optgroup>)}
+        <label htmlFor="task-agent">Agent</label>
+        <select id="task-agent" value={agent} onChange={(event) => setAgent(event.target.value as RunAgent)}>
+          {(Object.keys(runAgentLabels) as RunAgent[]).map((key) => <option key={key} value={key}>{runAgentLabels[key]}</option>)}
         </select>
       </div>
+      <div>
+        <label htmlFor="task-model">Model</label>
+        {agent === "claude" ? <select id="task-model" value={claudeModel} onChange={(event) => setClaudeModel(event.target.value)}>
+          {claudeModel && !claudeModels.some((option) => option.value === claudeModel) && <option value={claudeModel}>{claudeModel}</option>}
+          {claudeModels.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </select> : <select id="task-model" value={model} onChange={(event) => setModel(event.target.value)}>
+          {model && !modelGroups.some((group) => group.options.some((option) => option.value === model)) && <option value={model}>{model}</option>}
+          {modelGroups.map((group) => <optgroup key={group.providerId} label={group.providerName}>{group.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</optgroup>)}
+        </select>}
+      </div>
     </div>
+    {agent === "claude" && <small className="task-base-branch-help">Each run starts in a fresh sandbox, so Claude Code uses the Anthropic API key from Settings. A sign-in made with /login inside a workspace doesn't carry over.</small>}
     <label htmlFor="task-validation">Validation commands (optional, one per line)</label>
     <textarea id="task-validation" className="task-validation" value={validation} onChange={(event) => setValidation(event.target.value)} placeholder={"go test ./...\nnpm test"} />
     <small className="task-base-branch-help">Commands run in the repository after the agent finishes; publishing stops if one fails. Leave empty to skip.</small>
@@ -321,7 +346,7 @@ function RunList({ tasks, repoName, scheduleNames, pendingId, onCancel }: { task
         <span className={`status-dot ${task.status}`} />
         <div className="task-card-copy">
           <strong className="task-title">{task.prompt ? task.prompt.split("\n")[0] : task.id}</strong>
-          <small>{[task.repo ? repoName(task.repo) : "", relative(task.createdAt), duration(task) && (active ? `running ${duration(task)}` : `took ${duration(task)}`), task.scheduleId && scheduleNames.size > 0 ? `schedule: ${scheduleNames.get(task.scheduleId) || "deleted"}` : ""].filter(Boolean).join(" · ")}</small>
+          <small>{[task.repo ? repoName(task.repo) : "", runAgentLabels[task.agent as RunAgent] || "", relative(task.createdAt), duration(task) && (active ? `running ${duration(task)}` : `took ${duration(task)}`), task.scheduleId && scheduleNames.size > 0 ? `schedule: ${scheduleNames.get(task.scheduleId) || "deleted"}` : ""].filter(Boolean).join(" · ")}</small>
           {active && (task.message || task.phase) && <p className="task-progress-copy">{task.message || task.phase}</p>}
           {!active && resultLabel(task) && <p className="task-progress-copy">{resultLabel(task)}</p>}
           {task.error && <p className="inline-error">{task.error}</p>}

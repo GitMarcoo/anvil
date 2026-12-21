@@ -50,6 +50,7 @@ func taskRunConfig(req CreateTaskRequest) (config.RunConfig, error) {
 		Task:               req.Task,
 		TaskID:             "",
 		BaseBranch:         req.BaseBranch,
+		Agent:              req.Agent,
 		Template:           req.Template,
 		Model:              req.Model,
 		ExecutionMode:      req.ExecutionMode,
@@ -93,6 +94,15 @@ func (s *Server) submitTaskFor(req CreateTaskRequest, scheduleID string, ownerID
 			return nil, http.StatusForbidden, fmt.Errorf("the task's owner has no git host connection for this repository; connect it under Settings → Keys & connections")
 		}
 	}
+	if ownerID != "" && strings.TrimSpace(req.ForgejoToken) == "" {
+		// Tasks use their owner's git host connection, for cloning and for
+		// opening the pull request. Members never use the server's token.
+		if forgejoURL, token, ok := s.ownForgejo(context.Background(), ownerID, "", cfg.RepositoryURL); ok {
+			cfg.ForgejoURL, cfg.ForgejoToken = forgejoURL, token
+		} else if cfg.CreatePR && s.mustUseOwnGit(context.Background(), ownerID) {
+			return nil, http.StatusForbidden, errNoOwnForgejo
+		}
+	}
 	id, err := taskpkg.NewID()
 	if err != nil {
 		return nil, http.StatusInternalServerError, fmt.Errorf("create task id")
@@ -102,6 +112,7 @@ func (s *Server) submitTaskFor(req CreateTaskRequest, scheduleID string, ownerID
 		Repo:       cfg.RepositoryURL,
 		Prompt:     cfg.Task,
 		BaseBranch: cfg.BaseBranch,
+		Agent:      cfg.Agent,
 		Model:      cfg.Model,
 		ScheduleID: scheduleID,
 	}}
@@ -111,15 +122,6 @@ func (s *Server) submitTaskFor(req CreateTaskRequest, scheduleID string, ownerID
 	accepted := cloneTask(task)
 	s.setTask(task)
 	s.emitTaskEvent(id, "task.queued", "queued", "queued", "Task accepted", nil)
-	if ownerID != "" {
-		// Tasks use their owner's git host connection, for cloning and for
-		// opening the pull request.
-		if connection, err := s.gitConnectionFor(context.Background(), ownerID, "", cfg.RepositoryURL); err == nil && connection != nil && (connection.Provider == "forgejo" || connection.Provider == "gitea") && strings.TrimSpace(req.ForgejoToken) == "" {
-			if token, err := s.connectionSecret(context.Background(), connection); err == nil {
-				cfg.ForgejoURL, cfg.ForgejoToken = connection.BaseURL, token
-			}
-		}
-	}
 	taskCtx, cancel := context.WithCancel(s.gitContext(context.Background(), ownerID, "", cfg.RepositoryURL))
 	s.mu.Lock()
 	s.taskCancels[id] = cancel

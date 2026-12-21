@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 import type { Terminal } from "@xterm/xterm";
 import { sleepLabel } from "./WorkspaceSessions";
 import { SparkBurst } from "./SmithingMark";
 import { Cubicle, hash, walls } from "./StudioArt";
-import { agentsOf, kindLabels, shortRepo, statusText, type Mood, type StudioAgent, type StudioWorkspace } from "./studioAgents";
+import { agentsOf, kindLabels, shortRepo, statusText, type Mood, type StudioAgent, type StudioRun, type StudioWorkspace } from "./studioAgents";
 import { Lounge, People, useOutings } from "./StudioLounge";
 import { levelFor, noProgress, workedMinutes, xpOf, type Ledger, type Progress } from "./studioProgress";
 
@@ -14,7 +14,8 @@ const sizeMarker = /\x1b\]777;anvil-size;(\d+);(\d+)\x07/g;
 
 // WatchScreen shows an agent's terminal live without touching it: it never
 // starts the agent, types, or resizes the terminal (see watchTerminal in
-// internal/server/terminal.go). The text is scaled to fit instead.
+// internal/server/terminal.go). The text is scaled to fit, but never below a
+// readable size: a wider terminal scrolls sideways instead.
 function WatchScreen({ workspaceId, threadId }: { workspaceId: string; threadId?: string }) {
   const elementRef = useRef<HTMLDivElement | null>(null);
   const [status, setStatus] = useState<"connecting" | "live" | "ended" | "lost">("connecting");
@@ -31,7 +32,7 @@ function WatchScreen({ workspaceId, threadId }: { workspaceId: string; threadId?
     void import("@xterm/xterm").then(({ Terminal }) => {
       if (disposed) return;
       const screen = new Terminal({
-        cols: 120, rows: 32, convertEol: true, disableStdin: true, cursorBlink: false, scrollback: 2000, fontSize: 9,
+        cols: 120, rows: 32, convertEol: true, disableStdin: true, cursorBlink: false, scrollback: 2000, fontSize: 12,
         fontFamily: '"JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace',
         theme: { background: "#0b0c0e", foreground: "#e6e7e9", cursor: "#0b0c0e", selectionBackground: "#3a2a1c" }
       });
@@ -41,7 +42,17 @@ function WatchScreen({ workspaceId, threadId }: { workspaceId: string; threadId?
         if (element.clientWidth === 0) return;
         // A monospace character is about 0.6 of its font size wide.
         const size = (element.clientWidth - 14) / (screen.cols * 0.602);
-        screen.options.fontSize = Math.max(6, Math.min(13, Math.floor(size * 4) / 4));
+        screen.options.fontSize = Math.max(12, Math.min(14, Math.floor(size * 4) / 4));
+        follow();
+      };
+      // Keeps the line the agent is at in view when the terminal is taller than
+      // the panel, until someone scrolls away from it.
+      let followed = 0;
+      const follow = () => {
+        if (disposed || Math.abs(element.scrollTop - followed) > 4) return;
+        const rowHeight = (screen.element?.querySelector(".xterm-screen")?.clientHeight || 0) / screen.rows;
+        element.scrollTop = Math.max(0, (screen.buffer.active.cursorY + 4) * rowHeight - element.clientHeight);
+        followed = element.scrollTop;
       };
       scale();
       observer = new ResizeObserver(scale);
@@ -61,7 +72,7 @@ function WatchScreen({ workspaceId, threadId }: { workspaceId: string; threadId?
           for (const [, cols, rows] of data.matchAll(sizeMarker)) { screen.resize(Number(cols), Number(rows)); scale(); }
           if (data.includes(exitedMarker)) ended = true;
           setStatus(ended ? "ended" : "live");
-          screen.write(data);
+          screen.write(data, follow);
         };
         current.onclose = () => {
           if (disposed || socket !== current || ended) return;
@@ -96,14 +107,65 @@ type StudioActions = {
   onOpen: (workspace: StudioWorkspace, threadId?: string) => void;
   onWake: (workspace: StudioWorkspace) => Promise<void>;
   onStartAgent: (workspace: StudioWorkspace, threadId?: string) => Promise<void>;
+  // onOpenRuns shows scheduled and one-off runs on the Schedules page.
+  onOpenRuns: () => void;
+  // renderAgent is the workspace page's own chat or terminal for an agent, to
+  // talk to it without leaving the Studio.
+  renderAgent: (workspace: StudioWorkspace, threadId: string | undefined, kind: string) => ReactNode;
 };
 
-function AgentPanel({ agent, progress, onClose, displayName, repoName, canWake, onOpen, onWake, onStartAgent }: StudioActions & { agent: StudioAgent; progress: Progress; onClose: () => void }) {
+type PanelSize = { width: number; onWidth: (width: number) => void; expanded: boolean; onExpand: (expanded: boolean) => void };
+
+const panelWidthKey = "anvil.studioPanelWidth";
+const clampWidth = (width: number) => Math.round(Math.max(30, Math.min(80, width)));
+
+// PanelDivider resizes the panel by dragging or with the arrow keys. The width
+// is a percentage of the Studio.
+function PanelDivider({ width, onWidth }: Pick<PanelSize, "width" | "onWidth">) {
+  const stop = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    document.body.classList.remove("resizing-workspace");
+  };
+  useEffect(() => () => document.body.classList.remove("resizing-workspace"), []);
+  return <div className="studio-divider" role="separator" aria-label="Resize agent panel" aria-orientation="vertical" aria-valuemin={30} aria-valuemax={80} aria-valuenow={width} tabIndex={0}
+    onPointerDown={(event) => { event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); document.body.classList.add("resizing-workspace"); }}
+    onPointerMove={(event) => {
+      const bounds = event.currentTarget.closest(".studio-view")?.getBoundingClientRect();
+      if (bounds && event.currentTarget.hasPointerCapture(event.pointerId)) onWidth(((bounds.right - event.clientX) / bounds.width) * 100);
+    }}
+    onPointerUp={stop} onPointerCancel={stop}
+    onKeyDown={(event) => {
+      const next = { ArrowLeft: width + 2, ArrowRight: width - 2, Home: 80, End: 30 }[event.key];
+      if (next !== undefined) { event.preventDefault(); onWidth(next); }
+    }} />;
+}
+
+const waitingExplanation: Record<string, string> = {
+  permission: "It wants your permission before it goes on.",
+  question: "It asked you something and waits for your answer.",
+  error: "It stopped because of an error. Its screen shows what went wrong."
+};
+
+// runNote explains a scheduled or one-off run, which has no screen to watch.
+function runNote(run: StudioRun) {
+  switch (run.status) {
+    case "queued": return "Waiting for its turn: Anvil runs one task at a time.";
+    case "running": return `${run.message || "The agent is working"}. A run works on its own in its own sandbox, so there is no screen to watch; it reports back here when it is done.`;
+    case "failed": return run.error || "The run failed.";
+    case "cancelled": return "This run was cancelled.";
+  }
+  if (run.pullRequestUrl) return `Finished and opened a pull request${run.changedFiles ? ` changing ${run.changedFiles} file${run.changedFiles === 1 ? "" : "s"}` : ""}.`;
+  return run.result === "no_changes" ? "Finished without changing anything, so there is no pull request." : run.branch ? `Finished and pushed ${run.branch}.` : "Finished.";
+}
+
+function AgentPanel({ agent, progress, onClose, width, onWidth, expanded, onExpand, displayName, repoName, canWake, onOpen, onWake, onStartAgent, onOpenRuns, renderAgent }: StudioActions & PanelSize & { agent: StudioAgent; progress: Progress; onClose: () => void }) {
   const { workspace, mood } = agent;
   const xp = xpOf(progress), level = levelFor(xp);
   const count = (items: string[]) => `${items.length} pull request${items.length === 1 ? "" : "s"}`;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // Watching is the default, because replying resizes the agent's terminal.
+  const [replying, setReplying] = useState(false);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   useEffect(() => headingRef.current?.focus({ preventScroll: true }), []);
   async function run(action: () => Promise<void>) {
@@ -111,35 +173,59 @@ function AgentPanel({ agent, progress, onClose, displayName, repoName, canWake, 
     try { await action(); } catch (actionError) { setError(actionError instanceof Error ? actionError.message : String(actionError)); } finally { setBusy(false); }
   }
   const explanation: Record<Mood, string> = {
-    working: "", idle: agent.watchable ? "Waiting for its next instruction." : "This agent works in the workspace's chat. Open it to follow along.",
+    working: "", idle: agent.reported ? "Done, and ready for its next instruction." : agent.watchable ? "Nothing on its screen for 90 seconds, so it is probably done. This agent doesn't report its state to Anvil: look at its screen to be sure." : "",
     off: "This agent hasn't been started yet.", starting: "The sandbox is starting.",
-    sleeping: "The sandbox is off. Files, branch and history are kept.", "needs-you": workspace.error || "The sandbox stopped with an error."
+    sleeping: "The sandbox is off. Files, branch and history are kept.", "needs-you": agent.waitingFor ? waitingExplanation[agent.waitingFor] || waitingExplanation.question : workspace.error || "The sandbox stopped with an error."
   };
-  const facts: [string, ReactNode][] = [["Agent", kindLabels[agent.kind] || agent.kind], ["Workspace", displayName(workspace)]];
-  if (workspace.repo) facts.push(["Repository", repoName(workspace.repo)]);
+  const facts: [string, ReactNode][] = [["Agent", kindLabels[agent.kind] || agent.kind], agent.run ? ["Started by", agent.run.scheduleId ? `Schedule “${agent.name}”` : "A one-off run"] : ["Workspace", displayName(workspace)]];
+  const repo = agent.run ? agent.run.repo : workspace.repo;
+  if (repo) facts.push(["Repository", repoName(repo)]);
   if (agent.branch) facts.push(["Branch", <code key="branch">{agent.branch}</code>]);
-  if (workspace.status === "running" && sleepLabel(workspace.sleepsAt)) facts.push(["Sandbox", sleepLabel(workspace.sleepsAt)]);
-  return <aside className="studio-panel" aria-labelledby="studio-panel-title" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } }}>
+  if (!agent.run && workspace.status === "running" && sleepLabel(workspace.sleepsAt)) facts.push(["Sandbox", sleepLabel(workspace.sleepsAt)]);
+  const note = agent.run ? runNote(agent.run) : explanation[mood];
+  const running = !agent.run && (mood === "working" || mood === "idle" || !!agent.waitingFor);
+  // OpenCode and Claude Code agents have a chat, which never touches the
+  // terminal; the others are watched, and replying opens their terminal.
+  const chatting = running && (!agent.watchable || agent.kind === "claude");
+  const live = chatting || (running && replying);
+  return <aside className={`studio-panel${running ? " has-screen" : ""}${expanded ? " expanded" : ""}`} aria-labelledby="studio-panel-title" onKeyDown={(event) => {
+    // In the agent's own terminal or chat, Escape is for the agent.
+    if (event.key !== "Escape" || (event.target as Element).closest(".studio-live")) return;
+    event.stopPropagation();
+    onClose();
+  }}>
+    {!expanded && <PanelDivider width={width} onWidth={onWidth} />}
     <header>
       <div><h2 id="studio-panel-title" ref={headingRef} tabIndex={-1}>{agent.name}</h2><span className={`studio-status ${mood}`}><i />{statusText(agent)}</span></div>
+      <button type="button" className="studio-expand" aria-pressed={expanded} onClick={() => onExpand(!expanded)}>{expanded ? "Shrink" : "Expand"}</button>
       <button type="button" className="studio-close" aria-label="Close" onClick={onClose}>×</button>
     </header>
-    <div className="studio-level">
-      <div><strong>Level {level.level} · {level.title}</strong><span>{xp} / {level.to} XP</span></div>
-      <XpBar share={level.share} label={`${xp} of ${level.to} XP`} />
-      <small>{workedMinutes(progress)} min at work · {count(progress.opened)} opened · {progress.merged.length} merged</small>
-    </div>
-    {agent.task && <div className="studio-task"><h3>Task</h3><p>{agent.task}</p></div>}
-    {explanation[mood] && <p className={`studio-explain${mood === "needs-you" ? " alert" : ""}`}>{explanation[mood]}</p>}
-    {agent.watchable && (mood === "working" || mood === "idle") && <WatchScreen key={agent.key} workspaceId={workspace.id} threadId={agent.threadId} />}
-    <dl>{facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+    {note && <p className={`studio-explain${mood === "needs-you" ? " alert" : ""}`}>{note}</p>}
+    {live ? <div className="studio-live">{renderAgent(workspace, agent.threadId, agent.kind)}</div>
+      : running && <WatchScreen key={agent.key} workspaceId={workspace.id} threadId={agent.threadId} />}
     {error && <p className="inline-error" role="alert">{error}</p>}
-    <footer>
+    {agent.run ? <footer>
+      <button type="button" className={agent.run.pullRequestUrl ? "" : "primary"} onClick={onOpenRuns}>See runs in Schedules</button>
+      {agent.pullRequestUrl && <a className="primary" href={agent.pullRequestUrl} target="_blank" rel="noreferrer">Pull request ↗</a>}
+    </footer> : <footer>
       {canWake(workspace) && <button type="button" className="primary" disabled={busy} onClick={() => void run(() => onWake(workspace))}>{mood === "sleeping" ? "Wake" : "Restart sandbox"}</button>}
       {mood === "off" && agent.watchable && <button type="button" className="primary" disabled={busy} onClick={() => void run(() => onStartAgent(workspace, agent.threadId))}>{busy ? "Starting…" : "Start agent"}</button>}
-      <button type="button" className={mood === "working" || mood === "idle" ? "primary" : ""} onClick={() => onOpen(workspace, agent.threadId)}>{mood === "sleeping" && workspace.sleepReason === "idle" ? "Wake and open" : "Open workspace"}</button>
+      {running && !chatting && <button type="button" className={replying ? "" : "primary"} onClick={() => setReplying(!replying)}>{replying ? "Back to watching" : agent.waitingFor ? "Answer here" : "Reply here"}</button>}
+      <button type="button" onClick={() => onOpen(workspace, agent.threadId)}>{mood === "sleeping" && workspace.sleepReason === "idle" ? "Wake and open" : "Open workspace"}</button>
       {agent.pullRequestUrl && <a href={agent.pullRequestUrl} target="_blank" rel="noreferrer">Pull request ↗</a>}
-    </footer>
+    </footer>}
+    <details className="studio-details" key={running ? "screen" : "facts"} open={!running}>
+      <summary>Task and details</summary>
+      <div>
+        {agent.task && <div className="studio-task"><h3>Task</h3><p>{agent.task}</p></div>}
+        <dl>{facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+        <div className="studio-level">
+          <div><strong>Level {level.level} · {level.title}</strong><span>{xp} / {level.to} XP</span></div>
+          <XpBar share={level.share} label={`${xp} of ${level.to} XP`} />
+          <small>{workedMinutes(progress)} min at work · {count(progress.opened)} opened · {progress.merged.length} merged</small>
+        </div>
+      </div>
+    </details>
   </aside>;
 }
 
@@ -171,7 +257,7 @@ function useCheers(agents: StudioAgent[], ledger: Ledger, settled: boolean) {
       const news: string[] = [];
       if (now.merged > before.merged) { add(gained); news.push("got a pull request merged"); }
       else if (now.opened > before.opened) { add(gained); news.push("opened a pull request"); }
-      else if (before.mood === "working" && agent.mood === "idle") add("Done!");
+      else if (before.mood === "working" && agent.mood === "idle" && agent.reported) add("Done!");
       if (level > before.level) { add(`Level ${level}!`); news.push(`reached level ${level} · ${title}`); }
       if (news.length > 0) found[found.length - 1].banner = `${agent.name} ${news.join(" and ")}`;
     }
@@ -195,14 +281,18 @@ function XpBar({ share, label }: { share: number; label: string }) {
 }
 
 // Studio draws every workspace as a room and every agent as someone at a
-// cubicle in it. Clicking an agent shows its task and its live screen.
+// cubicle in it. Clicking an agent opens its live screen or chat.
 export function Studio({ workspaces, loaded, ledger, settled, visible, onNew, ...actions }: StudioActions & { workspaces: StudioWorkspace[]; loaded: boolean; ledger: Ledger; settled: boolean; visible: boolean; onNew: () => void }) {
   const [selectedKey, setSelectedKey] = useState("");
+  const [expanded, setExpanded] = useState(false);
+  const [panelWidth, setPanelWidth] = useState(() => {
+    try { return clampWidth(Number(window.localStorage.getItem(panelWidthKey)) || 55); } catch { return 55; }
+  });
   const floorRef = useRef<HTMLDivElement | null>(null);
-  // Pinned rooms first, then the oldest. Rooms don't move when an agent gets
-  // busy, so people can remember who sits where.
+  // Pinned rooms first, then the oldest, and scheduled runs last. Rooms don't
+  // move when an agent gets busy, so people can remember who sits where.
   const rooms = [...workspaces]
-    .sort((left, right) => Number(!!right.isMain) - Number(!!left.isMain) || (left.createdAt || "").localeCompare(right.createdAt || "") || left.id.localeCompare(right.id))
+    .sort((left, right) => Number(!!left.runs) - Number(!!right.runs) || Number(!!right.isMain) - Number(!!left.isMain) || (left.createdAt || "").localeCompare(right.createdAt || "") || left.id.localeCompare(right.id))
     .map((workspace) => ({ workspace, agents: agentsOf(workspace) }));
   const agents = rooms.flatMap((room) => room.agents);
   const selected = agents.find((agent) => agent.key === selectedKey);
@@ -217,13 +307,24 @@ export function Studio({ workspaces, loaded, ledger, settled, visible, onNew, ..
   function close() {
     const key = selectedKey;
     setSelectedKey("");
-    [...(floorRef.current?.querySelectorAll<HTMLButtonElement>("[data-agent]") || [])].find((desk) => desk.dataset.agent === key)?.focus({ preventScroll: true });
+    setExpanded(false);
+    // After the render, because the desks can't be focused behind an expanded panel.
+    window.requestAnimationFrame(() => [...(floorRef.current?.querySelectorAll<HTMLButtonElement>("[data-agent]") || [])].find((desk) => desk.dataset.agent === key)?.focus({ preventScroll: true }));
   }
 
-  return <section className={`studio-view${selected ? " has-panel" : ""}`}>
+  function resizePanel(width: number) {
+    const next = clampWidth(width);
+    setPanelWidth(next);
+    try { window.localStorage.setItem(panelWidthKey, String(next)); } catch { /* The width just isn't remembered. */ }
+  }
+
+  return <section className={`studio-view${selected ? " has-panel" : ""}`} style={{ "--studio-panel": `${panelWidth}%` } as CSSProperties}>
     {banner && <Confetti key={`confetti-${banner.id}`} />}
     <div className="studio-banner-place" role="status">{banner && <div key={banner.id} className="studio-banner"><SparkBurst />★ {banner.banner}</div>}</div>
-    <div className="studio-main">
+    <div className="studio-main" inert={!!selected && expanded} onPointerDown={(event) => {
+      // Like a popover: clicking the office away from any agent closes the panel.
+      if (selected && !(event.target as Element).closest("button, a, input, select, textarea")) { setSelectedKey(""); setExpanded(false); }
+    }}>
       <div className="home-header"><h1>Studio</h1><button type="button" className="action-button compact" onClick={onNew}>＋ New workspace</button></div>
       <ul className="studio-score" aria-label="Studio at a glance">
         <li className="level"><strong>Level {studio.level}</strong><XpBar share={studio.share} label={`${studioXp} of ${studio.to} XP`} /><span>{studioXp} XP</span></li>
@@ -236,7 +337,7 @@ export function Studio({ workspaces, loaded, ledger, settled, visible, onNew, ..
       <div className="studio-floor" ref={floorRef}>
         {rooms.length > 0 && <Lounge outings={outings} visible={visible} />}
         {rooms.map(({ workspace, agents: team }) => {
-          const name = actions.displayName(workspace), repo = shortRepo(workspace.repo || "");
+          const name = workspace.runs ? workspace.title || "Scheduled runs" : actions.displayName(workspace), repo = shortRepo(workspace.repo || "");
           const dark = !["running", "creating", "restoring", "failed", "stale"].includes(workspace.status);
           return <section key={workspace.id} className={`studio-room${dark ? " dark" : ""}`} aria-label={name} style={{ "--desks": Math.min(team.length, 4) } as CSSProperties}>
             <h2 title={name}>{workspace.isMain && <span role="img" aria-label="Pinned">★</span>}<span>{name}</span>{repo && repo !== name && !name.startsWith(`${repo} ·`) && <small>{repo}</small>}</h2>
@@ -257,6 +358,6 @@ export function Studio({ workspaces, loaded, ledger, settled, visible, onNew, ..
       </div>
       {rooms.length > 0 && <p className="home-note">Agents earn 1 XP a minute at work, 100 for opening a pull request and 300 more when it is merged. The cup on a desk is silver until then, and gold after. XP is kept in this browser.</p>}
     </div>
-    {selected && <AgentPanel key={selected.key} agent={selected} progress={ledger[selected.key] || noProgress} onClose={close} {...actions} />}
+    {selected && <AgentPanel key={selected.key} agent={selected} progress={ledger[selected.key] || noProgress} onClose={close} width={panelWidth} onWidth={resizePanel} expanded={expanded} onExpand={setExpanded} {...actions} />}
   </section>;
 }

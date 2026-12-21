@@ -149,7 +149,7 @@ func TestPullDefaultBranchIntoCurrentBranch(t *testing.T) {
 	if err != nil || pushed.Changed {
 		t.Fatalf("push existing commits = %+v, %v", pushed, err)
 	}
-	if remoteLog, err := output(ctx, remote, "log", "--oneline", "-1", "feature/ui"); err != nil || !strings.Contains(remoteLog, "agent commit") {
+	if remoteLog, err := gitOutput(ctx, remote, "log", "--oneline", "-1", "feature/ui"); err != nil || !strings.Contains(remoteLog, "agent commit") {
 		t.Fatalf("remote feature/ui = %q, %v", remoteLog, err)
 	}
 }
@@ -246,6 +246,29 @@ func TestCommitCreatesCommit(t *testing.T) {
 	}
 }
 
+func TestCheckoutRefusesOptionAsBranch(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	ctx := context.Background()
+	repo := t.TempDir()
+	runGit(t, ctx, repo, "init", "-b", "main")
+	writeFile(t, repo, "README.md", "hello\n")
+	runGit(t, ctx, repo, "add", ".")
+	runGit(t, ctx, repo, "-c", "user.name=Anvil", "-c", "user.email=anvil@example.invalid", "commit", "-m", "initial")
+	secret := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(secret, []byte("do-not-print\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := NewClient().Checkout(ctx, repo, "--pathspec-from-file="+secret)
+	if err == nil {
+		t.Fatal("expected an option to be refused as a branch")
+	}
+	if strings.Contains(err.Error(), "do-not-print") {
+		t.Fatalf("checkout read the file: %v", err)
+	}
+}
+
 func TestPushBranchRefusesNonAgentBranch(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
@@ -259,12 +282,21 @@ func TestPushBranchRefusesNonAgentBranch(t *testing.T) {
 }
 
 func TestBuildPushCommand(t *testing.T) {
-	cmd := buildPushCommand(context.Background(), "/repo", "agent/test")
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	repo := t.TempDir()
+	runGit(t, context.Background(), repo, "init", "-b", "main")
+	cmd, cleanup, err := buildPushCommand(context.Background(), repo, "agent/test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
 	want := []string{"git", "push", "origin", "agent/test"}
 	if !reflect.DeepEqual(cmd.Args, want) {
 		t.Fatalf("Args = %#v, want %#v", cmd.Args, want)
 	}
-	if cmd.Dir != "/repo" {
+	if cmd.Dir != repo {
 		t.Fatalf("Dir = %q", cmd.Dir)
 	}
 	for _, env := range cmd.Env {
@@ -300,4 +332,13 @@ func writeFile(t *testing.T, root, name, content string) {
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// gitOutput runs plain git, for looking at test repositories such as a bare
+// remote, which the trusted setup does not handle.
+func gitOutput(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	return string(out), err
 }

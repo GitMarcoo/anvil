@@ -6,21 +6,94 @@ A release pull request into `public` adds a `## vX.Y.Z` section here. That
 section becomes the notes of the Forgejo and GitHub releases, and its version is
 the tag the merge gets. Changes not released yet go under `## Unreleased`.
 
-## Unreleased
+## v0.5.0
 
 ### Added
 
+- **Chat with Claude Code.** Claude Code sessions open as a chat in the
+  workspace's Chat panel and the Studio: messages, Claude's replies, tool calls
+  with their results and file changes, and permission prompts and questions as
+  buttons. Claude Code keeps running in its terminal, so slash commands,
+  Remote Control and the Claude app work as before; **Chat · App · Terminal**
+  switches views. New: `GET /sessions/<id>/agent/chat` and
+  `POST /sessions/<id>/agent/input`.
 - **Security & bug audit schedule.** **Schedules → New schedule → Security & bug
   audit** fills in a weekly run that checks the code and its dependencies, fixes
   confirmed problems with a test for each, and opens a pull request. What it
   can't safely fix is listed in `.anvil/security-report.md` in the same pull
   request.
+- **Claude Code for schedules.** Pick **Agent → Claude Code** (and Opus, Sonnet
+  or Haiku) for a schedule or a one-off run. It runs headless in a Claude Code
+  sandbox and needs the Anthropic key from Settings. The API takes
+  `"agent": "claude"`, and `anvil run` takes `--agent claude`.
+- **Scheduled runs in the Studio.** Runs that are going, and those that ended in
+  the last three hours, get a desk in a **Scheduled runs** room, with their
+  status, result and pull request.
 - **Studio.** A new page draws your agents as pixel-art people in an office:
   each workspace is a room and each agent has its own cubicle. You can see who
-  is typing, idle, asleep or needs you. Click an agent for its task and its live
-  screen; looking never starts, resizes or types into the agent. Idle agents walk
+  is typing, idle, asleep or needs you. Click an agent for its live screen;
+  looking never starts, resizes or types into the agent. **Reply here** lets you
+  type to it in the same floating panel, which you can drag wider or expand. Idle agents walk
   to a shared lounge, and agents level up as they work and get pull requests
   opened and merged (merges count for Forgejo and Gitea).
+
+### Changed
+
+- **Pull requests from schedules and runs say what was done.** The agent
+  writes its own summary in `.git/ANVIL_MERGE_REQUEST.md` (a `# Title` line and
+  sections such as Why, What Was Implemented and Validation). Anvil uses it for
+  the pull request's title, description and commit message, followed by the
+  changed files and, folded away, the task the agent was given. Without a
+  summary, pull requests look as before. The Security & bug audit lists each fix
+  and each open decision in the pull request itself.
+
+### Removed
+
+- **Native app for iPhone, iPad and Mac** (`apps/apple`) and the GitHub
+  workflow that built `Anvil-macOS.zip`. Install the dashboard as an app
+  instead (Safari → Add to Home Screen or Add to Dock, or the install icon in
+  Chrome and Edge). `POST /auth/app-session` stays.
+
+### Security
+
+- **Validation commands run inside the sandbox.** They used to run on the Anvil
+  host as the server's user, so anyone who could start a task, schedule or
+  publish could run programs there and read its keys and every account's
+  tokens, and even ordinary commands such as `go test ./...` ran code the agent
+  wrote. A task's commands now run in its own sandbox, which is kept until they
+  finish; a workspace's run in the workspace's sandbox. With no sandbox to run
+  in, validation is refused.
+- **Host git no longer trusts the workspace's `.git`.** The sandbox can
+  change anything in it, and git on the Anvil host used to read its config and
+  hooks, so code in the sandbox could make Anvil run programs on the host
+  (core.fsmonitor, hooks, filter and diff drivers, the SSH command, a local
+  remote's receive-pack) the next time it showed changes, committed, pushed or
+  merged. Anvil now points host git at a private copy holding only the
+  repository's format, remotes and branches, with no hooks; refuses `.git`
+  directories that are links or worktrees that point outside their
+  repository; and only talks to https, http and ssh remotes.
+- **Files in `.git` stay inside the workspace.** Anvil writes start scripts,
+  agent state, instructions and the VS Code editor into the workspace's `.git`
+  and reads some back. A link planted there could make the host overwrite one
+  of its own files or copy one into the sandbox; these now go through a
+  workspace root that refuses any path, links included, that leads outside.
+- **Fixes from the first weekly Security & bug audit**, each with a test:
+  - High: a member's pull request used the server's Forgejo token, also at a
+    Forgejo URL the member chose. Members now use their own Forgejo or Gitea
+    connection, or the request is refused.
+  - High: a branch name starting with `-` reached `git checkout` as an option.
+    Such names are refused.
+  - High: the preview and OpenCode proxies passed the Anvil sign-in (session
+    cookie and access tokens) on to code in the sandbox. Both now remove it.
+  - Medium: git fell back to the server's SSH access when a member's token
+    could not be read. Members are refused instead.
+  - Medium: MCP tools kept the role an account had when it first connected.
+    Each call now uses the account as it is, and disabled accounts are refused.
+  - Low: a Linear webhook could be replayed by changing the case or spacing of
+    its signature.
+- `golang.org/x/net` v0.64.0 (GO-2026-7052, GO-2026-7051) and
+  `golang.org/x/crypto` v0.60.0; vite 8.4.4 and source-map-js 1.2.2 in the
+  dashboard's lockfile.
 
 ## v0.4.1
 

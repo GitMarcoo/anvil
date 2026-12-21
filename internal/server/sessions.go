@@ -41,6 +41,10 @@ func (s *Server) publishSession(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if err := s.sessionForgejo(r.Context(), session, &req); err != nil {
+		writeError(w, http.StatusForbidden, err.Error())
+		return
+	}
 	s.gitOps.Lock()
 	result, err := s.publisher(s.gitContext(r.Context(), session.OwnerID, id, session.RepositoryURL), session, req, s.logger.With("session_id", id))
 	s.gitOps.Unlock()
@@ -225,7 +229,8 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	for _, session := range sessions {
 		// The dashboard lists every workspace's state without asking each one.
 		activity := s.terminalActivity(terminalKey(session.ID, false))
-		session.AgentState, session.AgentWorkingSince, session.AgentOutputRate = activity.State, activity.WorkingSince, activity.OutputRate
+		session.AgentState, session.AgentWaitingFor, session.AgentStateReported = activity.State, activity.WaitingFor, activity.Reported
+		session.AgentWorkingSince, session.AgentOutputRate = activity.WorkingSince, activity.OutputRate
 		for i := range session.Threads {
 			s.decorateThread(session.ID, &session.Threads[i])
 		}

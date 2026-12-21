@@ -35,6 +35,13 @@ func credentialsFrom(ctx context.Context) *Credentials {
 	return creds
 }
 
+// DeniesServerAccess reports whether git commands run with ctx refuse the
+// server's own SSH access.
+func DeniesServerAccess(ctx context.Context) bool {
+	creds := credentialsFrom(ctx)
+	return creds != nil && creds.DenyServerAccess
+}
+
 // applyCredentials adds the context's credentials to a git command.
 func applyCredentials(ctx context.Context, cmd *exec.Cmd) {
 	creds := credentialsFrom(ctx)
