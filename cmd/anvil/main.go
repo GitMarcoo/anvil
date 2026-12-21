@@ -87,6 +87,7 @@ func newServeCommand() *cobra.Command {
 			if err := srv.SetReviewStore(cmd.Context(), sessionStore); err != nil {
 				return fmt.Errorf("load pull request reviews: %w", err)
 			}
+			srv.StartReviewPolling(cmd.Context())
 			if err := enableAccounts(cmd.Context(), srv, sessionStore, logger); err != nil {
 				return err
 			}

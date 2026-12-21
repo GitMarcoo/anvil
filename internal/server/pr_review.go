@@ -35,10 +35,19 @@ type ReviewRepo struct {
 	Repo    string `json:"repo"`
 	// Provider is the git host: forgejo, gitea, gitlab or github.
 	Provider string `json:"provider,omitempty"`
-	// HookID is the webhook Anvil created on the git host.
-	HookID    int64     `json:"hookId,omitempty"`
-	Secret    string    `json:"secret,omitempty"`
-	CreatedAt time.Time `json:"createdAt"`
+	// HookID is the webhook Anvil created on the git host; WebhookError says
+	// why there is none. Polling finds new pull requests either way.
+	HookID       int64  `json:"hookId,omitempty"`
+	WebhookError string `json:"webhookError,omitempty"`
+	// Polled is set once Anvil listed the open pull requests: those numbered
+	// up to PolledFrom were open before and are left to Review now.
+	Polled     bool  `json:"polled,omitempty"`
+	PolledFrom int64 `json:"polledFrom,omitempty"`
+	// LastChecked and CheckError are the poller's last look.
+	LastChecked time.Time `json:"lastChecked,omitempty"`
+	CheckError  string    `json:"checkError,omitempty"`
+	Secret      string    `json:"secret,omitempty"`
+	CreatedAt   time.Time `json:"createdAt"`
 }
 
 // ReviewLoop is one review of one pull request, round by round.
@@ -195,12 +204,14 @@ type reviewManager struct {
 	repos   map[string]*ReviewRepo
 	loops   map[string]*ReviewLoop
 	running map[string]string // "repoID#number" → loop id
-	store   ReviewStore
+	// polled is the head commit and draft state the poller last acted on.
+	polled map[string]string
+	store  ReviewStore
 }
 
 func (s *Server) reviews() *reviewManager {
 	s.reviewsOnce.Do(func() {
-		s.reviewState = &reviewManager{repos: map[string]*ReviewRepo{}, loops: map[string]*ReviewLoop{}, running: map[string]string{}}
+		s.reviewState = &reviewManager{repos: map[string]*ReviewRepo{}, loops: map[string]*ReviewLoop{}, running: map[string]string{}, polled: map[string]string{}}
 	})
 	return s.reviewState
 }
@@ -281,8 +292,9 @@ func (s *Server) listReviewRepos(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"repos": repos, "webhookReady": strings.TrimSpace(os.Getenv("ANVIL_PUBLIC_URL")) != ""})
 }
 
-// addReviewRepo creates the webhook on the git host, with a new secret, and
-// starts reviewing the repository's pull requests.
+// addReviewRepo starts reviewing the repository's new pull requests: the
+// poller finds them, and a webhook (with a new secret) announces them sooner
+// when the git host can reach Anvil.
 func (s *Server) addReviewRepo(w http.ResponseWriter, r *http.Request) {
 	var req reviewRepoRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -297,10 +309,6 @@ func (s *Server) addReviewRepo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	publicURL := strings.TrimRight(strings.TrimSpace(os.Getenv("ANVIL_PUBLIC_URL")), "/")
-	if publicURL == "" {
-		writeError(w, http.StatusConflict, "set ANVIL_PUBLIC_URL to the address your git host can reach Anvil at, so it can send pull request events")
-		return
-	}
 	owner := ownerOf(r)
 	m := s.reviews()
 	m.mu.Lock()
@@ -327,12 +335,20 @@ func (s *Server) addReviewRepo(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "create secret")
 		return
 	}
-	hookID, err := host.CreateWebhook(r.Context(), repo, publicURL+"/webhooks/git/"+id, secret)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "create the webhook (the connection needs admin or maintainer rights on the repository): "+err.Error())
-		return
+	reviewRepo := &ReviewRepo{ID: id, OwnerID: owner, Repo: repoURL, Provider: host.Provider(), Secret: secret, CreatedAt: time.Now().UTC()}
+	// The webhook is the fast path; without it the poller still finds new
+	// pull requests within a minute.
+	if publicURL == "" {
+		reviewRepo.WebhookError = "ANVIL_PUBLIC_URL is not set"
+	} else if hookID, err := host.CreateWebhook(r.Context(), repo, publicURL+"/webhooks/git/"+id, secret); err != nil {
+		reviewRepo.WebhookError = "could not add the webhook (it needs admin or maintainer rights on the repository): " + err.Error()
+	} else {
+		reviewRepo.HookID = hookID
 	}
-	reviewRepo := &ReviewRepo{ID: id, OwnerID: owner, Repo: repoURL, Provider: host.Provider(), HookID: hookID, Secret: secret, CreatedAt: time.Now().UTC()}
+	// Pull requests open now are left alone; Review now reviews them.
+	if pulls, err := host.OpenPullRequests(r.Context(), repo); err == nil {
+		reviewRepo.Polled, reviewRepo.PolledFrom = true, newestPullRequest(pulls)
+	}
 	m.mu.Lock()
 	m.repos[id] = reviewRepo
 	store := m.store
@@ -845,7 +861,7 @@ func reviewPageURL(loopID, run string) string {
 	if base == "" {
 		return ""
 	}
-	query := url.Values{"view": {"tasks"}, "review": {loopID}}
+	query := url.Values{"view": {"reviews"}, "review": {loopID}}
 	if run != "" {
 		query.Set("run", run)
 	}

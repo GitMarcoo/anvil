@@ -10,8 +10,7 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
 
 ### Added
 
-- **Pull request reviews.** For a Forgejo repository set up under Schedules →
-  Pull request reviews, a reviewer agent reviews every new pull request. When it
+- **Pull request reviews.** For a repository set up under Reviews, a reviewer agent reviews every new pull request. When it
   finds something to fix, an implementer agent fixes it on the pull request's
   branch and the reviewer looks again, for at most `max_rounds` rounds. Anvil
   keeps one comment on the pull request with each round, what is still open and
@@ -22,7 +21,7 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
   issues, merging) now work with GitLab and GitHub connections as well as
   Forgejo and Gitea. GitLab tokens need the `api` scope for this.
 - **A page for each pull request review, with the agents' sessions.** Click a
-  review under Schedules → Pull request reviews to see each round: the
+  review under Reviews to see each round: the
   reviewer's summary, every finding by severity and whether it was fixed, the
   fix and its commit, and what needs a person. **Reviewer session** and
   **Fixer session** open that agent's conversation with its tool calls, live
@@ -31,6 +30,14 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
   In the Studio, reviewers and fixers work in a **Pull request reviews** room
   (named like "Reviewer · #59"), and a Claude Code run's panel shows its
   conversation, with **Open review** for review runs.
+- **Reviews in the sidebar, and no webhook needed.** Pull request reviews
+  moved out of Schedules to a **Reviews** page of their own. Anvil now also
+  checks each repository's open pull requests every minute and reviews the new
+  ones, so reviews start even when the git host can't reach Anvil's webhook
+  (a private address, a firewall, no admin rights); the webhook still makes
+  them start right away. Pull requests already open when a repository is set
+  up are left to **Review now**. The list shows when each repository was last
+  checked and whether it has a webhook.
 
 - **Slash command suggestions in the Claude Code chat.** Typing `/` lists the
   commands with what they do: Claude Code's built-in ones and the project's and

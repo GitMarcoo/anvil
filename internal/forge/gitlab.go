@@ -73,6 +73,24 @@ func (h *gitlabHost) PullRequest(ctx context.Context, repo Repository, number in
 	if err := h.rest.call(ctx, http.MethodGet, h.project(repo, fmt.Sprintf("/merge_requests/%d", number)), nil, &mr); err != nil {
 		return PullRequestInfo{}, err
 	}
+	return mr.info(), nil
+}
+
+// OpenPullRequests lists open merge requests. GitLab's list leaves out the
+// head pipeline: read one with PullRequest for its checks.
+func (h *gitlabHost) OpenPullRequests(ctx context.Context, repo Repository) ([]PullRequestInfo, error) {
+	var mrs []gitlabMergeRequest
+	if err := h.rest.call(ctx, http.MethodGet, h.project(repo, "/merge_requests?state=opened&order_by=created_at&sort=desc&per_page=50"), nil, &mrs); err != nil {
+		return nil, err
+	}
+	out := []PullRequestInfo{}
+	for _, mr := range mrs {
+		out = append(out, mr.info())
+	}
+	return out, nil
+}
+
+func (mr gitlabMergeRequest) info() PullRequestInfo {
 	state := map[string]string{"opened": "open", "merged": "merged"}[mr.State]
 	if state == "" {
 		state = "closed" // closed, locked
@@ -83,7 +101,7 @@ func (h *gitlabHost) PullRequest(ctx context.Context, repo Repository, number in
 	if mr.HeadPipeline != nil {
 		info.pipeline = &Check{Name: "pipeline", Status: gitlabCheckStatus(mr.HeadPipeline.Status), Description: mr.HeadPipeline.Status, URL: mr.HeadPipeline.URL}
 	}
-	return info, nil
+	return info
 }
 
 func gitlabCheckStatus(status string) string {

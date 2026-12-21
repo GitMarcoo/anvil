@@ -149,6 +149,7 @@ func TestGitLabHost(t *testing.T) {
 		"GET " + p + "/repository/files/.anvil%2Freview.yml/raw?ref=main":                "max_rounds: 2\n",
 		"POST " + p + "/hooks":                          `{"id":7}`,
 		"GET " + p + "/issues?per_page=50&state=opened": `[{"iid":1,"title":"Bug","state":"opened","web_url":"u"}]`,
+		"GET " + p + "/merge_requests?state=opened&order_by=created_at&sort=desc&per_page=50": `[{"iid":8,"state":"opened","draft":true,"source_branch":"wip","sha":"d8","source_project_id":2,"target_project_id":1}]`,
 	})
 	server := fake.server(t)
 	host, err := NewHost("gitlab", server.URL, "tok", nil)
@@ -160,6 +161,10 @@ func TestGitLabHost(t *testing.T) {
 	pull, err := host.PullRequest(ctx, repo, 5)
 	if err != nil || pull.State != "open" || pull.HeadBranch != "feature" || pull.HeadSHA != "abc" || !pull.Mergeable || pull.FromFork {
 		t.Fatalf("merge request = %+v, %v", pull, err)
+	}
+	open, err := host.OpenPullRequests(ctx, repo)
+	if err != nil || len(open) != 1 || open[0].Number != 8 || !open[0].Draft || open[0].HeadSHA != "d8" || !open[0].FromFork || open[0].State != "open" {
+		t.Fatalf("open merge requests = %+v, %v", open, err)
 	}
 	checks, _ := host.Checks(ctx, repo, pull)
 	if checks.State != "failure" || len(checks.Details) != 1 {
@@ -213,17 +218,18 @@ func TestGitLabHost(t *testing.T) {
 func TestGitHubHost(t *testing.T) {
 	const r = "/api/v3/repos/o/r"
 	fake := newFake(map[string]string{
-		"GET " + r + "/pulls/3":                             `{"number":3,"title":"T","html_url":"https://gh/o/r/pull/3","state":"open","mergeable":true,"head":{"ref":"feature","sha":"abc","repo":{"full_name":"someone/r"}},"base":{"ref":"main","repo":{"full_name":"o/r"}}}`,
-		"GET " + r + "/commits/abc/status":                  `{"statuses":[{"context":"lint","state":"success"}]}`,
-		"GET " + r + "/commits/abc/check-runs?per_page=100": `{"check_runs":[{"name":"test","status":"completed","conclusion":"failure"},{"name":"build","status":"in_progress"}]}`,
-		"GET /api/v3/user":                                  `{"login":"marco"}`,
-		"POST " + r + "/pulls":                              `{"number":4,"html_url":"https://gh/o/r/pull/4"}`,
-		"POST " + r + "/issues/4/assignees":                 `{}`,
-		"POST " + r + "/pulls/4/requested_reviewers":        `{}`,
-		"GET " + r + "/issues?per_page=50&state=open":       `[{"number":1,"title":"Bug","state":"open"},{"number":3,"title":"PR","state":"open","pull_request":{}}]`,
-		"GET " + r + "/contents/.anvil/review.yml?ref=main": `{"content":"` + base64.StdEncoding.EncodeToString([]byte("fix: [nit]\n")) + `"}`,
-		"POST " + r + "/hooks":                              `{"id":5}`,
-		"PUT " + r + "/pulls/3/merge":                       `{}`,
+		"GET " + r + "/pulls/3":                                                  `{"number":3,"title":"T","html_url":"https://gh/o/r/pull/3","state":"open","mergeable":true,"head":{"ref":"feature","sha":"abc","repo":{"full_name":"someone/r"}},"base":{"ref":"main","repo":{"full_name":"o/r"}}}`,
+		"GET " + r + "/commits/abc/status":                                       `{"statuses":[{"context":"lint","state":"success"}]}`,
+		"GET " + r + "/commits/abc/check-runs?per_page=100":                      `{"check_runs":[{"name":"test","status":"completed","conclusion":"failure"},{"name":"build","status":"in_progress"}]}`,
+		"GET /api/v3/user":                                                       `{"login":"marco"}`,
+		"POST " + r + "/pulls":                                                   `{"number":4,"html_url":"https://gh/o/r/pull/4"}`,
+		"POST " + r + "/issues/4/assignees":                                      `{}`,
+		"POST " + r + "/pulls/4/requested_reviewers":                             `{}`,
+		"GET " + r + "/issues?per_page=50&state=open":                            `[{"number":1,"title":"Bug","state":"open"},{"number":3,"title":"PR","state":"open","pull_request":{}}]`,
+		"GET " + r + "/contents/.anvil/review.yml?ref=main":                      `{"content":"` + base64.StdEncoding.EncodeToString([]byte("fix: [nit]\n")) + `"}`,
+		"POST " + r + "/hooks":                                                   `{"id":5}`,
+		"PUT " + r + "/pulls/3/merge":                                            `{}`,
+		"GET " + r + "/pulls?state=open&sort=created&direction=desc&per_page=50": `[{"number":3,"state":"open","head":{"ref":"feature","sha":"abc","repo":{"full_name":"o/r"}},"base":{"ref":"main","repo":{"full_name":"o/r"}}}]`,
 	})
 	server := fake.server(t)
 	host, err := NewHost("github", server.URL, "tok", nil)
@@ -235,6 +241,9 @@ func TestGitHubHost(t *testing.T) {
 	pull, err := host.PullRequest(ctx, repo, 3)
 	if err != nil || pull.State != "open" || !pull.FromFork || pull.HeadSHA != "abc" {
 		t.Fatalf("pull = %+v, %v", pull, err)
+	}
+	if open, err := host.OpenPullRequests(ctx, repo); err != nil || len(open) != 1 || open[0].Number != 3 || open[0].HeadSHA != "abc" {
+		t.Fatalf("open pulls = %+v, %v", open, err)
 	}
 	checks, err := host.Checks(ctx, repo, pull)
 	if err != nil || checks.State != "failure" || len(checks.Details) != 3 {
@@ -270,11 +279,12 @@ func TestGitHubHost(t *testing.T) {
 func TestForgejoHost(t *testing.T) {
 	const r = "/api/v1/repos/o/r"
 	fake := newFake(map[string]string{
-		"GET " + r + "/pulls/2":           `{"number":2,"state":"closed","merged":true,"head":{"ref":"x","sha":"s","repo":{"full_name":"o/r"}},"base":{"ref":"main","repo":{"full_name":"o/r"}}}`,
-		"GET " + r + "/issues/2/comments": `[{"id":1,"body":"looks good","user":{"login":"ana"}}]`,
-		"GET " + r + "/pulls/2/reviews":   `[{"id":2,"body":"ok","state":"APPROVED","user":{"login":"bo"}}]`,
-		"POST " + r + "/hooks":            `{"id":3}`,
-		"DELETE " + r + "/hooks/3":        ``,
+		"GET " + r + "/pulls/2":                               `{"number":2,"state":"closed","merged":true,"head":{"ref":"x","sha":"s","repo":{"full_name":"o/r"}},"base":{"ref":"main","repo":{"full_name":"o/r"}}}`,
+		"GET " + r + "/issues/2/comments":                     `[{"id":1,"body":"looks good","user":{"login":"ana"}}]`,
+		"GET " + r + "/pulls/2/reviews":                       `[{"id":2,"body":"ok","state":"APPROVED","user":{"login":"bo"}}]`,
+		"POST " + r + "/hooks":                                `{"id":3}`,
+		"DELETE " + r + "/hooks/3":                            ``,
+		"GET " + r + "/pulls?state=open&sort=newest&limit=50": `[{"number":4,"state":"open","head":{"ref":"y","sha":"s4","repo":{"full_name":"o/r"}},"base":{"ref":"main","repo":{"full_name":"o/r"}}}]`,
 	})
 	server := fake.server(t)
 	host, err := NewHost("forgejo", server.URL, "tok", nil)
@@ -286,6 +296,9 @@ func TestForgejoHost(t *testing.T) {
 	pull, err := host.PullRequest(ctx, repo, 2)
 	if err != nil || pull.State != "merged" || pull.FromFork {
 		t.Fatalf("pull = %+v, %v", pull, err)
+	}
+	if open, err := host.OpenPullRequests(ctx, repo); err != nil || len(open) != 1 || open[0].Number != 4 || open[0].BaseBranch != "main" {
+		t.Fatalf("open pulls = %+v, %v", open, err)
 	}
 	comments, err := host.Comments(ctx, repo, 2, true)
 	if err != nil || len(comments) != 2 || comments[0].State != "APPROVED" {
