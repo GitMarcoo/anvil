@@ -409,6 +409,7 @@ func claudeStartCommandWithPrompt(instructionsPath, prompt, remoteName string) s
 	}
 	return `anvil_rc_name=` + terminalShellQuote(remoteName) + `; ` +
 		`anvil_claude_projects="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$(pwd | sed 's/[^A-Za-z0-9]/-/g')"; ` +
+		claudeKeepConversations(filepath.Join(filepath.Dir(instructionsPath), "anvil-claude", "projects")) +
 		`if ls "$anvil_claude_projects"/*.jsonl >/dev/null 2>&1; then set -- --continue; else ` + first + `; fi; ` +
 		`anvil_claude_help="$(claude --help 2>/dev/null)"; ` +
 		`if printf '%s' "$anvil_claude_help" | grep -q -- --remote-control; then ` +
@@ -416,6 +417,21 @@ func claudeStartCommandWithPrompt(instructionsPath, prompt, remoteName string) s
 		`if printf '%s' "$anvil_claude_help" | grep -q '"auto"'; then set -- "$@" --permission-mode auto; fi; ` +
 		claudeStateSetup +
 		`exec claude "$@" --append-system-prompt "$(cat ` + terminalShellQuote(instructionsPath) + ` 2>/dev/null)"`
+}
+
+// claudeKeepConversations keeps Claude Code's conversations for the directory
+// it starts in, in keep: a folder of the workspace's .git on the host. The
+// sandbox's own ~/.claude/projects is a volume of the sandbox, which goes when
+// the sandbox is removed, as it is when the workspace sleeps; the next start
+// then found no conversation to continue and began a new one. The folder for
+// this directory becomes a link to keep, after anything already in it has been
+// copied there. When that fails, Claude Code keeps it in the sandbox as before.
+func claudeKeepConversations(keep string) string {
+	return `anvil_claude_keep=` + terminalShellQuote(keep) + `"/$(basename "$anvil_claude_projects")"; ` +
+		`if mkdir -p "$anvil_claude_keep" "$(dirname "$anvil_claude_projects")" 2>/dev/null; then ` +
+		`if [ -d "$anvil_claude_projects" ] && [ ! -L "$anvil_claude_projects" ]; then ` +
+		`cp -a "$anvil_claude_projects"/. "$anvil_claude_keep"/ 2>/dev/null && rm -rf "$anvil_claude_projects"; fi; ` +
+		`if [ ! -e "$anvil_claude_projects" ] || [ -L "$anvil_claude_projects" ]; then ln -sfn "$anvil_claude_keep" "$anvil_claude_projects" 2>/dev/null; fi; fi; `
 }
 
 // codexStartCommand starts Codex with Anvil's sandbox instructions as developer

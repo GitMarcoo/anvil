@@ -46,6 +46,11 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
 
 ### Fixed
 
+- **Claude Code continues its conversation after the workspace sleeps.**
+  Sleeping removes the sandbox, and Claude Code's conversations went with it,
+  so waking the workspace started a new one. They are now kept in the
+  workspace's `.git/anvil-claude` folder on the host, and ones still in a
+  running sandbox move there at its next start.
 - **Claude Code no longer warns about Anvil's settings at startup.** The hooks
   Anvil adds included an `Interrupt` event Claude Code doesn't know, so it
   stopped on a "Settings Warning" screen before it began.
