@@ -120,7 +120,7 @@ function route(floor: Element, start: Point, goal: Point, spot: string, key: str
 
 const transformAt = (point: Point, pixel: number) => `translate(${(point.x - 14 * pixel).toFixed(1)}px, ${(point.y - 33 * pixel).toFixed(1)}px)`;
 
-function Walker({ agent, outing, layout, cheering, onArrive, onSelect }: { agent: StudioAgent; outing: Outing; layout: number; cheering: boolean; onArrive: (key: string) => void; onSelect: (key: string) => void }) {
+function Walker({ agent, person, outing, layout, cheering, onArrive, onSelect }: { agent: StudioAgent; person: string; outing: Outing; layout: number; cheering: boolean; onArrive: (key: string) => void; onSelect: (key: string) => void }) {
   const ref = useRef<HTMLButtonElement | null>(null);
   const at = useRef<Point | null>(null);
   const step = useRef<Animation | null>(null);
@@ -168,8 +168,8 @@ function Walker({ agent, outing, layout, cheering, onArrive, onSelect }: { agent
 
   const pose = walking ? "walk" : cheering ? "cheer" : slotPoses[spot] || "walk";
   // The desk button already offers the same panel to keyboards and screen readers.
-  return <button ref={ref} type="button" className={`studio-walker${walking ? " walking" : ""}`} tabIndex={-1} aria-hidden="true" title={agent.name} onClick={() => onSelect(agent.key)}>
-    <Person agent={agent} pose={pose} flip={!walking && spot === "pong-right"} /><span>{agent.name}</span>
+  return <button ref={ref} type="button" className={`studio-walker${walking ? " walking" : ""}`} tabIndex={-1} aria-hidden="true" title={`${person} · ${agent.name}`} onClick={() => onSelect(agent.key)}>
+    <Person agent={agent} pose={pose} flip={!walking && spot === "pong-right"} /><span>{person}</span>
   </button>;
 }
 
@@ -192,8 +192,8 @@ function Cat({ visible }: { visible: boolean }) {
 }
 
 // People is everyone away from their desk, drawn over the whole floor.
-export function People({ agents, outings, floorRef, cheering, onArrive, onSelect }: {
-  agents: StudioAgent[]; outings: Outings; floorRef: RefObject<HTMLDivElement | null>; cheering: Set<string>;
+export function People({ agents, people, outings, floorRef, cheering, onArrive, onSelect }: {
+  agents: StudioAgent[]; people: Record<string, string>; outings: Outings; floorRef: RefObject<HTMLDivElement | null>; cheering: Set<string>;
   onArrive: (key: string) => void; onSelect: (key: string) => void;
 }) {
   const [layout, setLayout] = useState(0);
@@ -208,7 +208,7 @@ export function People({ agents, outings, floorRef, cheering, onArrive, onSelect
     observer.observe(floor);
     return () => observer.disconnect();
   }, []);
-  return <div className="studio-people">{agents.filter((agent) => outings[agent.key]).map((agent) => <Walker key={agent.key} agent={agent} outing={outings[agent.key]} layout={layout} cheering={cheering.has(agent.key)} onArrive={onArrive} onSelect={onSelect} />)}</div>;
+  return <div className="studio-people">{agents.filter((agent) => outings[agent.key]).map((agent) => <Walker key={agent.key} agent={agent} person={people[agent.key]} outing={outings[agent.key]} layout={layout} cheering={cheering.has(agent.key)} onArrive={onArrive} onSelect={onSelect} />)}</div>;
 }
 
 // --- Furniture -------------------------------------------------------------

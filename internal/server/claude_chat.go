@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -129,7 +130,11 @@ type chatTarget struct {
 
 // chatTargetFor finds the Claude Code agent a chat request is for.
 func (s *Server) chatTargetFor(r *http.Request, threadID string) (*chatTarget, int, string) {
-	session := s.sessionSnapshot(r.PathValue("id"))
+	return s.chatTargetIn(r.PathValue("id"), threadID)
+}
+
+func (s *Server) chatTargetIn(sessionID, threadID string) (*chatTarget, int, string) {
+	session := s.sessionSnapshot(sessionID)
 	if session == nil || session.Status == "deleted" {
 		return nil, http.StatusNotFound, "session not found"
 	}
@@ -670,50 +675,56 @@ func (s *Server) agentInputHandler(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusRequestEntityTooLarge, "the message is too long")
 		return
 	}
+	if status, err := s.sendToAgent(r.Context(), target, req.Text, req.Key); err != nil {
+		writeError(w, status, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "sent"})
+}
+
+// sendToAgent types a message, or presses a key when key is set, in an
+// agent's terminal. On an error it returns the HTTP status for it.
+func (s *Server) sendToAgent(ctx context.Context, target *chatTarget, text, key string) (int, error) {
 	// The terminal Anvil started the agent in takes input at once, with or
 	// without tmux in the sandbox; sbx exec is slower and needs tmux.
 	if process := s.chatProcess(target); process != nil && !process.hasExited() {
-		if err := typeIntoTerminal(process, req.Text, req.Key); err != nil {
-			writeError(w, http.StatusBadGateway, "could not reach the agent: "+err.Error())
-			return
+		if err := typeIntoTerminal(process, text, key); err != nil {
+			return http.StatusBadGateway, errors.New("could not reach the agent: " + err.Error())
 		}
-		if req.Key != "" {
-			s.noteChatKey(target, req.Key)
+		if key != "" {
+			s.noteChatKey(target, key)
 		}
 		s.touchSession(target.session.ID)
-		writeJSON(w, http.StatusOK, map[string]string{"status": "sent"})
-		return
+		return http.StatusOK, nil
 	}
 	tmux := "tmux -L anvil "
 	pane := terminalShellQuote(target.kind)
 	var script string
 	switch {
-	case req.Key != "":
-		script = tmux + "send-keys -t " + pane + " " + chatKeys[req.Key]
+	case key != "":
+		script = tmux + "send-keys -t " + pane + " " + chatKeys[key]
 	default:
 		// A bracketed paste keeps line breaks in the message instead of sending
 		// each line on its own; Enter then sends it.
-		encoded := base64.StdEncoding.EncodeToString([]byte(strings.TrimRight(req.Text, "\n")))
+		encoded := base64.StdEncoding.EncodeToString([]byte(strings.TrimRight(text, "\n")))
 		script = "printf '%s' " + terminalShellQuote(encoded) + " | base64 -d | " + tmux + "load-buffer -b anvil-chat - && " +
 			tmux + "paste-buffer -p -d -b anvil-chat -t " + pane + " && sleep 0.3 && " + tmux + "send-keys -t " + pane + " Enter"
 	}
 	script = tmux + "has-session -t " + pane + " 2>/dev/null || { echo ANVIL-NO-AGENT; exit 0; }; " + script
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	output, err := s.codexRunner()(ctx, "exec", sandboxNameFor(target.session), "--", "sh", "-c", script)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "could not reach the agent: "+strings.TrimSpace(string(output)+" "+err.Error()))
-		return
+		return http.StatusBadGateway, errors.New("could not reach the agent: " + strings.TrimSpace(string(output)+" "+err.Error()))
 	}
 	if strings.Contains(string(output), "ANVIL-NO-AGENT") {
-		writeError(w, http.StatusConflict, "the agent is not running yet; start it and try again")
-		return
+		return http.StatusConflict, errors.New("the agent is not running yet; start it and try again")
 	}
-	if req.Key != "" {
-		s.noteChatKey(target, req.Key)
+	if key != "" {
+		s.noteChatKey(target, key)
 	}
 	s.touchSession(target.session.ID)
-	writeJSON(w, http.StatusOK, map[string]string{"status": "sent"})
+	return http.StatusOK, nil
 }
 
 // chatKeyBytes are what the chat's keys send when typed into the terminal.

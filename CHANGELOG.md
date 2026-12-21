@@ -39,10 +39,22 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
   up are left to **Review now**. The list shows when each repository was last
   checked and whether it has a webhook.
 
+- **Follow up on a review from its page.** Tick the findings that should be
+  fixed, answer the reviewer's questions, and send them to the agent that made
+  the pull request, or have the review's fixer do it at once. The sidebar shows
+  how many reviews need you, and a review's page has **Review again**. Findings
+  are now kept in full; only the pull request comment shortens them.
 - **Slash command suggestions in the Claude Code chat.** Typing `/` lists the
   commands with what they do: Claude Code's built-in ones and the project's and
   your own custom commands and skills, read from the sandbox. ↑↓ choose, Tab or
   Enter fill in, Esc closes.
+- **Studio: a panel beside the office, and names for everyone.** Clicking an
+  agent no longer covers other desks: the office makes room for the panel, and
+  on narrow windows and phones the panel covers the lower half until you expand
+  it. Every agent has a first name that stays the same, with what it is (Main, a
+  session, a schedule) underneath. A repository's reviewer and fixer are the
+  same two people for every pull request, at one desk each; others sit in when
+  several are reviewed at once. Reviewers and fixers start again at level 1.
 
 ### Fixed
 
