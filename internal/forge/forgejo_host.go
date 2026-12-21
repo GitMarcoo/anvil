@@ -81,6 +81,22 @@ func (h *forgejoHost) PullRequest(ctx context.Context, repo Repository, number i
 	return pull.info(), nil
 }
 
+func (h *forgejoHost) OpenPullRequests(ctx context.Context, repo Repository) ([]PullRequestInfo, error) {
+	var pulls []forgejoPull
+	if err := h.client.API(ctx, http.MethodGet, h.repoPath(repo, "/pulls?state=open&sort=newest&limit=50"), nil, &pulls); err != nil {
+		return nil, err
+	}
+	return pullInfos(pulls), nil
+}
+
+func pullInfos(pulls []forgejoPull) []PullRequestInfo {
+	out := []PullRequestInfo{}
+	for _, pull := range pulls {
+		out = append(out, pull.info())
+	}
+	return out
+}
+
 func (h *forgejoHost) OpenPullRequest(ctx context.Context, req CreatePullRequestRequest, reviewers []string) (PullRequest, error) {
 	user, err := h.client.AuthenticatedUser(ctx)
 	if err != nil {

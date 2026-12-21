@@ -28,6 +28,8 @@ type Host interface {
 	AuthenticatedUser(ctx context.Context) (User, error)
 	DefaultBranch(ctx context.Context, repo Repository) (string, error)
 	PullRequest(ctx context.Context, repo Repository, number int64) (PullRequestInfo, error)
+	// OpenPullRequests lists the open pull requests, newest first, at most 50.
+	OpenPullRequests(ctx context.Context, repo Repository) ([]PullRequestInfo, error)
 	// OpenPullRequest opens a pull request assigned to the token's user and
 	// asks req.Reviewers (other than that user) to review it.
 	OpenPullRequest(ctx context.Context, req CreatePullRequestRequest, reviewers []string) (PullRequest, error)

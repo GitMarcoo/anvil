@@ -1090,7 +1090,7 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
   .new-session-modal { padding: 24px 20px; }
   .new-session-modal input, .new-session-modal select { font-size: 16px; }
   .mobile-nav.visible { flex: 0 0 auto; display: flex; height: calc(62px + env(safe-area-inset-bottom)); padding: 0 6px env(safe-area-inset-bottom); border-top: 1px solid #24272c; background: #131417; position: relative; z-index: 32; }
-  .mobile-nav button { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; border: 0; background: transparent; color: #9ba1a8; font-size: 12px; cursor: pointer; }
+  .mobile-nav button { flex: 1 1 0; min-width: 0; padding: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; border: 0; background: transparent; color: #9ba1a8; font-size: 11px; white-space: nowrap; cursor: pointer; }
   .mobile-nav button.active { color: #ecedee; font-weight: 600; }
   .mobile-nav button.active svg { color: var(--accent); }
   /* The bottom bar replaces the sidebar's own page links and Hide button. */
@@ -1672,7 +1672,8 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
   .qs-field > input, .qs-field > select, .qs-composer textarea { font-size: 16px; }
 }
 @media (max-width: 360px) {
-  .mobile-nav button { font-size: 11px; }
+  .mobile-nav button { min-width: 0; font-size: 10.5px; }
+  .mobile-nav button svg { width: 20px; height: 20px; }
   .qs-narrow-hide { display: none; }
   .qs-agents button { font-size: 12px; }
 }
@@ -1871,12 +1872,26 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
 
 /* Pull request reviews (PullRequestReviews.tsx) */
 .pr-reviews { display: grid; gap: 14px; }
+.reviews-page > .pr-reviews, .reviews-page > .prr, .reviews-page > .empty-card { max-width: 1080px; }
 .pr-review-add { display: grid; gap: 6px; }
 .pr-review-add-row { display: flex; gap: 8px; }
-.pr-review-add-row input { flex: 1; min-width: 0; }
+.pr-review-add-row input { flex: 1; min-width: 0; min-height: 36px; }
 .pr-review-repos { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .pr-review-repos li { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; }
-.pr-review-repos li strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-reviews input { height: 36px; padding: 0 10px; border: 1px solid rgba(227, 228, 231, .13); border-radius: 7px; background: #121314; color: #e1e2e4; font-size: 13px; outline: none; }
+.pr-reviews input:focus { border-color: rgba(237, 178, 127, .48); }
+.pr-reviews form button { min-height: 36px; padding: 0 12px; border: 1px solid #2a2e33; border-radius: 7px; background: #1b1d21; color: #e6e7e9; font-size: 13px; white-space: nowrap; cursor: pointer; }
+.pr-reviews form button:hover:not(:disabled) { border-color: rgba(237, 178, 127, .35); }
+.pr-reviews button.primary { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.pr-reviews button.primary:hover:not(:disabled) { background: var(--accent-strong); }
+.pr-reviews button:disabled { opacity: .5; cursor: not-allowed; }
+.pr-review-repos li > button { min-height: 36px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 7px; background: transparent; font-size: 13px; cursor: pointer; }
+.pr-review-repos li > button.danger { color: #e2a191; }
+.pr-review-repos li > button.danger:hover:not(:disabled) { border-color: rgba(226, 161, 145, .45); }
+.pr-review-repo-copy { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.pr-review-repo-copy strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-review-repo-copy small { color: var(--muted); font-size: 11px; }
+.pr-review-repo-copy small.error { color: var(--danger); }
 .pr-review-repos form { display: flex; gap: 6px; }
 .pr-review-repos form input { width: 72px; }
 .pr-review-config pre { overflow-x: auto; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 12px; line-height: 1.5; }
@@ -2007,5 +2022,5 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
 @media (max-width: 640px) {
   .pr-review-add-row { flex-direction: column; }
   .pr-review-repos li { flex-wrap: wrap; }
-  .pr-review-repos li strong { flex-basis: 100%; }
+  .pr-review-repo-copy { flex-basis: 100%; }
 }

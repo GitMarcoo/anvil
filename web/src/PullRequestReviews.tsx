@@ -6,7 +6,7 @@ import { PullRequestReview, statusLabels, type ReviewLoop } from "./PullRequestR
 // the pull request's branch, for at most max_rounds, and Anvil keeps one
 // comment on the pull request with the outcome.
 
-type ReviewRepo = { id: string; repo: string; createdAt: string };
+type ReviewRepo = { id: string; repo: string; createdAt: string; hookId?: number; webhookError?: string; lastChecked?: string; checkError?: string };
 type Repository = { cloneUrl: string; fullName: string };
 
 const statusDots: Record<string, string> = { running: "creating", approved: "running", "open-findings": "failed", stopped: "failed", failed: "failed", interrupted: "" };
@@ -50,7 +50,6 @@ function relative(value?: string) {
 export function PullRequestReviews({ repositories, repoName, pageVisible }: { repositories: Repository[]; repoName: (url?: string) => string; pageVisible: boolean }) {
   const [repos, setRepos] = useState<ReviewRepo[]>([]);
   const [loops, setLoops] = useState<ReviewLoop[]>([]);
-  const [webhookReady, setWebhookReady] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [repo, setRepo] = useState("");
   const [numbers, setNumbers] = useState<Record<string, string>>({});
@@ -64,7 +63,7 @@ export function PullRequestReviews({ repositories, repoName, pageVisible }: { re
   const open = useCallback((review: string, task = "") => {
     setSelected(review); setRun(task);
     const params = new URLSearchParams(window.location.search);
-    if (review) { params.set("view", "tasks"); params.set("review", review); } else params.delete("review");
+    if (review) { params.set("view", "reviews"); params.set("review", review); } else params.delete("review");
     if (task) params.set("run", task); else params.delete("run");
     const query = params.toString();
     window.history.replaceState(window.history.state, "", `${window.location.pathname}${query ? `?${query}` : ""}`);
@@ -75,11 +74,10 @@ export function PullRequestReviews({ repositories, repoName, pageVisible }: { re
   async function load() {
     try {
       const [repoList, loopList] = await Promise.all([
-        request<{ repos: ReviewRepo[]; webhookReady: boolean }>("/pr-reviews/repos"),
+        request<{ repos: ReviewRepo[] }>("/pr-reviews/repos"),
         request<{ reviews: ReviewLoop[] }>("/pr-reviews"),
       ]);
       setRepos(repoList.repos || []);
-      setWebhookReady(repoList.webhookReady);
       setLoops(loopList.reviews || []);
       setLoaded(true);
     } catch (err) {
@@ -116,9 +114,8 @@ export function PullRequestReviews({ repositories, repoName, pageVisible }: { re
   return (
     <div className="pr-reviews">
       {selected && <p className="inline-error" role="alert">That review is no longer listed. <button type="button" className="link-button" onClick={() => open("")}>Show all reviews</button></p>}
-      <div className="tasks-heading"><h2>Pull request reviews</h2><span>{repos.length} {repos.length === 1 ? "repository" : "repositories"}</span></div>
-      <p className="task-base-branch-help">When a pull request is opened, a reviewer agent reviews it. If it finds something to fix, an implementer agent fixes it on the pull request's branch and the reviewer looks again, for at most the configured rounds. Anvil keeps one comment on the pull request with each round, what is left and what needs a person. It never merges.</p>
-      {!webhookReady && <p className="inline-error" role="alert">Set <code>ANVIL_PUBLIC_URL</code> to the address your git host can reach Anvil at; the webhook sends pull request events there.</p>}
+      <div className="tasks-heading"><h2>Repositories</h2><span>{repos.length} {repos.length === 1 ? "repository" : "repositories"}</span></div>
+      <p className="task-base-branch-help">When a pull request is opened in a repository below, a reviewer agent reviews it. If it finds something to fix, an implementer agent fixes it on the pull request's branch and the reviewer looks again, for at most the configured rounds. Anvil keeps one comment on the pull request with each round, what is left and what needs a person. It never merges.</p>
       {notice && <p className="task-notice" role="status">{notice}</p>}
       {error && <p className="inline-error" role="alert">{error}</p>}
 
@@ -127,9 +124,9 @@ export function PullRequestReviews({ repositories, repoName, pageVisible }: { re
         const url = repo.trim();
         if (!url) return;
         void act("add", async () => {
-          await request("/pr-reviews/repos", { method: "POST", body: JSON.stringify({ repo: url }) });
+          const added = await request<ReviewRepo>("/pr-reviews/repos", { method: "POST", body: JSON.stringify({ repo: url }) });
           setRepo("");
-          return `Pull requests in ${repoName(url)} will be reviewed. Anvil added a webhook to the repository.`;
+          return `New pull requests in ${repoName(url)} will be reviewed. ${added.hookId ? "Anvil added a webhook, so reviews start right away." : "Anvil checks for them every minute."} Pull requests open now are left alone: use Review now for those.`;
         });
       }}>
         <label htmlFor="pr-review-repo">Review the pull requests of</label>
@@ -138,13 +135,19 @@ export function PullRequestReviews({ repositories, repoName, pageVisible }: { re
           <datalist id="pr-review-repository-options">{repositories.map((repository) => <option key={repository.cloneUrl} value={repository.cloneUrl}>{repository.fullName}</option>)}</datalist>
           <button type="submit" className="primary" disabled={!repo.trim() || busy === "add"}>{busy === "add" ? "Setting up…" : "Set up reviews"}</button>
         </div>
-        <small className="task-base-branch-help">Forgejo, Gitea, GitLab or GitHub repositories, through your connection under Settings → Keys & connections. To add the webhook, the connection needs admin rights on the repository (Maintainer on GitLab) and an API scope: <code>api</code> on GitLab, <code>repo</code> and <code>admin:repo_hook</code> for a classic GitHub token.</small>
+        <small className="task-base-branch-help">Forgejo, Gitea, GitLab or GitHub repositories, through your connection under Settings → Keys & connections. Anvil checks each repository for new pull requests every minute. It also adds a webhook, so reviews start right away, when <code>ANVIL_PUBLIC_URL</code> is set, the git host can reach it, and the connection has admin rights on the repository (Maintainer on GitLab; <code>admin:repo_hook</code> for a classic GitHub token). GitLab needs the <code>api</code> scope, GitHub <code>repo</code>.</small>
       </form>
 
       {repos.length > 0 && <ul className="pr-review-repos">
         {repos.map((item) => (
           <li key={item.id}>
-            <strong>{repoName(item.repo)}</strong>
+            <div className="pr-review-repo-copy">
+              <strong>{repoName(item.repo)}</strong>
+              <small className={item.checkError ? "error" : ""} title={item.webhookError || undefined}>
+                {item.checkError ? `Can't list pull requests: ${item.checkError}` : item.lastChecked ? `Checked ${relative(item.lastChecked)}` : "Not checked yet"}
+                {" · "}{item.hookId ? "webhook on" : "no webhook, checked every minute"}
+              </small>
+            </div>
             <form onSubmit={(event) => {
               event.preventDefault();
               const number = Number(numbers[item.id]);

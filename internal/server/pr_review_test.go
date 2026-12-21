@@ -85,6 +85,8 @@ func (f *fakeForgejo) handler(t *testing.T) http.Handler {
 		switch {
 		case r.Method == http.MethodGet && strings.HasSuffix(path, "/pulls/7"):
 			_ = json.NewEncoder(w).Encode(f.pull)
+		case r.Method == http.MethodGet && strings.HasSuffix(path, "/pulls"):
+			_ = json.NewEncoder(w).Encode([]testPull{f.pull})
 		case r.Method == http.MethodGet && strings.Contains(path, "/contents/.anvil/review.yml"):
 			if r.URL.Query().Get("ref") != "main" {
 				t.Errorf("settings read from %q, want the base branch", r.URL.Query().Get("ref"))

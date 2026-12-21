@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { scheduleTemplates, type ScheduleTemplate } from "./scheduleTemplates";
-import { PullRequestReviews } from "./PullRequestReviews";
 
 export type Task = {
   id: string;
@@ -19,6 +18,9 @@ export type Task = {
   model?: string;
   scheduleId?: string;
   scheduleName?: string;
+  // A pull request review's run: externalId is its review.
+  externalId?: string;
+  reviewStep?: "review" | "fix";
   result?: string;
   branch?: string;
   commit?: string;
@@ -159,7 +161,7 @@ function resultLabel(task: Task) {
   }
 }
 
-type EditorMode = { kind: "new" } | { kind: "once" } | { kind: "edit"; id: string } | { kind: "runs" } | { kind: "reviews" };
+type EditorMode = { kind: "new" } | { kind: "once" } | { kind: "edit"; id: string } | { kind: "runs" };
 
 type EditorDefaults = { repositories: Repository[]; repoName: (url?: string) => string; modelGroups: ModelGroup[]; defaultModel: string; defaultTemplate?: string; defaultWorkspaceRoot?: string; timezone: string };
 
@@ -380,7 +382,7 @@ export function TasksView({ tasks, repositories, repoName, modelGroups, defaultM
 }) {
   const [schedules, setSchedules] = useState<Schedule[]>([]);
   const [schedulesLoaded, setSchedulesLoaded] = useState(false);
-  const [mode, setMode] = useState<EditorMode>(() => new URLSearchParams(window.location.search).get("review") ? { kind: "reviews" } : initialRepo ? { kind: "once" } : { kind: "new" });
+  const [mode, setMode] = useState<EditorMode>(initialRepo ? { kind: "once" } : { kind: "new" });
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -483,13 +485,9 @@ export function TasksView({ tasks, repositories, repoName, modelGroups, defaultM
             <span className={`status-dot ${activeRuns > 0 ? "creating" : ""}`} />
             <span className="schedule-item-copy"><strong>Recent runs</strong><small>{tasks.length} total{activeRuns > 0 ? ` · ${activeRuns} running` : ""}</small></span>
           </button>
-          <button type="button" className={`schedule-item runs-item${mode.kind === "reviews" ? " selected" : ""}`} aria-current={mode.kind === "reviews" ? "true" : undefined} onClick={() => choose({ kind: "reviews" })}>
-            <span className="status-dot" />
-            <span className="schedule-item-copy"><strong>Pull request reviews</strong><small>Review and fix new pull requests</small></span>
-          </button>
         </nav>
         <div className="schedules-detail" ref={detailRef}>
-          {mode.kind === "reviews" ? <PullRequestReviews repositories={repositories} repoName={repoName} pageVisible={pageVisible} /> : mode.kind === "runs" ? <>
+          {mode.kind === "runs" ? <>
             <div className="tasks-heading"><h2>Recent runs</h2><span>{tasks.length} total</span></div>
             {tasks.length === 0 ? (tasksLoaded ? <div className="empty-card">No automated tasks yet.</div> : <div className="empty-card loading-card"><span className="loader small" /> Loading runs…</div>)
               : <RunList tasks={tasks} repoName={repoName} scheduleNames={scheduleNames} pendingId={pendingId} onCancel={(task) => void cancelTask(task)} />}

@@ -47,6 +47,14 @@ func (h *githubHost) PullRequest(ctx context.Context, repo Repository, number in
 	return pull.info(), nil
 }
 
+func (h *githubHost) OpenPullRequests(ctx context.Context, repo Repository) ([]PullRequestInfo, error) {
+	var pulls []forgejoPull
+	if err := h.rest.call(ctx, http.MethodGet, h.repoPath(repo, "/pulls?state=open&sort=created&direction=desc&per_page=50"), nil, &pulls); err != nil {
+		return nil, err
+	}
+	return pullInfos(pulls), nil
+}
+
 func (h *githubHost) OpenPullRequest(ctx context.Context, req CreatePullRequestRequest, reviewers []string) (PullRequest, error) {
 	user, err := h.AuthenticatedUser(ctx)
 	if err != nil {
