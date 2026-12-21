@@ -34,7 +34,7 @@ func TestNoPushWhenValidationFails(t *testing.T) {
 		Timeout:            time.Minute,
 		AuthorName:         "Anvil Bot",
 		AuthorEmail:        "anvil@example.invalid",
-	}, gitpkg.NewClient(), repo, taskpkg.Task{ID: "test", Description: "task", WorkingBranch: "agent/test", BaseBranch: "main"}, gitpkg.ChangeSummary{AddedUntracked: []string{"change.txt"}}, &cleanup, "")
+	}, gitpkg.NewClient(), repo, taskpkg.Task{ID: "test", Description: "task", WorkingBranch: "agent/test", BaseBranch: "main"}, gitpkg.ChangeSummary{AddedUntracked: []string{"change.txt"}}, agentSummary{}, &cleanup, "")
 	if err == nil || !strings.Contains(err.Error(), "validation") {
 		t.Fatalf("expected validation error, got %v", err)
 	}
@@ -151,12 +151,15 @@ func TestPreservesWorkspaceWhenPushFails(t *testing.T) {
 		Timeout:     time.Minute,
 		AuthorName:  "Anvil Bot",
 		AuthorEmail: "anvil@example.invalid",
-	}, gitpkg.NewClient(), repo, taskpkg.Task{ID: "test", RepositoryURL: "ssh://git@git.example.com:30222/owner/example.git", Description: "task", WorkingBranch: "agent/test", BaseBranch: "main"}, gitpkg.ChangeSummary{AddedUntracked: []string{"change.txt"}}, &cleanup, "")
+	}, gitpkg.NewClient(), repo, taskpkg.Task{ID: "test", RepositoryURL: "ssh://git@git.example.com:30222/owner/example.git", Description: "task", WorkingBranch: "agent/test", BaseBranch: "main"}, gitpkg.ChangeSummary{AddedUntracked: []string{"change.txt"}}, agentSummary{Title: "Fix the login check", Body: "## Why\n\nIt let anyone in."}, &cleanup, "")
 	if err == nil || !strings.Contains(err.Error(), "push branch") {
 		t.Fatalf("expected push error, got %v", err)
 	}
 	if cleanup {
 		t.Fatal("workspace cleanup should be disabled after push failure")
+	}
+	if subject := strings.TrimSpace(gitOutput(t, repo, "log", "-1", "--format=%s")); subject != "Fix the login check" {
+		t.Fatalf("commit subject = %q, want the agent's title", subject)
 	}
 }
 

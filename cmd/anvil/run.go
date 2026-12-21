@@ -113,7 +113,7 @@ func executeRun(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) 
 		logger.Warn("coding agent exited with an error after changing the repository; continuing with validation and publish", "error", agentErr)
 		fmt.Fprintf(os.Stderr, "Coding agent exited with an error after changing the repository; continuing with validation and publish: %v\n", agentErr)
 	}
-	result, err := handleRepositoryChanges(ctx, cfg, gitClient, repositoryPath, t, changeSummary, &cleanupWorkspace, cfg.ExistingPullRequestURL)
+	result, err := handleRepositoryChanges(ctx, cfg, gitClient, repositoryPath, t, changeSummary, readAgentSummary(repositoryPath), &cleanupWorkspace, cfg.ExistingPullRequestURL)
 	server.ReportTaskResult(ctx, server.TaskResult{Status: result.Status, Branch: result.Branch, Commit: result.Commit, PullRequestURL: result.PullRequestURL, ChangedFiles: result.ChangedFiles})
 	if err != nil {
 		return err
