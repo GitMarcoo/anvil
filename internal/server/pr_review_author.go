@@ -175,6 +175,7 @@ func (s *Server) askReviewAuthor(loop *ReviewLoop, cfg reviewConfig, questions [
 		s.postReviewComment(context.Background(), loop)
 		return authorReview
 	}
+	s.resolveLineComments(context.Background(), loop)
 	finish("approved", fmt.Sprintf("Approved in round %d: the agent that made the pull request answered what was left.", last.Number))
 	return authorDone
 }

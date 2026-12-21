@@ -3,6 +3,7 @@ package forge
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -164,12 +165,71 @@ func (h *githubHost) EditComment(ctx context.Context, repo Repository, _ int64, 
 	return h.rest.call(ctx, http.MethodPatch, h.repoPath(repo, "/issues/comments/"+strconv.FormatInt(id, 10)), map[string]string{"body": body}, nil)
 }
 
-func (h *githubHost) AddLineComments(ctx context.Context, repo Repository, number int64, commit, _ string, comments []LineComment) ([]int, error) {
-	return placeEach(comments, func(comment LineComment) error {
-		return h.rest.call(ctx, http.MethodPost, h.repoPath(repo, fmt.Sprintf("/pulls/%d/comments", number)), map[string]any{
+func (h *githubHost) AddLineComments(ctx context.Context, repo Repository, number int64, commit, _ string, comments []LineComment) ([]PlacedComment, error) {
+	return placeEach(comments, func(comment LineComment) (string, error) {
+		var created struct {
+			ID int64 `json:"id"`
+		}
+		err := h.rest.call(ctx, http.MethodPost, h.repoPath(repo, fmt.Sprintf("/pulls/%d/comments", number)), map[string]any{
 			"body": comment.Body, "commit_id": commit, "path": comment.Path, "line": comment.Line, "side": "RIGHT",
-		}, nil)
+		}, &created)
+		return strconv.FormatInt(created.ID, 10), err
 	})
+}
+
+// ResolveLineComment resolves the comment's thread, which only GitHub's
+// GraphQL API can.
+func (h *githubHost) ResolveLineComment(ctx context.Context, repo Repository, number int64, id, _ string) error {
+	var found struct {
+		Repository struct {
+			PullRequest struct {
+				Threads struct {
+					Nodes []struct {
+						ID       string `json:"id"`
+						Comments struct {
+							Nodes []struct {
+								ID int64 `json:"databaseId"`
+							} `json:"nodes"`
+						} `json:"comments"`
+					} `json:"nodes"`
+				} `json:"reviewThreads"`
+			} `json:"pullRequest"`
+		} `json:"repository"`
+	}
+	// The last 100 threads; Anvil's are recent.
+	err := h.graphQL(ctx, `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviewThreads(last: 100) { nodes { id comments(first: 1) { nodes { databaseId } } } } } } }`,
+		map[string]any{"owner": repo.Owner, "name": repo.Name, "number": number}, &found)
+	if err != nil {
+		return err
+	}
+	for _, thread := range found.Repository.PullRequest.Threads.Nodes {
+		if len(thread.Comments.Nodes) > 0 && strconv.FormatInt(thread.Comments.Nodes[0].ID, 10) == id {
+			return h.graphQL(ctx, `mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { id } } }`, map[string]any{"id": thread.ID}, nil)
+		}
+	}
+	return fmt.Errorf("review thread of comment %s: %w", id, ErrNotFound)
+}
+
+func (h *githubHost) graphQL(ctx context.Context, query string, variables map[string]any, out any) error {
+	// GitHub Enterprise has /api/v3 for REST and /api/graphql.
+	client := *h.rest
+	client.base = strings.TrimSuffix(client.base, "/v3")
+	var answer struct {
+		Data   json.RawMessage `json:"data"`
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	if err := client.call(ctx, http.MethodPost, "/graphql", map[string]any{"query": query, "variables": variables}, &answer); err != nil {
+		return err
+	}
+	if len(answer.Errors) > 0 {
+		return fmt.Errorf("GitHub: %s", answer.Errors[0].Message)
+	}
+	if out == nil {
+		return nil
+	}
+	return json.Unmarshal(answer.Data, out)
 }
 
 func (h *githubHost) Issues(ctx context.Context, repo Repository, state string) ([]Issue, error) {

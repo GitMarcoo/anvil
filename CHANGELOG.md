@@ -44,6 +44,9 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
   not, and a new reviewer judges the result. You get what the agent can't
   answer and what they still disagree on. `fix_by: implementer` in
   `.anvil/review.yml` keeps using a separate fixer.
+- **Fixed review comments are resolved** when the next reviewer agrees. On
+  Forgejo and Gitea, whose API can't resolve comments, the comment says what
+  became of it instead.
 - **Shorter review list.** Recent reviews shows two lines per pull request,
   those that need you first, with earlier reviews folded away.
 - **Reviews comment on the code.** Findings are posted on the lines they are

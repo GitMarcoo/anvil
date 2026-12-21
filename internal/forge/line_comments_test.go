@@ -36,11 +36,35 @@ func TestAddLineComments(t *testing.T) {
 		}
 		placed, err := host.AddLineComments(context.Background(), Repository{Owner: "o", Name: "r"}, 7, "c1", "Round 1", []LineComment{{"untouched.go", 1, "x"}, {"a.go", 12, "nil"}})
 		server.Close()
-		if err != nil || len(placed) == 0 || placed[len(placed)-1] != 1 || (provider != "forgejo" && len(placed) != 1) {
+		if err != nil || len(placed) == 0 || placed[len(placed)-1].Index != 1 || (provider != "forgejo" && len(placed) != 1) {
 			t.Errorf("%s: placed %v, %v", provider, placed, err)
 		}
 		if last := posts[len(posts)-1]; !strings.Contains(last, want.path) || !strings.Contains(last, want.body) || !strings.Contains(last, "c1") {
 			t.Errorf("%s posted %s", provider, last)
+		}
+	}
+}
+
+func TestResolveLineComment(t *testing.T) {
+	for provider, want := range map[string]string{
+		"forgejo": `PATCH /api/v1/repos/o/r/issues/comments/12 {"body":"done"}`,
+		"github":  `resolveReviewThread`,
+		"gitlab":  `PUT /api/v4/projects/o/r/merge_requests/7/discussions/12 {"resolved":true}`,
+	} {
+		last := ""
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			last = r.Method + " " + r.URL.Path + " " + string(body)
+			_, _ = w.Write([]byte(`{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"other","comments":{"nodes":[{"databaseId":5}]}},{"id":"T12","comments":{"nodes":[{"databaseId":12}]}}]}}}}}`))
+		}))
+		host, err := NewHost(provider, server.URL, "tok", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = host.ResolveLineComment(context.Background(), Repository{Owner: "o", Name: "r"}, 7, "12", "done")
+		server.Close()
+		if err != nil || !strings.Contains(last, want) || (provider == "github" && (!strings.Contains(last, "T12") || !strings.Contains(last, "/api/graphql"))) {
+			t.Errorf("%s: %s, %v", provider, last, err)
 		}
 	}
 }

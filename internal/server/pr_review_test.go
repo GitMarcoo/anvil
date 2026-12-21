@@ -75,9 +75,11 @@ type fakeForgejo struct {
 	comments map[int64]string
 	edits    int
 	// lines are the line comments posted, as path:line body.
-	lines  []string
-	config string
-	pull   testPull
+	lines []string
+	// resolved are the line comments' new texts, by index in lines.
+	resolved map[int]string
+	config   string
+	pull     testPull
 	// escapes counts the escape keys typed to the author's agent.
 	escapes int
 }
@@ -124,6 +126,21 @@ func (f *fakeForgejo) handler(t *testing.T) http.Handler {
 			for _, comment := range body.Comments {
 				f.lines = append(f.lines, fmt.Sprintf("%s %s:%d %s", body.CommitID, comment.Path, comment.Line, comment.Body))
 			}
+			_ = json.NewEncoder(w).Encode(map[string]int64{"id": 1})
+		case r.Method == http.MethodGet && strings.HasSuffix(path, "/pulls/7/reviews/1/comments"):
+			comments := []map[string]any{}
+			for i, line := range f.lines {
+				at, body, _ := strings.Cut(line[strings.Index(line, " ")+1:], " ")
+				comments = append(comments, map[string]any{"id": 100 + i, "path": strings.Split(at, ":")[0], "body": body})
+			}
+			_ = json.NewEncoder(w).Encode(comments)
+		case r.Method == http.MethodPatch && strings.Contains(path, "/issues/comments/10"):
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if f.resolved == nil {
+				f.resolved = map[int]string{}
+			}
+			f.resolved[int(path[len(path)-1]-'0')] = body["body"]
 			_ = json.NewEncoder(w).Encode(map[string]int64{"id": 1})
 		case r.Method == http.MethodPatch && strings.Contains(path, "/issues/comments/"):
 			var body map[string]string
