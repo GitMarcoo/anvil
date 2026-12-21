@@ -41,6 +41,10 @@ func (s *Server) publishSession(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if err := s.sessionForgejo(r.Context(), session, &req); err != nil {
+		writeError(w, http.StatusForbidden, err.Error())
+		return
+	}
 	s.gitOps.Lock()
 	result, err := s.publisher(s.gitContext(r.Context(), session.OwnerID, id, session.RepositoryURL), session, req, s.logger.With("session_id", id))
 	s.gitOps.Unlock()
