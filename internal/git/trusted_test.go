@@ -229,3 +229,26 @@ func TestTrustedConfigKeepsOnlySafeSettings(t *testing.T) {
 		}
 	}
 }
+
+// Older git writes the trusted directory into a new worktree's .git file.
+func TestWorktreeLinksToTheTrustedDirectoryAreRepaired(t *testing.T) {
+	repo, _, _ := hostileRepo(t)
+	ctx := context.Background()
+	thread := filepath.Join(repo, ".git", "anvil-sessions", "one")
+	if _, err := Output(ctx, repo, "worktree", "add", "-b", "anvil/one", thread, "main"); err != nil {
+		t.Fatal(err)
+	}
+	shadow := t.TempDir()
+	writeFile(t, thread, ".git", "gitdir: "+filepath.Join(shadow, "worktrees", "one")+"\n")
+	common := filepath.Join(repo, ".git")
+	if err := repairWorktreeLinks(shadow, common); err != nil {
+		t.Fatal(err)
+	}
+	link, _ := os.ReadFile(filepath.Join(thread, ".git"))
+	if strings.TrimSpace(string(link)) != "gitdir: "+filepath.Join(common, "worktrees", "one") {
+		t.Fatalf("worktree .git = %q", link)
+	}
+	if status, err := Output(ctx, thread, "status", "--porcelain"); err != nil {
+		t.Fatalf("status after repair = %q, %v", status, err)
+	}
+}
