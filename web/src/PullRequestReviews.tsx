@@ -14,6 +14,7 @@ const statusDots: Record<string, string> = { running: "creating", approved: "run
 export const reviewConfigExample = `# .anvil/review.yml on the default branch; every setting is optional.
 max_rounds: 3          # review → fix → review …, at most 10
 on_push: true          # review again after new pushes, with max_rounds anew
+fix_by: author         # the agent that made the pull request, or implementer
 drafts: false          # also review draft pull requests
 reviewer:
   agent: claude
@@ -180,7 +181,7 @@ export function PullRequestReviews({ repositories, repoName, pageVisible, worksp
     <div className="pr-reviews">
       {selected && <p className="inline-error" role="alert">That review is no longer listed. <button type="button" className="link-button" onClick={() => open("")}>Show all reviews</button></p>}
       <div className="tasks-heading"><h2>Repositories</h2><span>{repos.length} {repos.length === 1 ? "repository" : "repositories"}</span></div>
-      <p className="task-base-branch-help">When a pull request is opened in a repository below, a reviewer agent reviews it. If it finds something to fix, an implementer agent fixes it on the pull request's branch and the reviewer looks again, for at most the configured rounds. Anvil keeps one comment on the pull request with each round, what is left and what needs a person. It never merges.</p>
+      <p className="task-base-branch-help">When a pull request is opened in a repository below, a reviewer agent reviews it. The agent that made the pull request gets the findings, and fixes them or says why not; a separate implementer does it when that agent can't. Then a new reviewer looks again, for at most the configured rounds. Anvil keeps one comment on the pull request with each round, what is left and what needs a person. It never merges.</p>
       {notice && <p className="task-notice" role="status">{notice}</p>}
       {error && <p className="inline-error" role="alert">{error}</p>}
 
@@ -252,7 +253,7 @@ export function PullRequestReviews({ repositories, repoName, pageVisible, worksp
 
       <details className="pr-review-config">
         <summary>Settings for a repository</summary>
-        <p className="task-base-branch-help">Put a <code>.anvil/review.yml</code> on the repository's default branch. Anvil reads it from the base branch, never from the pull request, so a pull request cannot change how it is reviewed. Without it: 3 rounds, Claude Code for both agents, fixing blocking and major findings.</p>
+        <p className="task-base-branch-help">Put a <code>.anvil/review.yml</code> on the repository's default branch. Anvil reads it from the base branch, never from the pull request, so a pull request cannot change how it is reviewed. Without it: 3 rounds, Claude Code for both agents, findings go to the agent that made the pull request.</p>
         <pre>{reviewConfigExample}</pre>
       </details>
     </div>

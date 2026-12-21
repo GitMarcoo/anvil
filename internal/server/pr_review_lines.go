@@ -32,10 +32,6 @@ func (s *Server) postLineComments(ctx context.Context, loop *ReviewLoop) {
 	if len(comments) == 0 {
 		return
 	}
-	commit := loop.HeadSHA
-	if len(loop.Pushed) > 0 {
-		commit = loop.Pushed[len(loop.Pushed)-1]
-	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	host, repo, err := s.gitHost(ctx, loop.OwnerID, "", loop.Repo)
@@ -43,7 +39,7 @@ func (s *Server) postLineComments(ctx context.Context, loop *ReviewLoop) {
 		s.logger.Warn("review line comments", "loop_id", loop.ID, "error", err)
 		return
 	}
-	placed, err := host.AddLineComments(ctx, repo, loop.PullRequest, commit, fmt.Sprintf("Anvil review, round %d", round.Number), comments)
+	placed, err := host.AddLineComments(ctx, repo, loop.PullRequest, loop.reviewedCommit(), fmt.Sprintf("Anvil review, round %d", round.Number), comments)
 	if err != nil {
 		s.logger.Warn("review line comments", "loop_id", loop.ID, "error", err)
 		return
@@ -93,6 +89,7 @@ func lineCommentBody(finding ReviewFinding) string {
 func (loop *ReviewLoop) carryOver(previous *ReviewLoop) {
 	loop.Dismissed = slices.Clone(previous.Dismissed)
 	loop.DismissedQuestions = slices.Clone(previous.DismissedQuestions)
+	loop.AuthorAnswers = append(slices.Clone(previous.AuthorAnswers), previous.settledByAuthor()...)
 	answers := slices.Clone(previous.Answers)
 	open, questions := previous.openFindings(), previous.Questions
 	if len(previous.Rounds) == 0 {

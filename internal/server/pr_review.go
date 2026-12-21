@@ -78,6 +78,9 @@ type ReviewLoop struct {
 	// Remarks what else they said, for the agents of this one.
 	Answers []ReviewAnswer `json:"answers,omitempty"`
 	Remarks string         `json:"remarks,omitempty"`
+	// AuthorAnswers are the answers and reasons of the agent that made the
+	// pull request, for this and later reviews' reviewers.
+	AuthorAnswers []ReviewAnswer `json:"authorAnswers,omitempty"`
 	// Earlier is what the pull request's previous review left open, and
 	// Dismissed and DismissedQuestions what a person said needs nothing.
 	Earlier            []ReviewFinding `json:"earlier,omitempty"`
@@ -110,6 +113,12 @@ type ReviewRound struct {
 	FixSummary string          `json:"fixSummary,omitempty"`
 	Fixed      []string        `json:"fixed,omitempty"`
 	Skipped    []ReviewSkip    `json:"skipped,omitempty"`
+	// Author is set when the findings went to the agent that made the pull
+	// request. Answers are its answers to the round's questions, and Settled
+	// the smaller findings it gave a reason to leave.
+	Author  *ReviewAuthor  `json:"author,omitempty"`
+	Answers []ReviewAnswer `json:"answers,omitempty"`
+	Settled []string       `json:"settled,omitempty"`
 }
 
 type ReviewFinding struct {
@@ -139,9 +148,12 @@ type ReviewStore interface {
 
 // reviewConfig is .anvil/review.yml.
 type reviewConfig struct {
-	Enabled     *bool           `yaml:"enabled"`
-	MaxRounds   int             `yaml:"max_rounds"`
-	OnPush      bool            `yaml:"on_push"`
+	Enabled   *bool `yaml:"enabled"`
+	MaxRounds int   `yaml:"max_rounds"`
+	OnPush    bool  `yaml:"on_push"`
+	// FixBy is author (the agent that made the pull request, with the
+	// implementer as its stand-in) or implementer.
+	FixBy       string          `yaml:"fix_by"`
 	Drafts      bool            `yaml:"drafts"`
 	Reviewer    reviewAgentSpec `yaml:"reviewer"`
 	Implementer reviewAgentSpec `yaml:"implementer"`
@@ -166,7 +178,7 @@ const (
 var reviewSeverities = []string{"blocking", "major", "minor", "nit"}
 
 func defaultReviewConfig() reviewConfig {
-	return reviewConfig{MaxRounds: 3, OnPush: true, Reviewer: reviewAgentSpec{Agent: "claude"}, Implementer: reviewAgentSpec{Agent: "claude"}, Fix: []string{"blocking", "major"}, Timeout: "30m"}
+	return reviewConfig{MaxRounds: 3, OnPush: true, FixBy: "author", Reviewer: reviewAgentSpec{Agent: "claude"}, Implementer: reviewAgentSpec{Agent: "claude"}, Fix: []string{"blocking", "major"}, Timeout: "30m"}
 }
 
 // parseReviewConfig reads .anvil/review.yml over the defaults.
@@ -181,6 +193,9 @@ func parseReviewConfig(data []byte) (reviewConfig, error) {
 		cfg.MaxRounds = 3
 	}
 	cfg.MaxRounds = min(cfg.MaxRounds, reviewMaxRoundsLimit)
+	if cfg.FixBy != "implementer" {
+		cfg.FixBy = "author"
+	}
 	for _, spec := range []*reviewAgentSpec{&cfg.Reviewer, &cfg.Implementer} {
 		switch spec.Agent {
 		case "claude", "codex", "opencode", "gemini":
@@ -581,6 +596,7 @@ func (s *Server) startReviewLoop(ctx context.Context, repo *ReviewRepo, number i
 		// The chosen fixes come on top of the usual rounds.
 		cfg.MaxRounds++
 		loop.MaxRounds = cfg.MaxRounds
+		cfg.FixBy = "implementer" // which is what the person asked for
 		loop.Answers, loop.Remarks = chosen.Answers, chosen.Remarks
 		loop.Rounds = []ReviewRound{{Number: 1, Chosen: true, Summary: "Picked by a person from the previous review.", Findings: chosen.Findings}}
 	}
@@ -720,6 +736,14 @@ func (s *Server) runReviewLoop(loop *ReviewLoop, cfg reviewConfig) {
 		for _, finding := range review.Findings {
 			if cfg.fixes(finding) {
 				toFix = append(toFix, finding)
+			}
+		}
+		if cfg.FixBy == "author" && !loop.FromFork && round < cfg.MaxRounds && len(review.Findings)+len(review.Questions) > 0 {
+			switch s.askReviewAuthor(loop, cfg, mergeQuestions(nil, review.Questions), finish) {
+			case authorReview:
+				continue
+			case authorDone:
+				return
 			}
 		}
 		if len(toFix) == 0 {
@@ -870,8 +894,14 @@ func (s *Server) reviewerPrompt(loop *ReviewLoop, cfg reviewConfig) string {
 	}
 	writeDecisions(&b, loop.Answers, loop.Remarks)
 	writeEarlierReview(&b, loop)
+	if len(loop.AuthorAnswers) > 0 {
+		b.WriteString("\nThe agent that made the pull request answered these before; don't ask or report them again unless the answer is wrong:\n")
+		for _, answer := range loop.AuthorAnswers {
+			fmt.Fprintf(&b, "- %s\n  Answer: %s\n", answer.Question, answer.Answer)
+		}
+	}
 	if len(loop.Rounds) > 0 {
-		b.WriteString("\nEarlier rounds of this review, and what the implementer did:\n")
+		b.WriteString("\nEarlier rounds of this review, by other reviewers, and what was done about them:\n")
 		for _, round := range loop.Rounds {
 			fmt.Fprintf(&b, "- Round %d found: ", round.Number)
 			ids := []string{}
@@ -886,7 +916,7 @@ func (s *Server) reviewerPrompt(loop *ReviewLoop, cfg reviewConfig) string {
 				fmt.Fprintf(&b, "  Not fixed: %s, because %s\n", skip.ID, skip.Reason)
 			}
 		}
-		b.WriteString("Check that the fixes are right. Report a finding again (same id) only if it is still there; if the implementer gave a good reason not to fix it, move it to questions.\n")
+		b.WriteString("Check that the fixes are right. Report a finding again (same id) only if it is still there; if there is a good reason not to fix it, drop it. If the reason is wrong, report the finding again and say in the issue why the reason does not hold. Judge both sides yourself: the earlier reviewer can be wrong too. Look for new problems mainly in what changed since.\n")
 	}
 	fmt.Fprintf(&b, "\nWrite your review to .git/ANVIL_REVIEW.json, exactly in this JSON format:\n%s\nUse an empty findings list when there is nothing to report.\n", reviewFileFormat)
 	return b.String()
@@ -980,6 +1010,12 @@ func (s *Server) reviewCommentBody(loop *ReviewLoop) string {
 				fmt.Fprintf(&b, ", pushed %s", shortSHA(round.FixCommit))
 			}
 		}
+		if round.Author != nil && round.Author.Error == "" {
+			b.WriteString(separator + "Answered by the agent that made the pull request")
+			if round.FixCommit != "" {
+				fmt.Fprintf(&b, ", pushed %s", shortSHA(round.FixCommit))
+			}
+		}
 		b.WriteString("\n")
 		if round.FixSummary != "" {
 			b.WriteString("\n" + round.FixSummary + "\n")
@@ -988,7 +1024,10 @@ func (s *Server) reviewCommentBody(loop *ReviewLoop) string {
 			fmt.Fprintf(&b, "\nFixed: %s\n", strings.Join(round.Fixed, ", "))
 		}
 		for _, skip := range round.Skipped {
-			fmt.Fprintf(&b, "\nNot fixed: `%s`: %s\n", skip.ID, skip.Reason)
+			fmt.Fprintf(&b, "\nNot fixed: `%s`: %s\n", skip.ID, oneLine(skip.Reason, 600))
+		}
+		for _, answer := range round.Answers {
+			fmt.Fprintf(&b, "\n%s\n> %s\n", oneLine(answer.Question, 600), oneLine(answer.Answer, 600))
 		}
 		b.WriteString("\n")
 	}

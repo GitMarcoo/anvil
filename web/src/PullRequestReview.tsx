@@ -12,11 +12,14 @@ export type ReviewRound = {
   // chosen: a person picked the findings from an earlier review.
   number: number; chosen?: boolean; reviewTask?: string; summary?: string; findings: ReviewFinding[];
   fixTask?: string; fixCommit?: string; fixSummary?: string; fixed?: string[]; skipped?: { id: string; reason: string }[];
+  // author: the findings went to the agent that made the pull request; with
+  // error, it gave no answer and the fixer took over.
+  author?: { session: string; thread?: string; error?: string }; answers?: { question: string; answer: string }[]; settled?: string[];
 };
 export type ReviewLoop = {
   id: string; repoId: string; repo: string; pullRequest: number; pullRequestUrl: string; title?: string; headBranch: string; baseBranch?: string; headSha?: string;
   status: string; outcome?: string; note?: string; maxRounds: number; rounds: ReviewRound[]; questions?: string[]; createdAt: string; updatedAt: string;
-  runningTask?: string; runningStep?: "review" | "fix"; fromFork?: boolean; closed?: boolean;
+  runningTask?: string; runningStep?: "review" | "fix" | "author"; fromFork?: boolean; closed?: boolean;
   followUp?: { action: string; status: "sending" | "sent" | "fixing" | "done" | "failed"; error?: string; session?: string; thread?: string; created?: boolean; review?: string; at: string };
   // latest is the pull request's newest review, needsYou one that left
   // something nobody dealt with, and agent who made the pull request.
@@ -43,17 +46,17 @@ function duration(from?: string, to?: string) {
   return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
 }
 
-// openFindings are the last round's findings that were not fixed.
+// openFindings are the last round's findings that were neither fixed nor settled.
 export function openFindings(loop: ReviewLoop) {
   const last = loop.rounds[loop.rounds.length - 1];
-  return last && loop.status !== "running" ? last.findings.filter((finding) => !last.fixed?.includes(finding.id)) : [];
+  return last && loop.status !== "running" ? last.findings.filter((finding) => !last.fixed?.includes(finding.id) && !last.settled?.includes(finding.id)) : [];
 }
 
 function findingState(round: ReviewRound, finding: ReviewFinding, isLast: boolean, running: boolean) {
   if (round.fixed?.includes(finding.id)) return { kind: "fixed", label: "Fixed" };
   const skip = round.skipped?.find((item) => item.id === finding.id);
-  if (skip) return { kind: "skipped", label: "Not fixed", reason: skip.reason };
-  if (isLast && running) return { kind: "pending", label: round.fixTask ? "Fixing" : "Open" };
+  if (skip) return { kind: "skipped", label: round.author && !round.author.error ? "Left as is" : "Not fixed", reason: skip.reason };
+  if (isLast && running) return { kind: "pending", label: round.fixTask || round.author ? "Fixing" : "Open" };
   return { kind: isLast ? "open" : "listed", label: isLast ? "Open" : "Listed" };
 }
 
@@ -166,13 +169,26 @@ export function PullRequestReview({ loop, repoName, run, onRun, onBack, onReview
                           <span className={`prr-state ${state.kind}`}>{state.kind === "fixed" ? "✓ " : ""}{state.label}</span>
                         </div>
                         <p>{finding.issue}</p>
-                        {state.reason && <p className="prr-skip"><strong>Why not fixed:</strong> {state.reason}</p>}
+                        {state.reason && <p className="prr-skip"><strong>Why:</strong> {state.reason}</p>}
                         {finding.suggestion && <details><summary>Suggestion</summary><p>{finding.suggestion}</p></details>}
                       </li>
                     );
                   })}
                 </ul>}
               </div>
+              {round.author && <div className="prr-step prr-fix">
+                <div className="prr-step-head">
+                  <strong>{followUp.workspaceName(round.author.session) || "The agent that made it"}</strong>
+                  {isLast && running && loop.runningStep === "author" ? <span className="prr-working"><SmithingMark working /> Answering the review…</span>
+                    : round.author.error ? <span className="prr-verdict muted">No answer; the fixer takes over</span>
+                      : round.fixCommit ? <a className="prr-commit" href={commitURL(loop.pullRequestUrl, round.fixCommit) || loop.pullRequestUrl} target="_blank" rel="noreferrer"><code>{round.fixCommit.slice(0, 8)}</code> pushed ↗</a>
+                        : <span className="prr-verdict muted">{loop.status === "interrupted" && isLast ? "Interrupted" : "Answered, nothing pushed"}</span>}
+                  {followUp.workspaceName(round.author.session) && <button type="button" className="prr-session-button" onClick={() => followUp.onOpenWorkspace(round.author!.session, round.author!.thread)}>Open chat</button>}
+                </div>
+                {round.author.error && <p className="prr-summary">{round.author.error}</p>}
+                {!fixTask && round.fixSummary && <p className="prr-summary">{round.fixSummary}</p>}
+                {round.answers?.map((item) => <p key={item.question} className="prr-summary"><strong>{item.question}</strong> {item.answer}</p>)}
+              </div>}
               {fixTask && <div className="prr-step prr-fix">
                 <div className="prr-step-head">
                   <strong>Fix</strong>

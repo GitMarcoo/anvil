@@ -39,6 +39,11 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
   up are left to **Review now**. The list shows when each repository was last
   checked and whether it has a webhook.
 
+- **The reviewer and the agent that made the pull request work it out.** Each
+  round's findings and questions go to that agent, which fixes them or says why
+  not, and a new reviewer judges the result. You get what the agent can't
+  answer and what they still disagree on. `fix_by: implementer` in
+  `.anvil/review.yml` keeps using a separate fixer.
 - **Shorter review list.** Recent reviews shows two lines per pull request,
   those that need you first, with earlier reviews folded away.
 - **Reviews comment on the code.** Findings are posted on the lines they are
