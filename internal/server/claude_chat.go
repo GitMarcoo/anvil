@@ -156,7 +156,15 @@ func (s *Server) agentChatHandler(w http.ResponseWriter, r *http.Request) {
 	} else {
 		response.Reset = file != ""
 	}
-	if report, ok := readAgentReport(agentStatePath(target.session.WorkspacePath, target.kind)); ok {
+	report, reported := readAgentReport(agentStatePath(target.session.WorkspacePath, target.kind))
+	if process := s.chatProcess(target); process != nil {
+		process.mu.Lock()
+		if process.startupDialog(reported) {
+			report, reported = agentReport{state: "waiting", reason: "startup"}, true
+		}
+		process.mu.Unlock()
+	}
+	if reported {
 		response.State, response.WaitingFor = report.state, report.reason
 		if report.state == "waiting" {
 			screen, err := s.codexRunner()(ctx, "exec", sandboxNameFor(target.session), "--", "sh", "-c", "tmux -L anvil capture-pane -p -J -t "+terminalShellQuote(target.kind)+" 2>/dev/null; true")
@@ -574,19 +582,24 @@ func (s *Server) agentInputHandler(w http.ResponseWriter, r *http.Request) {
 // noteChatKey tells the agent's terminal that a prompt was answered from the
 // chat, as it does for keys typed in the terminal (see noteInput).
 func (s *Server) noteChatKey(target *chatTarget, key string) {
+	process := s.chatProcess(target)
+	if process == nil {
+		return
+	}
+	data, ok := map[string]string{"escape": "\x1b", "up": "\x1b[A", "down": "\x1b[B", "shift-tab": "\x1b[Z"}[key]
+	if !ok {
+		data = key
+	}
+	process.noteInput(data)
+}
+
+// chatProcess is the terminal the chat's agent runs in, if Anvil started it.
+func (s *Server) chatProcess(target *chatTarget) *terminalProcess {
 	terminalKeyName := terminalKey(target.session.ID, false)
 	if target.thread != nil {
 		terminalKeyName = threadTerminalKey(target.session.ID, false, target.thread.ID)
 	}
 	s.terminalsMu.Lock()
-	process := s.terminals[terminalKeyName]
-	s.terminalsMu.Unlock()
-	if process == nil {
-		return
-	}
-	data := key
-	if key == "escape" {
-		data = "\x1b"
-	}
-	process.noteInput(data)
+	defer s.terminalsMu.Unlock()
+	return s.terminals[terminalKeyName]
 }

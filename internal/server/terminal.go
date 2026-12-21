@@ -65,7 +65,11 @@ type terminalProcess struct {
 	statePath string
 	// answered is the time of the waiting report someone has since answered.
 	answered time.Time
-	done     chan struct{}
+	// dialogAt is when a startup dialog was drawn that nobody has answered yet
+	// (see noteOutput); dialogCarry is the end of the previous output.
+	dialogAt    time.Time
+	dialogCarry string
+	done        chan struct{}
 }
 
 // terminalWorkingWindow is how recent output must be for an agent to count as
@@ -539,6 +543,7 @@ func (p *terminalProcess) broadcast(data string) {
 	p.activity = p.outputRate(now) + float64(len(data))/tau
 	p.activityAt = now
 	p.lastOutput = now
+	p.noteOutput(data, now)
 	for client := range p.clients {
 		if !client.send(data) {
 			// A client that cannot keep up is dropped; it reconnects and replays.

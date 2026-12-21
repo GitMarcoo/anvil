@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -54,6 +55,51 @@ func readAgentReport(path string) (agentReport, bool) {
 	return agentReport{}, false
 }
 
+// Before its session starts, and so before any hook reports, Claude Code can
+// stop on a dialog: a warning about its settings, whether to trust the folder,
+// or a new API key. Each ends in "Enter to confirm". Anvil spots that line in
+// the output, so the agent shows as waiting instead of working or idle.
+var startupDialogPattern = regexp.MustCompile(`Enter\s+to\s+confirm`)
+
+// terminalSGR is a colour or style sequence, which can sit inside a word.
+var terminalSGR = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
+
+// startupDialogCarry is how much of the previous output is kept to find the
+// dialog's line when it is split between two reads.
+const startupDialogCarry = 64
+
+// noteOutput looks for a startup dialog in new output. The caller holds p.mu.
+func (p *terminalProcess) noteOutput(data string, now time.Time) {
+	if p.statePath == "" {
+		return
+	}
+	carry := p.dialogCarry
+	// Cursor moves stand for the blanks tmux skips; colours are dropped.
+	text := func(raw string) string {
+		return ansiPattern.ReplaceAllString(terminalSGR.ReplaceAllString(raw, ""), " ")
+	}
+	before := len(text(carry))
+	for _, match := range startupDialogPattern.FindAllStringIndex(text(carry+data), -1) {
+		// A match that ends in the carry was seen already, and may have been answered.
+		if match[1] > before {
+			p.dialogAt = now
+			break
+		}
+	}
+	joined := carry + data
+	if len(joined) > startupDialogCarry {
+		joined = joined[len(joined)-startupDialogCarry:]
+	}
+	p.dialogCarry = joined
+}
+
+// startupDialog tells whether the agent waits on a startup dialog: one has
+// been drawn, nobody has pressed a key since, and the session hasn't started.
+// The caller holds p.mu.
+func (p *terminalProcess) startupDialog(reported bool) bool {
+	return !p.dialogAt.IsZero() && !reported
+}
+
 // noteInput notices when someone answers a permission prompt in the terminal.
 // Claude Code only reports again once the approved command has finished, and
 // older versions not at all after Escape.
@@ -63,6 +109,9 @@ func (p *terminalProcess) noteInput(data string) {
 	if data == "" || (!escape && strings.HasPrefix(data, "\x1b")) {
 		return
 	}
+	p.mu.Lock()
+	p.dialogAt = time.Time{}
+	p.mu.Unlock()
 	report, ok := readAgentReport(p.statePath)
 	if !ok || report.state != "waiting" || (report.reason != "permission" && !escape) {
 		return
@@ -136,7 +185,6 @@ func claudeStateSettings(dir, state, transcript string) map[string]any {
 		"PostToolUseFailure": hook("", "working"),
 		"Stop":               hook("", "idle"),
 		"StopFailure":        hook("", "waiting error"),
-		"Interrupt":          hook("", "idle"),
 	}}
 }
 

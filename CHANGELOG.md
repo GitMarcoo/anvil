@@ -27,6 +27,15 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
   your own custom commands and skills, read from the sandbox. ↑↓ choose, Tab or
   Enter fill in, Esc closes.
 
+### Fixed
+
+- **Claude Code no longer warns about Anvil's settings at startup.** The hooks
+  Anvil adds included an `Interrupt` event Claude Code doesn't know, so it
+  stopped on a "Settings Warning" screen before it began.
+- **Dialogs Claude Code shows before it starts appear in the app.** A settings
+  warning, the folder trust question and the like now show the agent as
+  "Waiting to start", and the chat shows the dialog's choices to answer.
+
 ## v0.5.0
 
 ### Added

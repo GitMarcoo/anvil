@@ -21,7 +21,7 @@ type ChatRead = {
 };
 type Turn = { id: string; role: "user" | "assistant"; items: ChatItem[]; time?: string };
 
-const waitingTitles: Record<string, string> = { permission: "Claude needs your permission", question: "Claude has a question", error: "Claude stopped with an error" };
+const waitingTitles: Record<string, string> = { permission: "Claude needs your permission", question: "Claude has a question", error: "Claude stopped with an error", startup: "Claude Code needs you before it starts" };
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { ...init, headers: { "Content-Type": "application/json", ...init?.headers }, signal: init?.signal ?? AbortSignal.timeout(30000) });
