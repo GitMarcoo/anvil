@@ -45,6 +45,13 @@ func reviewAuthorIn(t *testing.T, s *Server, fake *fakeForgejo, replies ...func(
 				return
 			}
 			pending += string(buffer[:n])
+			if pending == "\x1b" {
+				fake.mu.Lock()
+				fake.escapes++
+				fake.mu.Unlock()
+				pending = ""
+				continue
+			}
 			match := path.FindStringSubmatch(pending)
 			if match == nil || !strings.Contains(pending, "\x1b[201~") {
 				continue
@@ -151,6 +158,19 @@ func TestImplementerStandsInForTheAuthor(t *testing.T) {
 			}
 		})
 	}
+	t.Run("is interrupted", func(t *testing.T) {
+		fake := &fakeForgejo{comments: map[int64]string{}}
+		s, _ := reviewTestServer(t, fake, []string{`{"findings":[{"id":"bug","severity":"major","issue":"broken"}]}`, `{"findings":[]}`}, true)
+		_, setState := reviewAuthorIn(t, s, fake)
+		setState("idle")
+		webhook(t, s, "opened", "head1")
+		waitForLoop(t, s, func(l *ReviewLoop) bool { return l.Status != "running" })
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		if fake.escapes == 0 {
+			t.Fatal("the author should be interrupted when it does not answer")
+		}
+	})
 	t.Run("fix_by", func(t *testing.T) {
 		fake := &fakeForgejo{comments: map[int64]string{}, config: "fix_by: implementer\n"}
 		s, _ := reviewTestServer(t, fake, []string{`{"findings":[{"id":"bug","severity":"major","issue":"broken"}]}`, `{"findings":[]}`}, true)

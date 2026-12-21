@@ -78,6 +78,8 @@ type fakeForgejo struct {
 	lines  []string
 	config string
 	pull   testPull
+	// escapes counts the escape keys typed to the author's agent.
+	escapes int
 }
 
 func (f *fakeForgejo) handler(t *testing.T) http.Handler {

@@ -69,6 +69,11 @@ func (s *Server) askReviewAuthor(loop *ReviewLoop, cfg reviewConfig, questions [
 	}
 	last := &loop.Rounds[len(loop.Rounds)-1]
 	last.Author = &ReviewAuthor{Session: agent.Session, Thread: agent.Thread}
+	// Only a push made during the author's turn is its own.
+	before := loop.reviewedCommit()
+	if pull, err := s.reviewPullRequest(loop); err == nil && pull.HeadSHA != "" {
+		before = pull.HeadSHA
+	}
 	loop.RunningStep = "author"
 	s.saveReviewLoop(loop)
 	reply, err := s.authorReply(loop, cfg, agent, questions)
@@ -83,12 +88,12 @@ func (s *Server) askReviewAuthor(loop *ReviewLoop, cfg reviewConfig, questions [
 		finish("stopped", "The pull request was closed or merged during the review.")
 		return authorDone
 	}
-	pushed := pull.HeadSHA != "" && pull.HeadSHA != loop.reviewedCommit()
+	pushed := pull.HeadSHA != "" && pull.HeadSHA != before
 	// The host may need a moment to show a push.
 	for try := 0; err == nil && !pushed && len(reply.Fixed) > 0 && try < 4; try++ {
 		time.Sleep(s.reviewPollInterval())
 		if pull, pullErr = s.reviewPullRequest(loop); pullErr == nil {
-			pushed = pull.HeadSHA != "" && pull.HeadSHA != loop.reviewedCommit()
+			pushed = pull.HeadSHA != "" && pull.HeadSHA != before
 		}
 	}
 	if err != nil {
@@ -229,7 +234,8 @@ func (s *Server) authorReply(loop *ReviewLoop, cfg reviewConfig, agent *reviewAg
 			quiet = timeout // a person may still answer it
 		}
 		if time.Since(active) > quiet || time.Since(started) > 3*timeout {
-			return authorReply{}, errors.New("it did not answer in time")
+			// Stop it before the implementer takes over the branch.
+			return s.stopAuthor(agent, key, path)
 		}
 	}
 }
