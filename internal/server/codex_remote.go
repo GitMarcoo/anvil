@@ -206,7 +206,11 @@ func (s *Server) runCodexLogin(session *Session, login *codexLogin) {
 		finish(err)
 		return
 	}
+	// finish waits for every line to be read, so a codex that exits at once
+	// still reports why.
+	scanned := make(chan struct{})
 	go func() {
+		defer close(scanned)
 		scanner := bufio.NewScanner(reader)
 		for scanner.Scan() {
 			line := strings.TrimSpace(ansiPattern.ReplaceAllString(stripSBXTerminalNoise(scanner.Text()), ""))
@@ -231,6 +235,7 @@ func (s *Server) runCodexLogin(session *Session, login *codexLogin) {
 	go func() {
 		err := command.Wait()
 		_ = writer.Close()
+		<-scanned
 		finish(err)
 	}()
 }
