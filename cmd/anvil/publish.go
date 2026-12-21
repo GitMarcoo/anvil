@@ -22,7 +22,9 @@ type publishResult struct {
 	ChangedFiles   int
 }
 
-func handleRepositoryChanges(ctx context.Context, cfg config.RunConfig, gitClient *gitpkg.Client, repositoryPath string, t taskpkg.Task, summary gitpkg.ChangeSummary, cleanupWorkspace *bool, existingPullRequestURL string) (publishResult, error) {
+// agent is the agent's own summary of the changes, for task runs; sessions
+// pass none and describe their changes in t.Description.
+func handleRepositoryChanges(ctx context.Context, cfg config.RunConfig, gitClient *gitpkg.Client, repositoryPath string, t taskpkg.Task, summary gitpkg.ChangeSummary, agent agentSummary, cleanupWorkspace *bool, existingPullRequestURL string) (publishResult, error) {
 	result := publishResult{Status: "skipped", Branch: t.WorkingBranch, ChangedFiles: summary.ChangedFileCount()}
 	if noMeaningfulChanges(summary) {
 		fmt.Fprintln(os.Stdout, "No meaningful repository changes detected; skipping validation, commit, push, and pull request.")
@@ -53,7 +55,9 @@ func handleRepositoryChanges(ctx context.Context, cfg config.RunConfig, gitClien
 		return result, nil
 	}
 	commitMessage := cfg.CommitMessage
-	if commitMessage == "" {
+	if commitMessage == "" && agent.Title != "" {
+		commitMessage = agent.Title + "\n\nAnvil task " + t.ID
+	} else if commitMessage == "" {
 		commitMessage = "Apply Anvil task " + t.ID
 	}
 	if err := gitClient.StageAll(ctx, repositoryPath); err != nil {
@@ -77,7 +81,7 @@ func handleRepositoryChanges(ctx context.Context, cfg config.RunConfig, gitClien
 		fmt.Fprintf(os.Stdout, "Updated pull request branch: %s\n", existingPullRequestURL)
 		return result, nil
 	}
-	pr, err := createPullRequest(ctx, cfg, t, sha, validationResults, summary)
+	pr, err := createPullRequest(ctx, cfg, t, sha, validationResults, summary, agent)
 	if err != nil {
 		*cleanupWorkspace = false
 		fmt.Fprintf(os.Stderr, "Pull request creation failed after push. Workspace preserved at %s. Branch: %s Commit: %s\n", repositoryPath, t.WorkingBranch, sha)
@@ -105,7 +109,7 @@ func noMeaningfulChanges(summary gitpkg.ChangeSummary) bool {
 	return summary.ChangedFileCount() == 0 && strings.TrimSpace(summary.DiffStat) == ""
 }
 
-func createPullRequest(ctx context.Context, cfg config.RunConfig, t taskpkg.Task, sha string, results []validation.Result, summary gitpkg.ChangeSummary) (forge.PullRequest, error) {
+func createPullRequest(ctx context.Context, cfg config.RunConfig, t taskpkg.Task, sha string, results []validation.Result, summary gitpkg.ChangeSummary, agent agentSummary) (forge.PullRequest, error) {
 	repo, err := forge.ParseRepositoryURL(t.RepositoryURL)
 	if err != nil {
 		return forge.PullRequest{}, err
@@ -118,10 +122,17 @@ func createPullRequest(ctx context.Context, cfg config.RunConfig, t taskpkg.Task
 	if err != nil {
 		return forge.PullRequest{}, fmt.Errorf("get pull request assignee: %w", err)
 	}
+	title, body := pullRequestTitle(t.Description), pullRequestBody(t, sha, summary, results)
+	if agent.Title != "" {
+		title = agent.Title
+	}
+	if agent.Body != "" {
+		body = agentPullRequestBody(t, sha, summary, results, agent)
+	}
 	pr, err := client.CreatePullRequest(ctx, forge.CreatePullRequestRequest{
 		Repository: repo,
-		Title:      pullRequestTitle(t.Description),
-		Body:       pullRequestBody(t, sha, summary, results),
+		Title:      title,
+		Body:       body,
 		HeadBranch: t.WorkingBranch,
 		BaseBranch: t.BaseBranch,
 		Assignees:  []string{user.Username},

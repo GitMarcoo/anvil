@@ -8,6 +8,16 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
 
 ## Unreleased
 
+### Changed
+
+- **Pull requests from schedules and runs say what was done.** The agent
+  writes its own summary in `.git/ANVIL_MERGE_REQUEST.md` (a `# Title` line and
+  sections such as Why, What Was Implemented and Validation). Anvil uses it for
+  the pull request's title, description and commit message, followed by the
+  changed files and, folded away, the task the agent was given. Without a
+  summary, pull requests look as before. The Security & bug audit lists each fix
+  and each open decision in the pull request itself.
+
 ### Added
 
 - **Security & bug audit schedule.** **Schedules → New schedule → Security & bug

@@ -793,7 +793,7 @@ func publishSession(ctx context.Context, session *server.Session, req server.Pub
 	if mergedPR {
 		existingPullRequestURL = ""
 	}
-	result, err := handleRepositoryChanges(ctx, cfg, gitClient, session.WorkspacePath, taskpkg.Task{ID: "session-" + session.ID, RepositoryURL: session.RepositoryURL, Description: cfg.Task, WorkingBranch: workingBranch, BaseBranch: baseBranch}, summary, &cleanupWorkspace, existingPullRequestURL)
+	result, err := handleRepositoryChanges(ctx, cfg, gitClient, session.WorkspacePath, taskpkg.Task{ID: "session-" + session.ID, RepositoryURL: session.RepositoryURL, Description: cfg.Task, WorkingBranch: workingBranch, BaseBranch: baseBranch}, summary, agentSummary{}, &cleanupWorkspace, existingPullRequestURL)
 	if err != nil {
 		logger.Error("session publish failed", "error", err)
 		return server.PublishSessionResponse{}, err
