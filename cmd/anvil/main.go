@@ -82,6 +82,9 @@ func newServeCommand() *cobra.Command {
 			srv.SetTaskStore(sessionStore)
 			srv.SetScheduleStore(sessionStore)
 			srv.SetWorkspaceTemplateStore(sessionStore)
+			if err := srv.SetReviewStore(cmd.Context(), sessionStore); err != nil {
+				return fmt.Errorf("load pull request reviews: %w", err)
+			}
 			if err := enableAccounts(cmd.Context(), srv, sessionStore, logger); err != nil {
 				return err
 			}

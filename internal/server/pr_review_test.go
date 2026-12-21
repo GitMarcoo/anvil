@@ -1,0 +1,287 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"anvil/internal/config"
+)
+
+func TestParseReviewConfig(t *testing.T) {
+	cfg, err := parseReviewConfig([]byte("max_rounds: 50\nreviewer:\n  agent: claude\n  model: opus\nimplementer:\n  agent: unknown\nfix: [Blocking, nit, bogus]\nfocus: security\nvalidation: [go test ./...]\ntimeout: soon\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MaxRounds != reviewMaxRoundsLimit || cfg.Reviewer.Model != "opus" || cfg.Implementer.Agent != "claude" || cfg.Timeout != "30m" {
+		t.Fatalf("cfg = %+v", cfg)
+	}
+	if strings.Join(cfg.Fix, ",") != "blocking,nit" || !cfg.enabled() || cfg.OnPush {
+		t.Fatalf("fix = %v, enabled %v, on push %v", cfg.Fix, cfg.enabled(), cfg.OnPush)
+	}
+	off, _ := parseReviewConfig([]byte("enabled: false\n"))
+	if off.enabled() || off.MaxRounds != 3 || strings.Join(off.Fix, ",") != "blocking,major" {
+		t.Fatalf("off = %+v", off)
+	}
+	if _, err := parseReviewConfig([]byte("max_rounds: [\n")); err == nil {
+		t.Fatal("invalid YAML accepted")
+	}
+}
+
+func sign(secret string, body []byte) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(body)
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func TestWebhookSignature(t *testing.T) {
+	body := []byte(`{"action":"opened"}`)
+	header := http.Header{}
+	header.Set("X-Forgejo-Signature", sign("s3cret", body))
+	if !validWebhookSignature("s3cret", body, header) {
+		t.Fatal("valid signature refused")
+	}
+	if validWebhookSignature("other", body, header) || validWebhookSignature("", body, header) || validWebhookSignature("s3cret", []byte("{}"), header) {
+		t.Fatal("bad signature accepted")
+	}
+	gitea := http.Header{}
+	gitea.Set("X-Gitea-Signature", sign("s3cret", body))
+	if !validWebhookSignature("s3cret", body, gitea) {
+		t.Fatal("Gitea signature refused")
+	}
+}
+
+// fakeForgejo serves the pull request, the review settings and comments.
+type fakeForgejo struct {
+	mu       sync.Mutex
+	comments map[int64]string
+	edits    int
+	config   string
+	pull     forgejoPull
+}
+
+func (f *fakeForgejo) handler(t *testing.T) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		path := r.URL.Path
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(path, "/pulls/7"):
+			_ = json.NewEncoder(w).Encode(f.pull)
+		case r.Method == http.MethodGet && strings.Contains(path, "/contents/.anvil/review.yml"):
+			if r.URL.Query().Get("ref") != "main" {
+				t.Errorf("settings read from %q, want the base branch", r.URL.Query().Get("ref"))
+			}
+			if f.config == "" {
+				http.Error(w, `{"message":"not found"}`, http.StatusNotFound)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"content": base64.StdEncoding.EncodeToString([]byte(f.config)), "encoding": "base64"})
+		case r.Method == http.MethodPost && strings.HasSuffix(path, "/issues/7/comments"):
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			id := int64(len(f.comments) + 1)
+			f.comments[id] = body["body"]
+			_ = json.NewEncoder(w).Encode(map[string]int64{"id": id})
+		case r.Method == http.MethodPatch && strings.Contains(path, "/issues/comments/"):
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			f.comments[1] = body["body"]
+			f.edits++
+			_ = json.NewEncoder(w).Encode(map[string]int64{"id": 1})
+		default:
+			t.Errorf("unexpected %s %s", r.Method, path)
+			http.NotFound(w, r)
+		}
+	})
+}
+
+func (f *fakeForgejo) comment() (string, int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.comments[1], len(f.comments)
+}
+
+// reviewTestServer runs tasks with a fake executor: the reviewer's answers
+// come from reviews, one per round; fixes push commit fix-<n>.
+func reviewTestServer(t *testing.T, fake *fakeForgejo, reviews []string, fixPushes bool) (*Server, *[]config.RunConfig) {
+	t.Helper()
+	forgejo := httptest.NewServer(fake.handler(t))
+	t.Cleanup(forgejo.Close)
+	t.Setenv("ANVIL_FORGEJO_URL", forgejo.URL)
+	t.Setenv("ANVIL_FORGEJO_TOKEN", "token")
+	t.Setenv("ANVIL_PUBLIC_URL", "https://anvil.example.test")
+	var mu sync.Mutex
+	runs := []config.RunConfig{}
+	reviewed, fixed := 0, 0
+	executor := func(ctx context.Context, cfg config.RunConfig, _ *slog.Logger) error {
+		mu.Lock()
+		runs = append(runs, cfg)
+		mu.Unlock()
+		if !cfg.CreatePR {
+			review := reviews[min(reviewed, len(reviews)-1)]
+			reviewed++
+			ReportTaskResult(ctx, TaskResult{Status: "uncommitted", Review: review})
+			return nil
+		}
+		fixed++
+		if !fixPushes {
+			ReportTaskResult(ctx, TaskResult{Status: "no_changes", Review: `{"summary":"could not","skipped":[{"id":"x","reason":"needs a decision"}]}`})
+			return nil
+		}
+		ReportTaskResult(ctx, TaskResult{Status: "published", Commit: "fix-" + string(rune('0'+fixed)), Branch: cfg.ContinueBranch, PullRequestURL: cfg.ExistingPullRequestURL, Review: `{"summary":"Fixed the nil check.","fixed":["nil-deref"]}`})
+		return nil
+	}
+	s := New(executor, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s.reviewPoll = 10 * time.Millisecond
+	fake.pull.Number, fake.pull.URL, fake.pull.Title, fake.pull.State = 7, "https://git.example.test/o/r/pulls/7", "Add login", "open"
+	fake.pull.HeadRef.Ref, fake.pull.HeadRef.SHA, fake.pull.BaseRef.Ref = "feature/login", "head1", "main"
+	fake.pull.HeadRef.Repo.FullName, fake.pull.BaseRef.Repo.FullName = "o/r", "o/r"
+	m := s.reviews()
+	m.repos["repo1"] = &ReviewRepo{ID: "repo1", Repo: "https://git.example.test/o/r.git", Secret: "s3cret", CreatedAt: time.Now()}
+	return s, &runs
+}
+
+func waitForLoop(t *testing.T, s *Server, done func(*ReviewLoop) bool) *ReviewLoop {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		m := s.reviews()
+		m.mu.Lock()
+		for _, loop := range m.loops {
+			if done(loop) {
+				copy := cloneReviewLoop(loop)
+				m.mu.Unlock()
+				return copy
+			}
+		}
+		m.mu.Unlock()
+	}
+	t.Fatal("the review loop did not finish")
+	return nil
+}
+
+func webhook(t *testing.T, s *Server, action, sha string) *httptest.ResponseRecorder {
+	t.Helper()
+	body := []byte(`{"action":"` + action + `","number":7,"pull_request":{"head":{"sha":"` + sha + `"}}}`)
+	req := httptest.NewRequest(http.MethodPost, "/webhooks/forgejo/repo1", bytes.NewReader(body))
+	req.Header.Set("X-Forgejo-Event", "pull_request")
+	req.Header.Set("X-Forgejo-Signature", sign("s3cret", body))
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+	return w
+}
+
+func TestReviewLoopFixesThenApproves(t *testing.T) {
+	fake := &fakeForgejo{comments: map[int64]string{}, config: "max_rounds: 3\nvalidation: [go test ./...]\n"}
+	s, runs := reviewTestServer(t, fake, []string{
+		`{"verdict":"changes","summary":"Mostly fine.","findings":[{"id":"nil-deref","file":"login.go","line":12,"severity":"major","issue":"user can be nil"},{"id":"name","severity":"nit","issue":"rename x"}],"questions":["Should failed logins be rate limited?"]}`,
+		`{"verdict":"approve","summary":"The fix is right.","findings":[]}`,
+	}, true)
+	if w := webhook(t, s, "opened", "head1"); w.Code != http.StatusAccepted {
+		t.Fatalf("webhook = %d %s", w.Code, w.Body.String())
+	}
+	loop := waitForLoop(t, s, func(l *ReviewLoop) bool { return l.Status != "running" })
+	if loop.Status != "approved" || len(loop.Rounds) != 2 || loop.Rounds[0].FixCommit != "fix-1" || strings.Join(loop.Pushed, ",") != "fix-1" {
+		t.Fatalf("loop = %+v", loop)
+	}
+	if len(*runs) != 3 {
+		t.Fatalf("ran %d tasks, want review, fix, review", len(*runs))
+	}
+	review, fix := (*runs)[0], (*runs)[1]
+	if review.CreatePR || review.AllowPushBranch != "" || !review.ReviewOutput || review.ContinueBranch != "feature/login" {
+		t.Fatalf("review run = %+v", review)
+	}
+	if !fix.CreatePR || fix.AllowPushBranch != "feature/login" || fix.ContinueBranch != "feature/login" || fix.ExistingPullRequestURL != fake.pull.URL || strings.Join(fix.ValidationCommands, ",") != "go test ./..." {
+		t.Fatalf("fix run = %+v", fix)
+	}
+	if !strings.Contains(fix.Task, "[nil-deref]") || strings.Contains(fix.Task, "[name]") {
+		t.Fatalf("the fix should only get the findings to fix: %s", fix.Task)
+	}
+	if !strings.Contains((*runs)[2].Task, "Fixed: nil-deref") {
+		t.Fatalf("the second review should know what was fixed: %s", (*runs)[2].Task)
+	}
+	body, count := fake.comment()
+	if count != 1 {
+		t.Fatalf("%d comments, want one that is edited", count)
+	}
+	for _, want := range []string{reviewCommentMarker, "Anvil review: Approved", "### Round 1", "user can be nil", "pushed fix-1", "### Round 2", "No findings", "### Needs a person", "rate limited", "/tasks/"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("comment is missing %q:\n%s", want, body)
+		}
+	}
+	// The loop's own push does not start another review.
+	if w := webhook(t, s, "synchronized", "fix-1"); !strings.Contains(w.Body.String(), "review loop") {
+		t.Fatalf("own push = %s", w.Body.String())
+	}
+}
+
+func TestReviewLoopStopsWhenNothingIsFixed(t *testing.T) {
+	fake := &fakeForgejo{comments: map[int64]string{}}
+	s, runs := reviewTestServer(t, fake, []string{`{"verdict":"changes","findings":[{"id":"x","severity":"blocking","issue":"breaks the build"}]}`}, false)
+	webhook(t, s, "opened", "head1")
+	loop := waitForLoop(t, s, func(l *ReviewLoop) bool { return l.Status != "running" })
+	if loop.Status != "stopped" || len(*runs) != 2 {
+		t.Fatalf("loop = %+v after %d runs", loop, len(*runs))
+	}
+	body, _ := fake.comment()
+	for _, want := range []string{"Stopped with findings left", "### Still open", "breaks the build", "Not fixed: `x`: needs a decision"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("comment is missing %q:\n%s", want, body)
+		}
+	}
+}
+
+func TestReviewLoopStopsAtMaxRounds(t *testing.T) {
+	fake := &fakeForgejo{comments: map[int64]string{}, config: "max_rounds: 2\n"}
+	s, runs := reviewTestServer(t, fake, []string{`{"findings":[{"id":"x","severity":"major","issue":"still wrong"}]}`}, true)
+	webhook(t, s, "opened", "head1")
+	loop := waitForLoop(t, s, func(l *ReviewLoop) bool { return l.Status != "running" })
+	// review, fix, review: the last round only reviews.
+	if loop.Status != "open-findings" || len(loop.Rounds) != 2 || len(*runs) != 3 {
+		t.Fatalf("loop = %+v after %d runs", loop, len(*runs))
+	}
+}
+
+func TestReviewWebhookChecks(t *testing.T) {
+	fake := &fakeForgejo{comments: map[int64]string{}, config: "enabled: true\n"}
+	s, runs := reviewTestServer(t, fake, []string{`{"findings":[]}`}, true)
+	body := []byte(`{"action":"opened","number":7}`)
+	req := httptest.NewRequest(http.MethodPost, "/webhooks/forgejo/repo1", bytes.NewReader(body))
+	req.Header.Set("X-Forgejo-Event", "pull_request")
+	req.Header.Set("X-Forgejo-Signature", sign("wrong", body))
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("bad signature = %d", w.Code)
+	}
+	if w := webhook(t, s, "closed", "head1"); !strings.Contains(w.Body.String(), "ignored") {
+		t.Fatalf("closed = %s", w.Body.String())
+	}
+	// A push by a person is reviewed only with on_push.
+	webhook(t, s, "synchronized", "head2")
+	time.Sleep(100 * time.Millisecond)
+	if len(*runs) != 0 {
+		t.Fatalf("a push started %d runs without on_push", len(*runs))
+	}
+	// A fork is reviewed once and not fixed.
+	fake.mu.Lock()
+	fake.pull.HeadRef.Repo.FullName = "someone/r"
+	fake.mu.Unlock()
+	webhook(t, s, "opened", "head1")
+	loop := waitForLoop(t, s, func(l *ReviewLoop) bool { return l.Status != "running" })
+	if loop.MaxRounds != 1 || !strings.Contains(loop.Note, "fork") || loop.Status != "approved" {
+		t.Fatalf("fork loop = %+v", loop)
+	}
+}

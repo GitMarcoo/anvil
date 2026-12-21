@@ -363,8 +363,17 @@ func (c *Client) Commit(ctx context.Context, repositoryPath string, options Comm
 	return strings.TrimSpace(sha), nil
 }
 
+type allowedPushKey struct{}
+
+// WithAllowedPush lets PushBranch under ctx push branch although it is not
+// an agent/ branch (a review loop fixing its pull request). It never forces.
+func WithAllowedPush(ctx context.Context, branch string) context.Context {
+	return context.WithValue(ctx, allowedPushKey{}, branch)
+}
+
 func (c *Client) PushBranch(ctx context.Context, repositoryPath string, branch string) error {
-	if !strings.HasPrefix(branch, "agent/") {
+	allowed, _ := ctx.Value(allowedPushKey{}).(string)
+	if !strings.HasPrefix(branch, "agent/") && (allowed == "" || allowed != branch) {
 		return fmt.Errorf("refusing to push non-agent branch %q", branch)
 	}
 	current, err := output(ctx, repositoryPath, "branch", "--show-current")
