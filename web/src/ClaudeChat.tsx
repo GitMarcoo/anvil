@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } 
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { SmithingMark } from "./SmithingMark";
+import { builtInCommands, matchingCommands, mergeCommands, slashQuery, type SlashCommand } from "./slashCommands";
 
 // ClaudeChat shows a Claude Code session as a chat. Claude Code keeps running
 // in its terminal, so the terminal, Remote Control and the Claude app work as
@@ -81,6 +82,13 @@ export function ClaudeChat({ sessionId, thread, autoStart = true, onShowTerminal
   const [sending, setSending] = useState(false);
   // The prompt that was just answered stays hidden until the screen changes.
   const [answered, setAnswered] = useState("");
+  // Slash command suggestions: the built-ins, plus the sandbox's own commands
+  // and skills once they have been listed.
+  const [commands, setCommands] = useState<SlashCommand[]>(builtInCommands);
+  const [highlighted, setHighlighted] = useState(0);
+  const [menuClosedFor, setMenuClosedFor] = useState<string | null>(null);
+  const commandsLoaded = useRef(false);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const position = useRef({ file: "", offset: 0 });
   const seen = useRef(new Set<string>());
   const poke = useRef<() => void>(() => undefined);
@@ -138,6 +146,24 @@ export function ClaudeChat({ sessionId, thread, autoStart = true, onShowTerminal
     const feed = feedRef.current;
     if (feed && pinnedToBottom.current) feed.scrollTop = feed.scrollHeight;
   }, [items, read?.screen, read?.state]);
+
+  const query = slashQuery(draft);
+  const suggestions = useMemo(() => (query === null ? [] : matchingCommands(commands, query)), [commands, query]);
+  const menuOpen = query !== null && query !== menuClosedFor && suggestions.length > 0;
+  useEffect(() => setHighlighted(0), [query]);
+  useEffect(() => {
+    if (query === null || commandsLoaded.current) return;
+    commandsLoaded.current = true;
+    const params = thread ? `?thread=${encodeURIComponent(thread)}` : "";
+    void call<{ commands: SlashCommand[] }>(`${base}/commands${params}`).then((found) => setCommands(mergeCommands(found.commands || []))).catch(() => { commandsLoaded.current = false; });
+  }, [query, base, thread]);
+
+  function pick(command: SlashCommand) {
+    setDraft("/" + command.name + (command.takesArgument ? " " : ""));
+    setMenuClosedFor(null);
+    textareaRef.current?.focus();
+    if (!command.takesArgument) setMenuClosedFor("/" + command.name);
+  }
 
   const turns = useMemo(() => turnsOf(items), [items]);
   const results = useMemo(() => new Map(items.filter((item) => item.role === "result" && item.toolUseId).map((item) => [item.toolUseId!, item])), [items]);
@@ -228,7 +254,36 @@ export function ClaudeChat({ sessionId, thread, autoStart = true, onShowTerminal
       </div>
 
       <form className="oc-composer" onSubmit={(event) => void submit(event)}>
-        <textarea rows={1} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => {
+        {menuOpen && <div className="claude-slash-menu" role="listbox" id="claude-slash-menu" aria-label="Slash commands">
+          {suggestions.map((command, index) => (
+            <button type="button" role="option" aria-selected={index === highlighted} key={command.source + command.name} id={`claude-slash-${index}`}
+              className={index === highlighted ? "active" : ""} onMouseEnter={() => setHighlighted(index)} onMouseDown={(event) => event.preventDefault()} onClick={() => pick(command)}>
+              <code>/{command.name}</code>
+              <span className="claude-slash-description">{command.description || (command.kind === "skill" ? "Skill" : "Custom command")}</span>
+              <small>{command.source === "built-in" ? (command.menu ? "menu" : "") : command.kind === "skill" ? `${command.source} skill` : command.source}</small>
+            </button>
+          ))}
+        </div>}
+        <textarea ref={textareaRef} rows={1} value={draft} onChange={(event) => setDraft(event.target.value)}
+          role="combobox" aria-expanded={menuOpen} aria-controls="claude-slash-menu" aria-activedescendant={menuOpen ? `claude-slash-${highlighted}` : undefined} onKeyDown={(event) => {
+          if (menuOpen) {
+            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+              event.preventDefault();
+              const step = event.key === "ArrowDown" ? 1 : -1;
+              setHighlighted((current) => (current + step + suggestions.length) % suggestions.length);
+              return;
+            }
+            if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey && suggestions[highlighted] && "/" + suggestions[highlighted].name !== draft)) {
+              event.preventDefault();
+              pick(suggestions[highlighted]);
+              return;
+            }
+            if (event.key === "Escape") {
+              event.preventDefault();
+              setMenuClosedFor(query);
+              return;
+            }
+          }
           // On phones Return adds a line; the Send button sends.
           if (event.key === "Enter" && !event.shiftKey && !touchKeyboard()) {
             event.preventDefault();

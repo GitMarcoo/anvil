@@ -61,6 +61,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /sessions/{id}/agent/link", s.agentLinkHandler)
 	mux.HandleFunc("GET /sessions/{id}/agent/chat", s.agentChatHandler)
 	mux.HandleFunc("POST /sessions/{id}/agent/input", s.agentInputHandler)
+	mux.HandleFunc("GET /sessions/{id}/agent/commands", s.agentCommandsHandler)
 	mux.HandleFunc("GET /sessions/{id}/threads", s.listThreads)
 	mux.HandleFunc("POST /sessions/{id}/threads", s.createThread)
 	mux.HandleFunc("DELETE /sessions/{id}/threads/{thread}", s.deleteThread)
