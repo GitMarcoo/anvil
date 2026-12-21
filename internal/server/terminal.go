@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"anvil/internal/config"
+	"anvil/internal/safefs"
 	"anvil/internal/sandbox"
 	"anvil/internal/workspace"
 
@@ -322,7 +323,7 @@ set -ga terminal-overrides ",xterm-256color:Tc"
 // does not need nested shell quoting.
 func writeTerminalFiles(workspacePath string, kind string, startCommand string) (string, string, error) {
 	dir := filepath.Join(workspacePath, ".git", "anvil-terminal")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := safefs.MkdirGitAll(dir, 0o755); err != nil {
 		return "", "", err
 	}
 	scriptPath := filepath.Join(dir, kind+".sh")
@@ -334,11 +335,11 @@ func writeTerminalFiles(workspacePath string, kind string, startCommand string) 
 		}
 	}
 	script := setup + "cd " + terminalShellQuote(workspacePath) + " || exit 1\n" + startCommand + "\n"
-	if err := os.WriteFile(scriptPath, []byte(script), 0o644); err != nil {
+	if err := safefs.WriteGitFile(scriptPath, []byte(script), 0o644); err != nil {
 		return "", "", err
 	}
 	confPath := filepath.Join(dir, "tmux.conf")
-	if err := os.WriteFile(confPath, []byte(terminalTmuxConfig), 0o644); err != nil {
+	if err := safefs.WriteGitFile(confPath, []byte(terminalTmuxConfig), 0o644); err != nil {
 		return "", "", err
 	}
 	return scriptPath, confPath, nil
@@ -431,7 +432,7 @@ func codexStartCommandWithPrompt(instructionsPath string, prompt string) string 
 		first = "set -- " + terminalShellQuote(prompt)
 	}
 	instructions := ""
-	if data, err := os.ReadFile(instructionsPath); err == nil && len(bytes.TrimSpace(data)) > 0 {
+	if data, err := safefs.ReadGitFile(instructionsPath, 1<<20); err == nil && len(bytes.TrimSpace(data)) > 0 {
 		// A JSON string is a valid TOML basic string, which -c parses.
 		if encoded, err := json.Marshal(string(data)); err == nil {
 			instructions = " -c " + terminalShellQuote("developer_instructions="+string(encoded))

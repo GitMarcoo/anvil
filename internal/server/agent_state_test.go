@@ -197,3 +197,22 @@ func TestCodexStateComesFromItsOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTerminalFilesNeverFollowALinkOutOfTheWorkspace(t *testing.T) {
+	workspacePath := filepath.Join(t.TempDir(), "repo")
+	host := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(workspacePath, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Code in the sandbox replaced the terminal directory with a link to a
+	// directory of this host.
+	if err := os.Symlink(host, filepath.Join(workspacePath, ".git", "anvil-terminal")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := writeTerminalFiles(workspacePath, "agent", "claude"); err == nil {
+		t.Fatal("wrote terminal files through a link")
+	}
+	if entries, _ := os.ReadDir(host); len(entries) != 0 {
+		t.Fatalf("files appeared on the host: %v", entries)
+	}
+}

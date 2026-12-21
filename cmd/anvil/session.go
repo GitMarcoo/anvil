@@ -15,6 +15,7 @@ import (
 	"anvil/internal/config"
 	"anvil/internal/forge"
 	gitpkg "anvil/internal/git"
+	"anvil/internal/safefs"
 	"anvil/internal/sandbox"
 	"anvil/internal/server"
 	taskpkg "anvil/internal/task"
@@ -813,7 +814,7 @@ func sessionPublishDescription(session *server.Session) string {
 	}
 	description.WriteString(title)
 	summaryPath := filepath.Join(session.WorkspacePath, ".git", "ANVIL_MERGE_REQUEST.md")
-	if summary, err := os.ReadFile(summaryPath); err == nil && len(summary) <= 64*1024 && strings.TrimSpace(string(summary)) != "" {
+	if summary, err := safefs.ReadGitFile(summaryPath, 64*1024); err == nil && strings.TrimSpace(string(summary)) != "" {
 		description.WriteString("\n\n")
 		description.WriteString(strings.TrimSpace(string(summary)))
 	}

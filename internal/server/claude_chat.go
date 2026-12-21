@@ -8,14 +8,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 	"unicode"
+
+	"anvil/internal/safefs"
 )
 
 // The chat view shows a Claude Code session as a conversation instead of a
@@ -191,15 +191,10 @@ func transcriptRecordPath(workspacePath, kind string) string {
 // readTranscriptRecord reads the transcript path Claude Code's hooks recorded.
 // The sandbox can put anything there, so it has to look like one.
 func readTranscriptRecord(path string) string {
-	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	data, err := safefs.ReadGitFile(path, 4096)
 	if err != nil {
 		return ""
 	}
-	defer file.Close()
-	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
-		return ""
-	}
-	data, _ := io.ReadAll(io.LimitReader(file, 4096))
 	if recorded := strings.TrimSpace(string(data)); validTranscriptPath(recorded) {
 		return recorded
 	}

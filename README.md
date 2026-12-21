@@ -285,6 +285,8 @@ When `--create-pr` is set and meaningful changes exist, Anvil:
 6. Creates a Forgejo pull request from the pushed branch to the base branch.
 7. Assigns the pull request to the authenticated Forgejo token user and requests configured reviewers.
 
+Git on the Anvil host never trusts the workspace's `.git`, which the sandbox can change: it reads only the repository's format, remotes and branches from its config, runs no hooks, refuses links in `.git`, and pushes only over https, http or ssh.
+
 Anvil never merges a pull request automatically.
 
 ## SSH Authentication

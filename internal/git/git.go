@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"os"
 	"os/exec"
 	"sort"
 	"strings"
@@ -375,7 +374,11 @@ func (c *Client) PushBranch(ctx context.Context, repositoryPath string, branch s
 	if strings.TrimSpace(current) != branch {
 		return fmt.Errorf("current branch %q does not match push branch %q", strings.TrimSpace(current), branch)
 	}
-	cmd := buildPushCommand(ctx, repositoryPath, branch)
+	cmd, cleanup, err := buildPushCommand(ctx, repositoryPath, branch)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("git push: %w: %s", err, strings.TrimSpace(string(out)))
@@ -383,12 +386,13 @@ func (c *Client) PushBranch(ctx context.Context, repositoryPath string, branch s
 	return nil
 }
 
-func buildPushCommand(ctx context.Context, repositoryPath string, branch string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "git", "push", "origin", branch)
-	cmd.Dir = repositoryPath
-	cmd.Env = os.Environ()
+func buildPushCommand(ctx context.Context, repositoryPath string, branch string) (*exec.Cmd, func(), error) {
+	cmd, cleanup, err := command(ctx, repositoryPath, "push", "origin", branch)
+	if err != nil {
+		return nil, nil, err
+	}
 	applyCredentials(ctx, cmd)
-	return cmd
+	return cmd, cleanup, nil
 }
 
 func parsePorcelainStatus(status string) ChangeSummary {
@@ -474,12 +478,9 @@ func run(ctx context.Context, dir string, args ...string) error {
 }
 
 func output(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
-	applyCredentials(ctx, cmd)
-	out, err := cmd.CombinedOutput()
+	out, err := Output(ctx, dir, args...)
 	if err != nil {
-		return "", fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
+		return "", err
 	}
-	return string(out), nil
+	return out, nil
 }
