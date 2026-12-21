@@ -48,7 +48,8 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
   on narrow windows and phones the panel covers the lower half until you expand
   it. Every agent has a first name that stays the same, with what it is (Main, a
   session, a schedule) underneath. A repository's reviewer and fixer are the
-  same two people for every pull request, at one desk each.
+  same two people for every pull request, at one desk each; others sit in when
+  several are reviewed at once. Reviewers and fixers start again at level 1.
 
 ### Fixed
 

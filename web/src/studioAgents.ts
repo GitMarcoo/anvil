@@ -8,6 +8,9 @@ export type StudioRun = {
   branch?: string; pullRequestUrl?: string; changedFiles?: number;
   // A pull request review's run: externalId is its review, reviewStep review or fix.
   externalId?: string; reviewStep?: "review" | "fix"; reviewPullRequest?: number;
+  // person is the key of who does it, for a repository's own reviewer or fixer;
+  // anyone else is hired for just the run.
+  person?: string;
 };
 
 export type StudioWorkspace = Omit<WorkspaceLike, "threads"> & {
@@ -57,42 +60,46 @@ const recentRunHours = 3, maxRuns = 6;
 // scheduledRoom puts runs that are going, and those that ended in the last few
 // hours, in a room of their own. It is undefined when there are none.
 export function scheduledRoom(runs: StudioRun[], now = Date.now()): StudioWorkspace | undefined {
-  return runRoom(runs.filter((run) => !run.reviewStep), scheduledRoomId, "Scheduled runs", now);
+  const recent = runs
+    .filter((run) => !run.reviewStep && isRecent(run, now))
+    .sort((left, right) => Number(isActive(right)) - Number(isActive(left)) || newestFirst(left, right))
+    .slice(0, maxRuns)
+    // Oldest first, so a run keeps its desk while newer ones arrive.
+    .sort((left, right) => newestFirst(right, left));
+  return roomOf(recent, scheduledRoomId, "Scheduled runs");
 }
 
 // reviewRoom is the same for the reviewers and fixers of pull request reviews.
-// Each repository has one of both, who take on run after run: only the run they
-// are doing, or did last, is at their desk. The review's page has the others.
+// Each repository has one of both, who take on run after run: their desk shows
+// the run they are doing, or did last, and the review's page has the others.
+// While they are busy, someone else sits in for each further run that is going,
+// and for one that failed on another pull request, so none goes unseen.
 export function reviewRoom(runs: StudioRun[], now = Date.now()): StudioWorkspace | undefined {
-  const rank = (run: StudioRun) => run.status === "running" ? 2 : run.status === "queued" ? 1 : 0;
-  const current = new Map<string, StudioRun>();
-  for (const run of runs) {
-    if (!run.reviewStep) continue;
-    const other = current.get(runKey(run));
-    if (!other || rank(run) > rank(other) || (rank(run) === rank(other) && (run.createdAt || "") > (other.createdAt || ""))) current.set(runKey(run), run);
+  const teams = new Map<string, StudioRun[]>();
+  for (const run of runs) if (run.reviewStep && isRecent(run, now)) {
+    const key = `${run.reviewStep}:${run.repo || ""}`;
+    teams.set(key, [...(teams.get(key) || []), run]);
   }
-  const room = runRoom([...current.values()], reviewRoomId, "Pull request reviews", now);
+  const seated: StudioRun[] = [];
+  for (const [key, team] of teams) {
+    team.sort(newestFirst);
+    // The one started first, so a run keeps its desk while newer ones arrive.
+    const main = team.filter((run) => run.status === "running").pop() || team.filter(isActive).pop() || team[0];
+    const latestOfPullRequest = (run: StudioRun) => team.find((other) => other.reviewPullRequest === run.reviewPullRequest) === run;
+    seated.push({ ...main, person: key }, ...team.filter((run) => run !== main && (isActive(run) || (run.status === "failed" && latestOfPullRequest(run)))));
+  }
   // By repository, the reviewer first, so nobody changes desks with each run.
-  room?.runs?.sort((left, right) => (left.repo || "").localeCompare(right.repo || "") || (right.reviewStep || "").localeCompare(left.reviewStep || ""));
-  return room;
+  seated.sort((left, right) => (left.repo || "").localeCompare(right.repo || "") || (right.reviewStep || "").localeCompare(left.reviewStep || "") || Number(!!right.person) - Number(!!left.person) || newestFirst(right, left));
+  return roomOf(seated, reviewRoomId, "Pull request reviews");
 }
 
-// runKey is who does a run: a repository's reviewer or fixer, or someone hired
-// for just this run.
-function runKey(run: StudioRun) {
-  return run.reviewStep ? `${run.reviewStep}:${run.repo || ""}` : `run:${run.id}`;
-}
+const isActive = (run: StudioRun) => run.status === "queued" || run.status === "running";
+const isRecent = (run: StudioRun, now: number) => isActive(run) || now - Date.parse(run.endedAt || run.createdAt || "") < recentRunHours * 3600000;
+const newestFirst = (left: StudioRun, right: StudioRun) => (right.createdAt || "").localeCompare(left.createdAt || "");
 
-function runRoom(runs: StudioRun[], id: string, title: string, now: number): StudioWorkspace | undefined {
-  const active = (run: StudioRun) => run.status === "queued" || run.status === "running";
-  const recent = runs
-    .filter((run) => active(run) || now - Date.parse(run.endedAt || run.createdAt || "") < recentRunHours * 3600000)
-    .sort((left, right) => Number(active(right)) - Number(active(left)) || (right.createdAt || "").localeCompare(left.createdAt || ""))
-    .slice(0, maxRuns)
-    // Oldest first, so a run keeps its desk while newer ones arrive.
-    .sort((left, right) => (left.createdAt || "").localeCompare(right.createdAt || ""));
-  if (recent.length === 0) return undefined;
-  return { id, title, mode: "scheduled", status: recent.some(active) ? "running" : "stopped", runs: recent };
+function roomOf(runs: StudioRun[], id: string, title: string): StudioWorkspace | undefined {
+  if (runs.length === 0) return undefined;
+  return { id, title, mode: "scheduled", status: runs.some(isActive) ? "running" : "stopped", runs };
 }
 
 function runMood(run: StudioRun): Mood {
@@ -122,7 +129,7 @@ function runName(run: StudioRun) {
 // agentsOf lists a workspace's agents: Main, then one per extra session.
 export function agentsOf(workspace: StudioWorkspace): StudioAgent[] {
   if (workspace.runs) return workspace.runs.map((run) => ({
-    key: runKey(run), workspace, name: runName(run), kind: run.agent || "opencode",
+    key: run.person || `run:${run.id}`, workspace, name: runName(run), kind: run.agent || "opencode",
     mood: runMood(run), watchable: false, reported: true, task: run.prompt, branch: run.branch, since: run.startedAt, pullRequestUrl: run.pullRequestUrl, run
   }));
   // OpenCode's web chat has no agent terminal, so Anvil can't tell whether it

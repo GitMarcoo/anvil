@@ -5,7 +5,7 @@ import { SparkBurst } from "./SmithingMark";
 import { Cubicle, hash, walls } from "./StudioArt";
 import { agentsOf, kindLabels, shortRepo, statusText, type Mood, type StudioAgent, type StudioRun, type StudioWorkspace } from "./studioAgents";
 import { Lounge, People, useOutings } from "./StudioLounge";
-import { peopleNames } from "./studioNames";
+import { usePeopleNames } from "./studioNames";
 import { levelFor, noProgress, workedMinutes, xpOf, type Ledger, type Progress } from "./studioProgress";
 import { RunConversation } from "./RunConversation";
 
@@ -312,9 +312,7 @@ export function Studio({ workspaces, loaded, ledger, settled, visible, onNew, ..
     .sort((left, right) => Number(!!left.runs) - Number(!!right.runs) || Number(!!right.isMain) - Number(!!left.isMain) || (left.createdAt || "").localeCompare(right.createdAt || "") || left.id.localeCompare(right.id))
     .map((workspace) => ({ workspace, agents: agentsOf(workspace) }));
   const agents = rooms.flatMap((room) => room.agents);
-  // Workspaces came before the runs, and the oldest first: pinning a room
-  // shouldn't rename anyone.
-  const people = peopleNames([...agents].sort((left, right) => Number(!!left.run) - Number(!!right.run) || (left.run ? 0 : (left.workspace.createdAt || "").localeCompare(right.workspace.createdAt || "") || left.workspace.id.localeCompare(right.workspace.id))));
+  const people = usePeopleNames(agents);
   const selected = agents.find((agent) => agent.key === selectedKey);
   const count = (...moods: Mood[]) => agents.filter((agent) => moods.includes(agent.mood)).length;
   const pullRequests = new Set(agents.map((agent) => agent.pullRequestUrl).filter(Boolean)).size;
