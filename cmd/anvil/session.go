@@ -741,19 +741,23 @@ func publishSession(ctx context.Context, session *server.Session, req server.Pub
 	}
 	mergedPR := false
 	if session.PublishBranch != "" && session.PullRequestURL != "" && cfg.CreatePR {
-		repo, parseErr := forge.ParseRepositoryURL(session.RepositoryURL)
+		host, hostErr := forge.NewHost(cfg.ForgeProvider, cfg.ForgejoURL, cfg.ForgejoToken, nil)
+		if hostErr != nil {
+			return server.PublishSessionResponse{}, hostErr
+		}
+		repo, parseErr := forge.RepositoryAt(cfg.ForgejoURL, session.RepositoryURL)
 		if parseErr != nil {
 			return server.PublishSessionResponse{}, parseErr
 		}
-		client, clientErr := forge.NewForgejo(cfg.ForgejoURL, cfg.ForgejoToken, nil)
-		if clientErr != nil {
-			return server.PublishSessionResponse{}, clientErr
+		number, numberErr := forge.PullRequestNumber(session.PullRequestURL)
+		if numberErr != nil {
+			return server.PublishSessionResponse{}, fmt.Errorf("check existing pull request: %w", numberErr)
 		}
-		status, statusErr := client.PullRequestStatus(ctx, repo, session.PullRequestURL)
+		pull, statusErr := host.PullRequest(ctx, repo, number)
 		if statusErr != nil {
 			return server.PublishSessionResponse{}, fmt.Errorf("check existing pull request: %w", statusErr)
 		}
-		mergedPR = status.Merged
+		mergedPR = pull.State == "merged"
 	}
 	if mergedPR {
 		followUpID, idErr := taskpkg.NewID()

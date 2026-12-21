@@ -2,10 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,6 +32,8 @@ type ReviewRepo struct {
 	ID      string `json:"id"`
 	OwnerID string `json:"ownerId,omitempty"`
 	Repo    string `json:"repo"`
+	// Provider is the git host: forgejo, gitea, gitlab or github.
+	Provider string `json:"provider,omitempty"`
 	// HookID is the webhook Anvil created on the git host.
 	HookID    int64     `json:"hookId,omitempty"`
 	Secret    string    `json:"secret,omitempty"`
@@ -256,28 +254,6 @@ func (s *Server) saveReviewLoop(loop *ReviewLoop) {
 	}
 }
 
-// reviewForge returns a Forgejo client for the repository, acting as owner.
-func (s *Server) reviewForge(ctx context.Context, ownerID, repoURL string) (*forge.ForgejoClient, forge.Repository, error) {
-	repo, err := forge.ParseRepositoryURL(repoURL)
-	if err != nil {
-		return nil, repo, err
-	}
-	baseURL, token, ok := s.ownForgejo(ctx, ownerID, "", repoURL)
-	if !ok && ownerID == "" {
-		baseURL, token = os.Getenv("ANVIL_FORGEJO_URL"), os.Getenv("ANVIL_FORGEJO_TOKEN")
-		ok = baseURL != "" && token != ""
-	}
-	if !ok {
-		return nil, repo, errors.New("review loops need a Forgejo connection for this repository; add it under Settings → Keys & connections")
-	}
-	client, err := forge.NewForgejo(baseURL, token, nil)
-	return client, repo, err
-}
-
-func repoAPIPath(repo forge.Repository, rest string) string {
-	return "/repos/" + repo.Owner + "/" + repo.Name + rest
-}
-
 // --- setting up a repository -------------------------------------------------
 
 type reviewRepoRequest struct {
@@ -331,7 +307,7 @@ func (s *Server) addReviewRepo(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	m.mu.Unlock()
-	client, repo, err := s.reviewForge(r.Context(), owner, repoURL)
+	host, repo, err := s.gitHost(r.Context(), owner, "", repoURL)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -346,23 +322,12 @@ func (s *Server) addReviewRepo(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "create secret")
 		return
 	}
-	hook := map[string]any{
-		"type":   "forgejo",
-		"active": true,
-		"events": []string{"pull_request"},
-		"config": map[string]string{"url": publicURL + "/webhooks/forgejo/" + id, "content_type": "json", "secret": secret},
+	hookID, err := host.CreateWebhook(r.Context(), repo, publicURL+"/webhooks/git/"+id, secret)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "create the webhook (the connection needs admin or maintainer rights on the repository): "+err.Error())
+		return
 	}
-	var created struct {
-		ID int64 `json:"id"`
-	}
-	if err := client.API(r.Context(), http.MethodPost, repoAPIPath(repo, "/hooks"), hook, &created); err != nil {
-		hook["type"] = "gitea" // Forgejo before 1.21 and Gitea
-		if err2 := client.API(r.Context(), http.MethodPost, repoAPIPath(repo, "/hooks"), hook, &created); err2 != nil {
-			writeError(w, http.StatusBadGateway, "create the webhook (the connection needs admin rights on the repository): "+err.Error())
-			return
-		}
-	}
-	reviewRepo := &ReviewRepo{ID: id, OwnerID: owner, Repo: repoURL, HookID: created.ID, Secret: secret, CreatedAt: time.Now().UTC()}
+	reviewRepo := &ReviewRepo{ID: id, OwnerID: owner, Repo: repoURL, Provider: host.Provider(), HookID: hookID, Secret: secret, CreatedAt: time.Now().UTC()}
 	m.mu.Lock()
 	m.repos[id] = reviewRepo
 	store := m.store
@@ -387,8 +352,8 @@ func (s *Server) deleteReviewRepo(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
-	if client, forgeRepo, err := s.reviewForge(r.Context(), repo.OwnerID, repo.Repo); err == nil && repo.HookID != 0 {
-		if err := client.API(r.Context(), http.MethodDelete, repoAPIPath(forgeRepo, "/hooks/"+strconv.FormatInt(repo.HookID, 10)), nil, nil); err != nil {
+	if host, forgeRepo, err := s.gitHost(r.Context(), repo.OwnerID, "", repo.Repo); err == nil && repo.HookID != 0 {
+		if err := host.DeleteWebhook(r.Context(), forgeRepo, repo.HookID); err != nil {
 			s.logger.Warn("delete review webhook", "repo", repo.Repo, "error", err)
 		}
 	}
@@ -452,16 +417,6 @@ func (s *Server) startReviewHandler(w http.ResponseWriter, r *http.Request) {
 
 // --- webhook ------------------------------------------------------------------
 
-type forgejoPullRequestEvent struct {
-	Action      string `json:"action"`
-	Number      int64  `json:"number"`
-	PullRequest struct {
-		Head struct {
-			SHA string `json:"sha"`
-		} `json:"head"`
-	} `json:"pull_request"`
-}
-
 // reviewWebhook receives pull request events for a review repository. It is
 // public: the signature, made with the repository's secret, is the check.
 func (s *Server) reviewWebhook(w http.ResponseWriter, r *http.Request) {
@@ -470,54 +425,41 @@ func (s *Server) reviewWebhook(w http.ResponseWriter, r *http.Request) {
 	repo := m.repos[r.PathValue("id")]
 	m.mu.Unlock()
 	body, err := io.ReadAll(io.LimitReader(r.Body, 5<<20))
-	if err != nil || repo == nil || !validWebhookSignature(repo.Secret, body, r.Header) {
+	if err != nil || repo == nil {
 		writeError(w, http.StatusUnauthorized, "invalid signature")
 		return
 	}
-	event := firstNonEmptyString(r.Header.Get("X-Forgejo-Event"), r.Header.Get("X-Gitea-Event"))
-	if event != "pull_request" {
+	event, err := forge.ParseWebhook(repo.Provider, r.Header, body, repo.Secret)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "invalid signature")
+		return
+	}
+	if !event.PullRequest {
 		writeJSON(w, http.StatusOK, map[string]string{"ignored": "not a pull request event"})
 		return
 	}
-	var payload forgejoPullRequestEvent
-	if err := json.Unmarshal(body, &payload); err != nil || payload.Number <= 0 {
+	if event.Number <= 0 {
 		writeError(w, http.StatusBadRequest, "invalid payload")
 		return
 	}
-	switch payload.Action {
+	switch event.Action {
 	case "opened", "reopened", "synchronized":
 	default:
-		writeJSON(w, http.StatusOK, map[string]string{"ignored": payload.Action})
+		writeJSON(w, http.StatusOK, map[string]string{"ignored": event.Action})
 		return
 	}
-	if payload.Action == "synchronized" && s.reviewPushedBy(repo.ID, payload.Number, payload.PullRequest.Head.SHA) {
+	if event.Action == "synchronized" && s.reviewPushedBy(repo.ID, event.Number, event.HeadSHA) {
 		writeJSON(w, http.StatusOK, map[string]string{"ignored": "a push of the review loop"})
 		return
 	}
 	// The rest needs the git host; answer the webhook now.
 	go func() {
 		ctx := context.Background()
-		if _, _, err := s.startReviewLoop(ctx, repo, payload.Number, payload.Action); err != nil {
-			s.logger.Info("review not started", "repo", repo.Repo, "pull_request", payload.Number, "reason", err)
+		if _, _, err := s.startReviewLoop(ctx, repo, event.Number, event.Action); err != nil {
+			s.logger.Info("review not started", "repo", repo.Repo, "pull_request", event.Number, "reason", err)
 		}
 	}()
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "accepted"})
-}
-
-func validWebhookSignature(secret string, body []byte, header http.Header) bool {
-	if secret == "" {
-		return false
-	}
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write(body)
-	want := mac.Sum(nil)
-	for _, name := range []string{"X-Forgejo-Signature", "X-Gitea-Signature", "X-Hub-Signature-256"} {
-		got, err := hex.DecodeString(strings.TrimPrefix(strings.TrimSpace(header.Get(name)), "sha256="))
-		if err == nil && len(got) > 0 && hmac.Equal(got, want) {
-			return true
-		}
-	}
-	return false
 }
 
 // reviewPushedBy reports whether sha was pushed by a review loop of the pull
@@ -547,45 +489,23 @@ func reviewKey(repoID string, number int64) string {
 
 // --- the loop -----------------------------------------------------------------
 
-type forgejoPull struct {
-	Number  int64  `json:"number"`
-	URL     string `json:"html_url"`
-	Title   string `json:"title"`
-	State   string `json:"state"`
-	Draft   bool   `json:"draft"`
-	Merged  bool   `json:"merged"`
-	HeadRef struct {
-		Ref  string `json:"ref"`
-		SHA  string `json:"sha"`
-		Repo struct {
-			FullName string `json:"full_name"`
-		} `json:"repo"`
-	} `json:"head"`
-	BaseRef struct {
-		Ref  string `json:"ref"`
-		Repo struct {
-			FullName string `json:"full_name"`
-		} `json:"repo"`
-	} `json:"base"`
-}
-
 // startReviewLoop checks the pull request and its settings and starts a
 // loop. action is the webhook's (opened, reopened, synchronized), or "" for
 // a review started by hand, which ignores enabled, on_push and drafts.
 func (s *Server) startReviewLoop(ctx context.Context, repo *ReviewRepo, number int64, action string) (*ReviewLoop, int, error) {
 	manual := action == ""
-	client, forgeRepo, err := s.reviewForge(ctx, repo.OwnerID, repo.Repo)
+	host, forgeRepo, err := s.gitHost(ctx, repo.OwnerID, "", repo.Repo)
 	if err != nil {
 		return nil, http.StatusBadRequest, err
 	}
-	var pull forgejoPull
-	if err := client.API(ctx, http.MethodGet, repoAPIPath(forgeRepo, "/pulls/"+strconv.FormatInt(number, 10)), nil, &pull); err != nil {
+	pull, err := host.PullRequest(ctx, forgeRepo, number)
+	if err != nil {
 		return nil, http.StatusBadGateway, fmt.Errorf("read the pull request: %w", err)
 	}
-	if pull.State != "open" || pull.Merged {
+	if pull.State != "open" {
 		return nil, http.StatusConflict, errors.New("the pull request is not open")
 	}
-	cfg, cfgErr := s.reviewConfigFor(ctx, client, forgeRepo, pull.BaseRef.Ref)
+	cfg, cfgErr := s.reviewConfigFor(ctx, host, forgeRepo, pull.BaseBranch)
 	if !manual && !cfg.enabled() {
 		return nil, http.StatusConflict, errors.New("reviews are turned off in " + reviewConfigPath)
 	}
@@ -600,7 +520,7 @@ func (s *Server) startReviewLoop(ctx context.Context, repo *ReviewRepo, number i
 		return nil, http.StatusInternalServerError, err
 	}
 	loop := &ReviewLoop{ID: "review-" + id, RepoID: repo.ID, OwnerID: repo.OwnerID, Repo: repo.Repo, PullRequest: number, PullRequestURL: pull.URL, Title: pull.Title,
-		HeadBranch: pull.HeadRef.Ref, BaseBranch: pull.BaseRef.Ref, HeadSHA: pull.HeadRef.SHA, Status: "running", MaxRounds: cfg.MaxRounds, Rounds: []ReviewRound{}, CreatedAt: time.Now().UTC()}
+		HeadBranch: pull.HeadBranch, BaseBranch: pull.BaseBranch, HeadSHA: pull.HeadSHA, Status: "running", MaxRounds: cfg.MaxRounds, Rounds: []ReviewRound{}, CreatedAt: time.Now().UTC()}
 	m := s.reviews()
 	key := reviewKey(repo.ID, number)
 	m.mu.Lock()
@@ -619,7 +539,7 @@ func (s *Server) startReviewLoop(ctx context.Context, repo *ReviewRepo, number i
 	if cfgErr != nil {
 		loop.Note = "Could not read " + reviewConfigPath + " (" + cfgErr.Error() + "); using the defaults."
 	}
-	if pull.HeadRef.Repo.FullName != "" && pull.HeadRef.Repo.FullName != pull.BaseRef.Repo.FullName {
+	if pull.FromFork {
 		// A fork's branch cannot be pushed to: review once, fix nothing.
 		loop.MaxRounds = 1
 		cfg.MaxRounds = 1
@@ -636,19 +556,11 @@ func (s *Server) startReviewLoop(ctx context.Context, repo *ReviewRepo, number i
 
 // reviewConfigFor reads .anvil/review.yml from the base branch, never from the
 // pull request, so a pull request cannot change how it is reviewed.
-func (s *Server) reviewConfigFor(ctx context.Context, client *forge.ForgejoClient, repo forge.Repository, ref string) (reviewConfig, error) {
-	var file struct {
-		Content  string `json:"content"`
-		Encoding string `json:"encoding"`
+func (s *Server) reviewConfigFor(ctx context.Context, host forge.Host, repo forge.Repository, ref string) (reviewConfig, error) {
+	data, err := host.ReadFile(ctx, repo, reviewConfigPath, ref)
+	if errors.Is(err, forge.ErrNotFound) {
+		return defaultReviewConfig(), nil
 	}
-	err := client.API(ctx, http.MethodGet, repoAPIPath(repo, "/contents/"+reviewConfigPath+"?ref="+ref), nil, &file)
-	if err != nil {
-		if strings.Contains(err.Error(), "404") {
-			return defaultReviewConfig(), nil
-		}
-		return defaultReviewConfig(), err
-	}
-	data, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(file.Content, "\n", ""))
 	if err != nil {
 		return defaultReviewConfig(), err
 	}
@@ -1016,21 +928,19 @@ func shortSHA(sha string) string {
 func (s *Server) postReviewComment(ctx context.Context, loop *ReviewLoop) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	client, repo, err := s.reviewForge(ctx, loop.OwnerID, loop.Repo)
+	host, repo, err := s.gitHost(ctx, loop.OwnerID, "", loop.Repo)
 	if err != nil {
 		s.logger.Warn("review comment", "loop_id", loop.ID, "error", err)
 		return
 	}
-	body := map[string]string{"body": s.reviewCommentBody(loop)}
+	body := s.reviewCommentBody(loop)
 	if loop.CommentID != 0 {
-		if err := client.API(ctx, http.MethodPatch, repoAPIPath(repo, "/issues/comments/"+strconv.FormatInt(loop.CommentID, 10)), body, nil); err == nil {
+		if err := host.EditComment(ctx, repo, loop.PullRequest, true, loop.CommentID, body); err == nil {
 			return
 		}
 	}
-	var created struct {
-		ID int64 `json:"id"`
-	}
-	if err := client.API(ctx, http.MethodPost, repoAPIPath(repo, "/issues/"+strconv.FormatInt(loop.PullRequest, 10)+"/comments"), body, &created); err != nil {
+	created, err := host.AddComment(ctx, repo, loop.PullRequest, true, body)
+	if err != nil {
 		s.logger.Warn("review comment", "loop_id", loop.ID, "error", err)
 		return
 	}

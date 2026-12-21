@@ -189,14 +189,16 @@ func LoadRunConfig(flags RunFlags) (RunConfig, error) {
 		return RunConfig{}, fmt.Errorf("author email must not be empty")
 	}
 	if cfg.CreatePR {
-		if cfg.ForgeProvider != "forgejo" {
+		switch cfg.ForgeProvider {
+		case "forgejo", "gitea", "gitlab", "github":
+		default:
 			return RunConfig{}, fmt.Errorf("unsupported forge provider %q", cfg.ForgeProvider)
 		}
 		if cfg.ForgejoURL == "" {
-			return RunConfig{}, fmt.Errorf("forgejo url is required when --create-pr is set")
+			return RunConfig{}, fmt.Errorf("git host url is required when --create-pr is set")
 		}
 		if cfg.ForgejoToken == "" {
-			return RunConfig{}, fmt.Errorf("forgejo token is required when --create-pr is set")
+			return RunConfig{}, fmt.Errorf("git host token is required when --create-pr is set")
 		}
 	}
 	return cfg, nil

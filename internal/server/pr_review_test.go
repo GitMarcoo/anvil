@@ -46,21 +46,26 @@ func sign(secret string, body []byte) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-func TestWebhookSignature(t *testing.T) {
-	body := []byte(`{"action":"opened"}`)
-	header := http.Header{}
-	header.Set("X-Forgejo-Signature", sign("s3cret", body))
-	if !validWebhookSignature("s3cret", body, header) {
-		t.Fatal("valid signature refused")
-	}
-	if validWebhookSignature("other", body, header) || validWebhookSignature("", body, header) || validWebhookSignature("s3cret", []byte("{}"), header) {
-		t.Fatal("bad signature accepted")
-	}
-	gitea := http.Header{}
-	gitea.Set("X-Gitea-Signature", sign("s3cret", body))
-	if !validWebhookSignature("s3cret", body, gitea) {
-		t.Fatal("Gitea signature refused")
-	}
+// testPull is a Forgejo pull request as the API returns it.
+type testPull struct {
+	Number  int64  `json:"number"`
+	URL     string `json:"html_url"`
+	Title   string `json:"title"`
+	State   string `json:"state"`
+	Draft   bool   `json:"draft"`
+	HeadRef struct {
+		Ref  string `json:"ref"`
+		SHA  string `json:"sha"`
+		Repo struct {
+			FullName string `json:"full_name"`
+		} `json:"repo"`
+	} `json:"head"`
+	BaseRef struct {
+		Ref  string `json:"ref"`
+		Repo struct {
+			FullName string `json:"full_name"`
+		} `json:"repo"`
+	} `json:"base"`
 }
 
 // fakeForgejo serves the pull request, the review settings and comments.
@@ -69,7 +74,7 @@ type fakeForgejo struct {
 	comments map[int64]string
 	edits    int
 	config   string
-	pull     forgejoPull
+	pull     testPull
 }
 
 func (f *fakeForgejo) handler(t *testing.T) http.Handler {
@@ -106,6 +111,17 @@ func (f *fakeForgejo) handler(t *testing.T) http.Handler {
 			http.NotFound(w, r)
 		}
 	})
+}
+
+// finalComment waits for the loop's last edit of its comment.
+func (f *fakeForgejo) finalComment(t *testing.T) (string, int) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if body, count := f.comment(); body != "" && !strings.Contains(body, "Review in progress") {
+			return body, count
+		}
+	}
+	return f.comment()
 }
 
 func (f *fakeForgejo) comment() (string, int) {
@@ -212,7 +228,7 @@ func TestReviewLoopFixesThenApproves(t *testing.T) {
 	if !strings.Contains((*runs)[2].Task, "Fixed: nil-deref") {
 		t.Fatalf("the second review should know what was fixed: %s", (*runs)[2].Task)
 	}
-	body, count := fake.comment()
+	body, count := fake.finalComment(t)
 	if count != 1 {
 		t.Fatalf("%d comments, want one that is edited", count)
 	}
@@ -235,7 +251,7 @@ func TestReviewLoopStopsWhenNothingIsFixed(t *testing.T) {
 	if loop.Status != "stopped" || len(*runs) != 2 {
 		t.Fatalf("loop = %+v after %d runs", loop, len(*runs))
 	}
-	body, _ := fake.comment()
+	body, _ := fake.finalComment(t)
 	for _, want := range []string{"Stopped with findings left", "### Still open", "breaks the build", "Not fixed: `x`: needs a decision"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("comment is missing %q:\n%s", want, body)

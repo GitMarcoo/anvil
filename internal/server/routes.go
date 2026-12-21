@@ -24,7 +24,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /pr-reviews/repos", s.listReviewRepos)
 	mux.HandleFunc("POST /pr-reviews/repos", s.addReviewRepo)
 	mux.HandleFunc("DELETE /pr-reviews/repos/{id}", s.deleteReviewRepo)
-	mux.HandleFunc("POST /webhooks/forgejo/{id}", s.reviewWebhook)
+	mux.HandleFunc("POST /webhooks/git/{id}", s.reviewWebhook)
+	mux.HandleFunc("POST /webhooks/forgejo/{id}", s.reviewWebhook) // the first webhooks were made with this address
 	mux.HandleFunc("GET /workspace-templates", s.listWorkspaceTemplates)
 	mux.HandleFunc("POST /workspace-templates", s.createWorkspaceTemplate)
 	mux.HandleFunc("PUT /workspace-templates/{id}", s.updateWorkspaceTemplate)

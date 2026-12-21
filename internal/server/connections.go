@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"regexp"
 	"slices"
@@ -551,7 +552,7 @@ func (s *Server) discoverGitHost(ctx context.Context, base string) discoveredHos
 		return discoveredHost{Provider: "gitlab", Version: "GitLab", Reachable: true, TokenURL: base + "/-/user_settings/personal_access_tokens", Scopes: "api, write_repository"}
 	}
 	if status, err := s.getJSON(ctx, base+"/api/v3/meta", "", nil); err == nil && status == http.StatusOK {
-		return discoveredHost{Provider: "github", Version: "GitHub Enterprise", Reachable: true, Scopes: "repo"}
+		return discoveredHost{Provider: "github", Version: "GitHub Enterprise", Reachable: true, Scopes: "repo, admin:repo_hook"}
 	}
 	if _, err := s.getJSON(ctx, base, "", nil); err != nil {
 		return discoveredHost{Message: "Anvil could not reach " + base + ": " + err.Error()}
@@ -806,33 +807,83 @@ func (s *Server) gitContext(ctx context.Context, ownerID, sessionID, repoURL str
 	return gitpkg.WithCredentials(ctx, &gitpkg.Credentials{BaseURL: connection.BaseURL + "/", Rewrites: rewritePrefixes(connection.BaseURL, repoURL, true), Header: "Authorization: " + gitBasicAuth(connection.Provider, connection.Username, token)})
 }
 
-var errNoOwnForgejo = errors.New("opening a pull request needs your own Forgejo or Gitea connection for this repository; connect it under Settings → Keys & connections")
+var errNoOwnForgejo = errors.New("opening a pull request needs your own git host connection for this repository; connect it under Settings → Keys & connections")
 
-// ownForgejo returns the Forgejo URL and token of ownerID's own Forgejo or
-// Gitea connection for the repository, when they have one.
-func (s *Server) ownForgejo(ctx context.Context, ownerID, sessionID, repoURL string) (string, string, bool) {
+// gitHostAccess is a git host API address, token and provider.
+type gitHostAccess struct {
+	Provider, BaseURL, Token string
+}
+
+// ownGitHost returns the API access of ownerID's own connection for the
+// repository (Forgejo, Gitea, GitLab or GitHub), when they have one.
+func (s *Server) ownGitHost(ctx context.Context, ownerID, sessionID, repoURL string) (gitHostAccess, bool) {
 	connection, err := s.gitConnectionFor(ctx, ownerID, sessionID, repoURL)
-	if err != nil || connection == nil || (connection.Provider != "forgejo" && connection.Provider != "gitea") {
-		return "", "", false
+	if err != nil || connection == nil || !slices.Contains(forge.Providers, connection.Provider) {
+		return gitHostAccess{}, false
 	}
 	token, err := s.connectionSecret(ctx, connection)
 	if err != nil {
-		return "", "", false
+		return gitHostAccess{}, false
 	}
-	return connection.BaseURL, token, true
+	return gitHostAccess{Provider: connection.Provider, BaseURL: connection.BaseURL, Token: token}, true
 }
 
-// sessionForgejo makes a member's session publish open its pull request with
-// their own Forgejo or Gitea connection rather than the server's token. It
-// returns errNoOwnForgejo when the member has none.
+// ownForgejo is ownGitHost for callers that only need the address and token.
+func (s *Server) ownForgejo(ctx context.Context, ownerID, sessionID, repoURL string) (string, string, bool) {
+	access, ok := s.ownGitHost(ctx, ownerID, sessionID, repoURL)
+	return access.BaseURL, access.Token, ok
+}
+
+// gitHost returns the API client and repository for repoURL, acting as
+// ownerID: their own connection, or for administrators (and without
+// accounts) the server's Forgejo token.
+func (s *Server) gitHost(ctx context.Context, ownerID, sessionID, repoURL string) (forge.Host, forge.Repository, error) {
+	var client *http.Client
+	if s.connections != nil {
+		client = s.connections.httpClient
+	}
+	if access, ok := s.ownGitHost(ctx, ownerID, sessionID, repoURL); ok {
+		host, err := forge.NewHost(access.Provider, access.BaseURL, access.Token, client)
+		if err != nil {
+			return nil, forge.Repository{}, err
+		}
+		repo, err := forge.RepositoryAt(access.BaseURL, repoURL)
+		return host, repo, err
+	}
+	if s.mustUseOwnGit(ctx, ownerID) {
+		return nil, forge.Repository{}, errors.New("no git host connection covers this repository; connect it under Settings → Keys & connections")
+	}
+	baseURL, token := os.Getenv("ANVIL_FORGEJO_URL"), os.Getenv("ANVIL_FORGEJO_TOKEN")
+	if baseURL == "" || token == "" {
+		return nil, forge.Repository{}, errors.New("no git host connection covers this repository; connect it under Settings → Keys & connections")
+	}
+	host, err := forge.NewHost("forgejo", baseURL, token, client)
+	if err != nil {
+		return nil, forge.Repository{}, err
+	}
+	repo, err := forge.RepositoryAt(baseURL, repoURL)
+	return host, repo, err
+}
+
+// sessionForgejo makes a session publish open its pull request with the
+// owner's own git host connection. Members never use the server's token: it
+// returns errNoOwnForgejo when they have no connection.
 func (s *Server) sessionForgejo(ctx context.Context, session *Session, req *PublishSessionRequest) error {
-	if strings.TrimSpace(req.ForgejoToken) != "" || !s.mustUseOwnGit(ctx, session.OwnerID) {
+	if strings.TrimSpace(req.ForgejoToken) != "" {
 		return nil
 	}
-	if forgejoURL, token, ok := s.ownForgejo(ctx, session.OwnerID, session.ID, session.RepositoryURL); ok {
-		req.ForgejoURL, req.ForgejoToken = forgejoURL, token
+	// The workspace owner's own connection opens the pull request, on
+	// whichever host it is, as for tasks.
+	if access, ok := s.ownGitHost(ctx, session.OwnerID, session.ID, session.RepositoryURL); ok {
+		req.ForgeProvider, req.ForgejoURL, req.ForgejoToken = access.Provider, access.BaseURL, access.Token
 		return nil
 	}
+	if !s.mustUseOwnGit(ctx, session.OwnerID) {
+		return nil
+	}
+	// A member without a connection never gets the server's token, at any
+	// address they name.
+	req.ForgeProvider, req.ForgejoURL = "", ""
 	if req.CreatePR {
 		return errNoOwnForgejo
 	}
@@ -871,16 +922,13 @@ func (s *Server) requireGitAccess(w http.ResponseWriter, r *http.Request, repoUR
 	return true
 }
 
-// forgeClient returns a Forgejo/Gitea API client for a git connection.
-func (s *Server) forgeClient(ctx context.Context, connection *Connection) (*forge.ForgejoClient, error) {
-	if connection.Provider != "forgejo" && connection.Provider != "gitea" {
-		return nil, fmt.Errorf("merge request tools support Forgejo and Gitea; %s is not supported yet", connection.Provider)
-	}
+// forgeHost returns the API client for a git connection.
+func (s *Server) forgeHost(ctx context.Context, connection *Connection) (forge.Host, error) {
 	token, err := s.connectionSecret(ctx, connection)
 	if err != nil {
 		return nil, err
 	}
-	return forge.NewForgejo(connection.BaseURL, token, s.connections.httpClient)
+	return forge.NewHost(connection.Provider, connection.BaseURL, token, s.connections.httpClient)
 }
 
 // RepositoryWarning tells the user why a connection's repositories are missing.

@@ -31,7 +31,7 @@ Anvil has its own user accounts, stored in its SQLite database. Each person only
 - **Scripts and MCP clients:** create a personal access token under Settings → Your account and send `Authorization: Bearer anv_…`. The existing `ANVIL_MCP_TOKEN` still works for `/anvil/mcp`, acting as the first administrator.
 - **Keys & connections:** each person connects their own git hosts, model keys, MCP servers and tool tokens under Settings → Keys & connections. Secrets are encrypted with the master key (`/etc/anvil/master.key`, created by `install.sh`; or `ANVIL_MASTER_KEY` / `ANVIL_MASTER_KEY_FILE`). Members must connect their own git host; only administrators use the server's SSH access and Forgejo token.
 - **Sign in with Forgejo, Gitea, GitHub, GitLab or OpenID Connect:** an administrator adds the OAuth app under Settings → Sign-in options. Signing in with a git host can also connect it for agents.
-- **Agents push and open merge requests themselves:** each sandbox gets a session token. Its git sends fetches and pushes through Anvil (`/broker/git/…`), which refuses protected branches (`main`, `master` by default) and adds the owner's token, so the token never enters the sandbox. Agents get an `anvil` MCP server with `create_merge_request`, `merge_request_status`, `list_merge_request_comments`, issue tools and more (Forgejo and Gitea). Every push, refused push and merge request is listed under the connection's Activity.
+- **Agents push and open merge requests themselves:** each sandbox gets a session token. Its git sends fetches and pushes through Anvil (`/broker/git/…`), which refuses protected branches (`main`, `master` by default) and adds the owner's token, so the token never enters the sandbox. Agents get an `anvil` MCP server with `create_merge_request`, `merge_request_status`, `list_merge_request_comments`, issue tools and more (Forgejo, Gitea, GitLab and GitHub). Every push, refused push and merge request is listed under the connection's Activity.
 - **Linear:** delegate an issue to Anvil, or mention it, and Anvil works on it in a workspace on the issue's branch and reports in the issue; reply in Linear or open the workspace to steer it. An administrator sets up the Linear app under Settings → Linear, and each person links their Linear account there. Anvil must be reachable over HTTPS (`ANVIL_PUBLIC_URL`) for Linear's webhooks. Design and status: [docs/linear-agent.md](docs/linear-agent.md).
 
 ## Workspaces, sleep, schedules and environments
@@ -234,9 +234,9 @@ These endpoints inherit Anvil's existing **unauthenticated API** access model an
 - `--validation-command`: required validation command; may be supplied multiple times. Parsed into program and arguments, not executed through `sh -c`. It runs inside the task's sandbox (or, when publishing a workspace, the workspace's sandbox), never on the Anvil host, because it runs code the agent wrote.
 - `--commit-message`: commit message. Default `Apply Anvil task <task-id>`.
 - `--create-pr`: stage, commit, push the agent branch, and create a pull request. Default false.
-- `--forge-provider`: forge provider used for pull requests. Default `forgejo`.
-- `--forgejo-url`: Forgejo base URL used for pull requests, such as `https://git.example.com`.
-- `--forgejo-token`: Forgejo API token used for pull requests. Prefer `ANVIL_FORGEJO_TOKEN` over this flag to avoid shell history exposure.
+- `--forge-provider`: git host used for pull requests: `forgejo` (default), `gitea`, `gitlab` or `github`.
+- `--forgejo-url`: web address of the git host used for pull requests, such as `https://git.example.com` (the flag keeps its name for every provider).
+- `--forgejo-token`: API token of that git host, used for pull requests. Prefer `ANVIL_FORGEJO_TOKEN` over this flag to avoid shell history exposure.
 - `--pr-reviewer`: pull request reviewer username; may be supplied multiple times.
 - `--author-name`: Anvil bot commit author name. Default `Anvil Bot`.
 - `--author-email`: Anvil bot commit author email. Default `anvil@example.invalid`.
@@ -265,7 +265,7 @@ Configuration precedence is CLI flags, then environment variables, then defaults
 - `ANVIL_DB_PATH`: SQLite database path for persistent Anvil state.
 - `ANVIL_AUTHOR_NAME`: default commit author name.
 - `ANVIL_AUTHOR_EMAIL`: default commit author email.
-- `ANVIL_FORGE_PROVIDER`: default forge provider. Currently only `forgejo` is supported.
+- `ANVIL_FORGE_PROVIDER`: default git host for pull requests: `forgejo`, `gitea`, `gitlab` or `github`. Tasks and workspaces of people with their own connection use that connection's host instead.
 - `ANVIL_FORGEJO_URL`: Forgejo base URL used for pull requests.
 - `ANVIL_FORGEJO_TOKEN`: Forgejo API token used for pull requests.
 - `ANVIL_PR_REVIEWERS`: comma-separated pull request reviewer usernames.
@@ -282,8 +282,8 @@ When `--create-pr` is set and meaningful changes exist, Anvil:
 3. Stages changed files.
 4. Creates a commit on the existing `agent/<task-id>` branch.
 5. Pushes the current `agent/<task-id>` branch without force-pushing.
-6. Creates a Forgejo pull request from the pushed branch to the base branch.
-7. Assigns the pull request to the authenticated Forgejo token user and requests configured reviewers.
+6. Creates a pull request (a merge request on GitLab) from the pushed branch to the base branch.
+7. Assigns the pull request to the token's user and requests configured reviewers.
 
 Git on the Anvil host never trusts the workspace's `.git`, which the sandbox can change: it reads only the repository's format, remotes and branches from its config, runs no hooks, refuses links in `.git`, and pushes only over https, http or ssh.
 
@@ -424,7 +424,7 @@ Runs missed while Anvil is down are skipped rather than replayed, and a run is s
 
 Anvil can review every new pull request in a repository and fix what it finds. A reviewer agent reviews the pull request. If it finds something to fix, an implementer agent fixes it on the pull request's own branch and pushes, and the reviewer looks again, for at most `max_rounds` rounds. It only loops when the review finds something. Anvil keeps one comment on the pull request, edited as the review goes: each round's findings and fixes, what is still open, and questions that need a person. It also comments when the review finds nothing. It never merges.
 
-Set it up under **Schedules → Pull request reviews**: pick a Forgejo repository and Anvil adds a webhook for pull request events, using your connection from **Settings → Keys & connections** (it needs admin rights on the repository). The git host must reach Anvil at `ANVIL_PUBLIC_URL`. **Review now** reviews an existing pull request by number.
+Set it up under **Schedules → Pull request reviews**: pick a Forgejo, Gitea, GitLab or GitHub repository and Anvil adds a webhook for pull (merge) request events, using your connection from **Settings → Keys & connections**. The connection needs admin rights on the repository (Maintainer on GitLab) and an API scope: `api` on GitLab, `repo` and `admin:repo_hook` for a classic GitHub token. The git host must reach Anvil at `ANVIL_PUBLIC_URL`. **Review now** reviews an existing pull request by number.
 
 Settings go in `.anvil/review.yml` on the repository's default branch; every setting is optional. Anvil reads it from the pull request's base branch, never from the pull request itself, so a pull request cannot change how it is reviewed.
 

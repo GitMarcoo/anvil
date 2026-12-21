@@ -123,11 +123,11 @@ export function PullRequestReviews({ repositories, repoName, pageVisible }: { re
       }}>
         <label htmlFor="pr-review-repo">Review the pull requests of</label>
         <div className="pr-review-add-row">
-          <input id="pr-review-repo" list="pr-review-repository-options" value={repo} onChange={(event) => setRepo(event.target.value)} placeholder="https://git.example.com/owner/repo.git" />
+          <input id="pr-review-repo" list="pr-review-repository-options" value={repo} onChange={(event) => setRepo(event.target.value)} placeholder="https://gitlab.example.com/group/repo.git" />
           <datalist id="pr-review-repository-options">{repositories.map((repository) => <option key={repository.cloneUrl} value={repository.cloneUrl}>{repository.fullName}</option>)}</datalist>
           <button type="submit" className="primary" disabled={!repo.trim() || busy === "add"}>{busy === "add" ? "Setting up…" : "Set up reviews"}</button>
         </div>
-        <small className="task-base-branch-help">Forgejo repositories, through your connection under Settings → Keys & connections. The connection needs admin rights on the repository to add the webhook.</small>
+        <small className="task-base-branch-help">Forgejo, Gitea, GitLab or GitHub repositories, through your connection under Settings → Keys & connections. To add the webhook, the connection needs admin rights on the repository (Maintainer on GitLab) and an API scope: <code>api</code> on GitLab, <code>repo</code> and <code>admin:repo_hook</code> for a classic GitHub token.</small>
       </form>
 
       {repos.length > 0 && <ul className="pr-review-repos">

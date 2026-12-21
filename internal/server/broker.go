@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"anvil/internal/forge"
 	"anvil/internal/safefs"
 	"anvil/internal/workspace"
 
@@ -593,16 +594,15 @@ func (s *Server) newBrokerMCPServer(sessionID, userID string) *mcp.Server {
 		if need != nil && !need(permissions) {
 			return nil, fmt.Errorf("%s is turned off for this connection", what)
 		}
-		client, err := s.forgeClient(ctx, connection)
+		host, err := s.forgeHost(ctx, connection)
 		if err != nil {
 			return nil, err
 		}
-		_, repoPath := repoLocation(session.RepositoryURL)
-		owner, name, ok := strings.Cut(strings.TrimSuffix(repoPath, ".git"), "/")
-		if !ok || owner == "" || name == "" {
+		repo, err := forge.RepositoryAt(connection.BaseURL, session.RepositoryURL)
+		if err != nil {
 			return nil, errors.New("could not tell the repository's owner and name")
 		}
-		return &brokerRepo{client: client, owner: owner, name: name, session: session, connection: connection}, nil
+		return &brokerRepo{host: host, repo: repo, session: session, connection: connection}, nil
 	}
 	fail := func(err error) (*mcp.CallToolResult, any, error) { return errorResult(err.Error()), nil, nil }
 	ok := func(value any) (*mcp.CallToolResult, any, error) { return jsonResult(value), nil, nil }
@@ -618,24 +618,17 @@ func (s *Server) newBrokerMCPServer(sessionID, userID string) *mcp.Server {
 			}
 			base := strings.TrimSpace(in.Base)
 			if base == "" {
-				var info struct {
-					DefaultBranch string `json:"default_branch"`
-				}
-				if err := repo.client.API(ctx, http.MethodGet, repo.path(""), nil, &info); err != nil {
+				if base, err = repo.host.DefaultBranch(ctx, repo.repo); err != nil {
 					return fail(err)
 				}
-				base = info.DefaultBranch
 			}
-			var created struct {
-				Number  int64  `json:"number"`
-				HTMLURL string `json:"html_url"`
-			}
-			if err := repo.client.API(ctx, http.MethodPost, repo.path("/pulls"), map[string]string{"title": in.Title, "body": in.Body, "head": in.Branch, "base": base}, &created); err != nil {
+			created, err := repo.host.OpenPullRequest(ctx, forge.CreatePullRequestRequest{Repository: repo.repo, Title: in.Title, Body: in.Body, HeadBranch: in.Branch, BaseBranch: base}, nil)
+			if err != nil && created.URL == "" {
 				return fail(err)
 			}
-			s.updateSession(sessionID, func(current *Session) { current.PullRequestURL = created.HTMLURL })
-			s.audit(ctx, AuditEvent{UserID: userID, SessionID: sessionID, ConnectionID: repo.connection.ID, Action: "mr.create", Detail: created.HTMLURL})
-			return ok(map[string]any{"number": created.Number, "url": created.HTMLURL, "base": base, "head": in.Branch})
+			s.updateSession(sessionID, func(current *Session) { current.PullRequestURL = created.URL })
+			s.audit(ctx, AuditEvent{UserID: userID, SessionID: sessionID, ConnectionID: repo.connection.ID, Action: "mr.create", Detail: created.URL})
+			return ok(map[string]any{"number": created.Index, "url": created.URL, "base": base, "head": in.Branch})
 		})
 	mcp.AddTool(server, &mcp.Tool{Name: "merge_request_status", Description: "State of a merge request: open or merged, mergeable, and CI check results.", Annotations: readOnly("Merge request status")},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in numberInput) (*mcp.CallToolResult, any, error) {
@@ -643,32 +636,16 @@ func (s *Server) newBrokerMCPServer(sessionID, userID string) *mcp.Server {
 			if err != nil {
 				return fail(err)
 			}
-			var pull struct {
-				Number    int64  `json:"number"`
-				Title     string `json:"title"`
-				State     string `json:"state"`
-				Merged    bool   `json:"merged"`
-				Mergeable bool   `json:"mergeable"`
-				HTMLURL   string `json:"html_url"`
-				Head      struct {
-					Ref string `json:"ref"`
-					Sha string `json:"sha"`
-				} `json:"head"`
-			}
-			if err := repo.client.API(ctx, http.MethodGet, repo.path(fmt.Sprintf("/pulls/%d", in.Number)), nil, &pull); err != nil {
+			pull, err := repo.host.PullRequest(ctx, repo.repo, in.Number)
+			if err != nil {
 				return fail(err)
 			}
-			var status struct {
-				State    string `json:"state"`
-				Statuses []struct {
-					Context     string `json:"context"`
-					Status      string `json:"status"`
-					Description string `json:"description"`
-					TargetURL   string `json:"target_url"`
-				} `json:"statuses"`
+			checks, _ := repo.host.Checks(ctx, repo.repo, pull)
+			state := pull.State
+			if state == "merged" {
+				state = "closed"
 			}
-			_ = repo.client.API(ctx, http.MethodGet, repo.path("/commits/"+url.PathEscape(pull.Head.Sha)+"/status"), nil, &status)
-			return ok(map[string]any{"number": pull.Number, "title": pull.Title, "state": pull.State, "merged": pull.Merged, "mergeable": pull.Mergeable, "url": pull.HTMLURL, "branch": pull.Head.Ref, "checks": status.State, "checkDetails": status.Statuses})
+			return ok(map[string]any{"number": pull.Number, "title": pull.Title, "state": state, "merged": pull.State == "merged", "mergeable": pull.Mergeable, "url": pull.URL, "branch": pull.HeadBranch, "checks": checks.State, "checkDetails": checks.Details})
 		})
 	mcp.AddTool(server, &mcp.Tool{Name: "list_merge_request_comments", Description: "Review comments and discussion on a merge request, oldest first.", Annotations: readOnly("List merge request comments")},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in numberInput) (*mcp.CallToolResult, any, error) {
@@ -676,48 +653,50 @@ func (s *Server) newBrokerMCPServer(sessionID, userID string) *mcp.Server {
 			if err != nil {
 				return fail(err)
 			}
-			var comments []map[string]any
-			if err := repo.client.API(ctx, http.MethodGet, repo.path(fmt.Sprintf("/issues/%d/comments", in.Number)), nil, &comments); err != nil {
+			comments, err := repo.host.Comments(ctx, repo.repo, in.Number, true)
+			if err != nil {
 				return fail(err)
 			}
-			var reviews []map[string]any
-			_ = repo.client.API(ctx, http.MethodGet, repo.path(fmt.Sprintf("/pulls/%d/reviews", in.Number)), nil, &reviews)
-			return ok(map[string]any{"comments": trimComments(comments), "reviews": trimComments(reviews)})
+			discussion, reviews := []forge.Comment{}, []forge.Comment{}
+			for _, comment := range comments {
+				if comment.State != "" {
+					reviews = append(reviews, comment)
+				} else {
+					discussion = append(discussion, comment)
+				}
+			}
+			return ok(map[string]any{"comments": trimComments(discussion), "reviews": trimComments(reviews)})
 		})
-	commentTool := func(name, description string) {
+	commentTool := func(name, description string, pullRequest bool) {
 		mcp.AddTool(server, &mcp.Tool{Name: name, Description: description, Annotations: mutating(description, false)},
 			func(ctx context.Context, _ *mcp.CallToolRequest, in commentInput) (*mcp.CallToolResult, any, error) {
 				repo, err := repoClient(ctx, func(p *GitPermissions) bool { return p.Comments }, "commenting")
 				if err != nil {
 					return fail(err)
 				}
-				var created map[string]any
-				if err := repo.client.API(ctx, http.MethodPost, repo.path(fmt.Sprintf("/issues/%d/comments", in.Number)), map[string]string{"body": in.Body}, &created); err != nil {
+				created, err := repo.host.AddComment(ctx, repo.repo, in.Number, pullRequest, in.Body)
+				if err != nil {
 					return fail(err)
 				}
 				s.audit(ctx, AuditEvent{UserID: userID, SessionID: sessionID, ConnectionID: repo.connection.ID, Action: "comment", Detail: fmt.Sprintf("#%d", in.Number)})
-				return ok(map[string]any{"url": created["html_url"]})
+				return ok(map[string]any{"url": created.URL, "id": created.ID})
 			})
 	}
-	commentTool("comment_on_merge_request", "Add a comment to a merge request")
-	commentTool("comment_on_issue", "Add a comment to an issue")
+	commentTool("comment_on_merge_request", "Add a comment to a merge request", true)
+	commentTool("comment_on_issue", "Add a comment to an issue", false)
 	mcp.AddTool(server, &mcp.Tool{Name: "list_issues", Description: "Issues in this repository.", Annotations: readOnly("List issues")},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in issuesInput) (*mcp.CallToolResult, any, error) {
 			repo, err := repoClient(ctx, nil, "")
 			if err != nil {
 				return fail(err)
 			}
-			state := in.State
-			if state != "closed" && state != "all" {
-				state = "open"
-			}
-			var issues []map[string]any
-			if err := repo.client.API(ctx, http.MethodGet, repo.path("/issues?type=issues&limit=50&state="+state), nil, &issues); err != nil {
+			issues, err := repo.host.Issues(ctx, repo.repo, in.State)
+			if err != nil {
 				return fail(err)
 			}
-			var out []map[string]any
+			out := []map[string]any{}
 			for _, issue := range issues {
-				out = append(out, map[string]any{"number": issue["number"], "title": issue["title"], "state": issue["state"], "url": issue["html_url"]})
+				out = append(out, map[string]any{"number": issue.Number, "title": issue.Title, "state": issue.State, "url": issue.URL})
 			}
 			return ok(out)
 		})
@@ -727,13 +706,12 @@ func (s *Server) newBrokerMCPServer(sessionID, userID string) *mcp.Server {
 			if err != nil {
 				return fail(err)
 			}
-			var issue map[string]any
-			if err := repo.client.API(ctx, http.MethodGet, repo.path(fmt.Sprintf("/issues/%d", in.Number)), nil, &issue); err != nil {
+			issue, err := repo.host.Issue(ctx, repo.repo, in.Number)
+			if err != nil {
 				return fail(err)
 			}
-			var comments []map[string]any
-			_ = repo.client.API(ctx, http.MethodGet, repo.path(fmt.Sprintf("/issues/%d/comments", in.Number)), nil, &comments)
-			return ok(map[string]any{"number": issue["number"], "title": issue["title"], "state": issue["state"], "body": issue["body"], "url": issue["html_url"], "comments": trimComments(comments)})
+			comments, _ := repo.host.Comments(ctx, repo.repo, in.Number, false)
+			return ok(map[string]any{"number": issue.Number, "title": issue.Title, "state": issue.State, "body": issue.Body, "url": issue.URL, "comments": trimComments(comments)})
 		})
 	mcp.AddTool(server, &mcp.Tool{Name: "merge_merge_request", Description: "Merge a merge request. Only works when merging is allowed for this connection.", Annotations: mutating("Merge merge request", true)},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in mergeInput) (*mcp.CallToolResult, any, error) {
@@ -741,11 +719,7 @@ func (s *Server) newBrokerMCPServer(sessionID, userID string) *mcp.Server {
 			if err != nil {
 				return fail(err)
 			}
-			method := in.Method
-			if method != "rebase" && method != "squash" {
-				method = "merge"
-			}
-			if err := repo.client.API(ctx, http.MethodPost, repo.path(fmt.Sprintf("/pulls/%d/merge", in.Number)), map[string]string{"Do": method}, nil); err != nil {
+			if err := repo.host.Merge(ctx, repo.repo, in.Number, in.Method); err != nil {
 				return fail(err)
 			}
 			s.audit(ctx, AuditEvent{UserID: userID, SessionID: sessionID, ConnectionID: repo.connection.ID, Action: "mr.merge", Detail: fmt.Sprintf("#%d", in.Number)})
@@ -755,31 +729,21 @@ func (s *Server) newBrokerMCPServer(sessionID, userID string) *mcp.Server {
 }
 
 type brokerRepo struct {
-	client interface {
-		API(ctx context.Context, method, endpointPath string, body any, out any) error
-	}
-	owner, name string
-	session     *Session
-	connection  *Connection
+	host       forge.Host
+	repo       forge.Repository
+	session    *Session
+	connection *Connection
 }
 
-func (b *brokerRepo) path(suffix string) string {
-	return "/repos/" + url.PathEscape(b.owner) + "/" + url.PathEscape(b.name) + suffix
-}
-
-func trimComments(items []map[string]any) []map[string]any {
+func trimComments(items []forge.Comment) []map[string]any {
 	out := []map[string]any{}
 	for _, item := range items {
-		author := ""
-		if user, ok := item["user"].(map[string]any); ok {
-			author, _ = user["login"].(string)
+		entry := map[string]any{"author": item.Author, "body": item.Body, "createdAt": item.CreatedAt}
+		if item.State != "" {
+			entry["state"] = item.State
 		}
-		entry := map[string]any{"author": author, "body": item["body"], "createdAt": item["created_at"]}
-		if state, ok := item["state"]; ok {
-			entry["state"] = state
-		}
-		if path, ok := item["path"]; ok {
-			entry["path"] = path
+		if item.Path != "" {
+			entry["path"] = item.Path
 		}
 		out = append(out, entry)
 	}
