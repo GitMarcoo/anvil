@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { PullRequestReview, statusLabels, type ReviewLoop } from "./PullRequestReview";
+import { openFindings, PullRequestReview, statusLabels, type ReviewLoop } from "./PullRequestReview";
 
 // Review loops on pull requests (internal/server/pr_review.go): a reviewer
 // agent reviews each new pull request, an implementer fixes what it finds on
@@ -47,7 +47,12 @@ function relative(value?: string) {
   return `${Math.round(seconds / 86400)} d ago`;
 }
 
-export function PullRequestReviews({ repositories, repoName, pageVisible }: { repositories: Repository[]; repoName: (url?: string) => string; pageVisible: boolean }) {
+export function PullRequestReviews({ repositories, repoName, pageVisible, workspaceName, onOpenWorkspace, onChanged }: {
+  repositories: Repository[]; repoName: (url?: string) => string; pageVisible: boolean;
+  workspaceName: (id: string) => string | undefined; onOpenWorkspace: (id: string, thread?: string) => void;
+  // onChanged is called with how many reviews need a person.
+  onChanged: (needsYou: number) => void;
+}) {
   const [repos, setRepos] = useState<ReviewRepo[]>([]);
   const [loops, setLoops] = useState<ReviewLoop[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -79,13 +84,14 @@ export function PullRequestReviews({ repositories, repoName, pageVisible }: { re
       ]);
       setRepos(repoList.repos || []);
       setLoops(loopList.reviews || []);
+      onChanged((loopList.reviews || []).filter((loop) => loop.needsYou).length);
       setLoaded(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
   }
 
-  const running = loops.some((loop) => loop.status === "running");
+  const running = loops.some((loop) => loop.status === "running" || loop.followUp?.status === "sending");
   useEffect(() => {
     if (!pageVisible) return;
     void load();
@@ -108,7 +114,18 @@ export function PullRequestReviews({ repositories, repoName, pageVisible }: { re
   }
 
   const current = loops.find((loop) => loop.id === selected);
-  if (selected && current) return <PullRequestReview loop={current} repoName={repoName} run={run} onRun={onRun} onBack={() => open("")} />;
+  if (selected && current) return <PullRequestReview loop={current} repoName={repoName} run={run} onRun={onRun} onBack={() => open("")}
+    workspaceName={workspaceName} onOpenWorkspace={onOpenWorkspace} onOpenReview={open}
+    onReviewAgain={repos.some((item) => item.id === current.repoId) ? async () => {
+      const started = await request<ReviewLoop>("/pr-reviews", { method: "POST", body: JSON.stringify({ repoId: current.repoId, pullRequest: current.pullRequest }) });
+      await load();
+      open(started.id);
+    } : undefined}
+    onFollowUp={async (body) => {
+      const updated = await request<ReviewLoop>(`/pr-reviews/${encodeURIComponent(current.id)}/follow-up`, { method: "POST", body: JSON.stringify(body) });
+      await load();
+      if (updated.followUp?.review) open(updated.followUp.review);
+    }} />;
   if (selected && !loaded) return <div className="empty-card loading-card"><span className="loader small" /> Loading the review…</div>;
 
   return (
@@ -176,7 +193,7 @@ export function PullRequestReviews({ repositories, repoName, pageVisible }: { re
         : loops.length === 0 ? <div className="empty-card">No reviews yet. They start when a pull request is opened in a repository above, or with Review now.</div>
         : <div className="task-list pr-review-loops">
           {loops.map((loop) => {
-            const last = loop.rounds[loop.rounds.length - 1];
+            const last = loop.rounds[loop.rounds.length - 1], left = openFindings(loop);
             const fixes = loop.rounds.filter((round) => round.fixCommit).length;
             return (
               <article key={loop.id} className="task-card pr-review-card" role="button" tabIndex={0} aria-label={`Open the review of #${loop.pullRequest}`}
@@ -187,10 +204,11 @@ export function PullRequestReviews({ repositories, repoName, pageVisible }: { re
                   <strong className="task-title">#{loop.pullRequest} {loop.title || loop.headBranch}</strong>
                   <small>{[repoName(loop.repo), `round ${last?.number || 1} of ${loop.maxRounds}`, fixes ? `${fixes} fix${fixes === 1 ? "" : "es"} pushed` : "", relative(loop.updatedAt || loop.createdAt)].filter(Boolean).join(" · ")}</small>
                   {loop.outcome && <p className="task-progress-copy">{loop.outcome}</p>}
-                  {loop.status !== "running" && last && last.findings.length > 0 && <p className="task-progress-copy">{last.findings.length} open: {last.findings.slice(0, 3).map((finding) => `${finding.severity} ${finding.issue}`).join("; ")}{last.findings.length > 3 ? "…" : ""}</p>}
-                  {!!loop.questions?.length && <p className="task-progress-copy">Needs a person: {loop.questions.join("; ")}</p>}
+                  {left.length > 0 && <p className="task-progress-copy">{left.length} open: {left.slice(0, 3).map((finding) => `${finding.severity} ${finding.issue}`).join("; ")}{left.length > 3 ? "…" : ""}</p>}
+                  {!!loop.questions?.length && <p className="task-progress-copy">{loop.needsYou ? "Questions for you: " : "Questions: "}{loop.questions.join("; ")}</p>}
                 </div>
                 <div className="task-card-actions">
+                  {loop.needsYou && <span className="pr-review-needs-you">Needs you</span>}
                   <span className={`task-status ${loop.status === "approved" ? "completed" : loop.status === "running" ? "running" : "failed"}`}>{statusLabels[loop.status] || loop.status}</span>
                   <span className="pr-review-open">Details →</span>
                 </div>

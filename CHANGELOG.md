@@ -39,6 +39,11 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
   up are left to **Review now**. The list shows when each repository was last
   checked and whether it has a webhook.
 
+- **Follow up on a review from its page.** Tick the findings that should be
+  fixed, answer the reviewer's questions, and send them to the agent that made
+  the pull request, or have the review's fixer do it at once. The sidebar shows
+  how many reviews need you, and a review's page has **Review again**. Findings
+  are now kept in full; only the pull request comment shortens them.
 - **Slash command suggestions in the Claude Code chat.** Typing `/` lists the
   commands with what they do: Claude Code's built-in ones and the project's and
   your own custom commands and skills, read from the sandbox. ↑↓ choose, Tab or

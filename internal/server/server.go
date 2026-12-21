@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -176,28 +177,31 @@ type Sandbox struct {
 }
 
 type Session struct {
-	ID                  string    `json:"id"`
-	OwnerID             string    `json:"ownerId,omitempty"`
-	Status              string    `json:"status"`
-	Error               string    `json:"error,omitempty"`
-	Mode                string    `json:"mode"`
-	Agent               string    `json:"agent,omitempty"`
-	Model               string    `json:"model,omitempty"`
-	Template            string    `json:"template,omitempty"`
-	DebugEnabled        bool      `json:"debugEnabled,omitempty"`
-	IDEAccessUser       string    `json:"ideAccessUser,omitempty"`
-	IsMain              bool      `json:"isMain,omitempty"`
-	AutoStart           bool      `json:"autoStart,omitempty"`
-	Title               string    `json:"title,omitempty"`
-	RepositoryURL       string    `json:"repo,omitempty"`
-	WorkspacePath       string    `json:"workspacePath,omitempty"`
-	Sandbox             *Sandbox  `json:"sandbox,omitempty"`
-	PublishBranch       string    `json:"publishBranch,omitempty"`
-	PullRequestURL      string    `json:"pullRequestUrl,omitempty"`
-	LastPublishedCommit string    `json:"lastPublishedCommit,omitempty"`
-	Usage               *Usage    `json:"usage,omitempty"`
-	CreatedAt           time.Time `json:"createdAt"`
-	EndedAt             time.Time `json:"endedAt,omitempty"`
+	ID                  string   `json:"id"`
+	OwnerID             string   `json:"ownerId,omitempty"`
+	Status              string   `json:"status"`
+	Error               string   `json:"error,omitempty"`
+	Mode                string   `json:"mode"`
+	Agent               string   `json:"agent,omitempty"`
+	Model               string   `json:"model,omitempty"`
+	Template            string   `json:"template,omitempty"`
+	DebugEnabled        bool     `json:"debugEnabled,omitempty"`
+	IDEAccessUser       string   `json:"ideAccessUser,omitempty"`
+	IsMain              bool     `json:"isMain,omitempty"`
+	AutoStart           bool     `json:"autoStart,omitempty"`
+	Title               string   `json:"title,omitempty"`
+	RepositoryURL       string   `json:"repo,omitempty"`
+	WorkspacePath       string   `json:"workspacePath,omitempty"`
+	Sandbox             *Sandbox `json:"sandbox,omitempty"`
+	PublishBranch       string   `json:"publishBranch,omitempty"`
+	PullRequestURL      string   `json:"pullRequestUrl,omitempty"`
+	LastPublishedCommit string   `json:"lastPublishedCommit,omitempty"`
+	// PullRequestURLs are all it opened, the latest (PullRequestURL) last, so
+	// a review can go back to the agent that made the pull request.
+	PullRequestURLs []string  `json:"pullRequestUrls,omitempty"`
+	Usage           *Usage    `json:"usage,omitempty"`
+	CreatedAt       time.Time `json:"createdAt"`
+	EndedAt         time.Time `json:"endedAt,omitempty"`
 	// SleepReason is "idle" when Anvil stopped the sandbox because nothing used it.
 	SleepReason string `json:"sleepReason,omitempty"`
 	// Threads are the workspace's extra sessions, each on its own worktree.
@@ -443,6 +447,21 @@ func (s *Server) LoadTasks(ctx context.Context, store TaskStore) error {
 
 func (s *Server) SetUIDir(dir string) {
 	s.uiDir = strings.TrimSpace(dir)
+}
+
+const keptPullRequests = 50
+
+// addPullRequest makes url the workspace's latest pull request.
+func (session *Session) addPullRequest(url string) {
+	urls := []string{}
+	for _, known := range append(append([]string(nil), session.PullRequestURLs...), session.PullRequestURL) {
+		if known != "" && known != url && !slices.Contains(urls, known) {
+			urls = append(urls, known)
+		}
+	}
+	urls = append(urls, url)
+	// A new slice each time: snapshots share the old one.
+	session.PullRequestURL, session.PullRequestURLs = url, urls[max(0, len(urls)-keptPullRequests):]
 }
 
 func cloneSession(session *Session) *Session {

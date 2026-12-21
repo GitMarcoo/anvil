@@ -62,6 +62,15 @@ func (s *Server) pollReviewRepo(ctx context.Context, repo *ReviewRepo) {
 		return
 	}
 	current.LastChecked, current.CheckError = time.Now().UTC(), ""
+	var changed []*ReviewLoop
+	if err == nil {
+		changed = m.markClosedLocked(repo.ID, pulls)
+	}
+	defer func() {
+		for _, loop := range changed {
+			s.storeReviewLoop(loop)
+		}
+	}()
 	if err != nil {
 		current.CheckError = err.Error()
 		m.mu.Unlock()
@@ -88,7 +97,7 @@ func (s *Server) pollReviewRepo(ctx context.Context, repo *ReviewRepo) {
 		if action == "" {
 			continue
 		}
-		if _, status, err := s.startReviewLoop(ctx, repo, pull.Number, action); err != nil {
+		if _, status, err := s.startReviewLoop(ctx, repo, pull.Number, action, nil); err != nil {
 			s.logger.Debug("review not started", "repo", repo.Repo, "pull_request", pull.Number, "reason", err)
 			if status != http.StatusConflict {
 				// Not a decision (a draft, on_push off) but a failure: try again.

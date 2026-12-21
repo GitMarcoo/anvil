@@ -343,6 +343,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
   const [renamingSession, setRenamingSession] = useState(false);
   // Which session action is in flight, so its button can say so.
   const [pendingAction, setPendingAction] = useState<"stop" | "restart" | "publish" | "delete" | null>(null);
+  const [reviewsNeedYou, setReviewsNeedYou] = useState(0);
   const [tasksLoaded, setTasksLoaded] = useState(false);
   const [usageUnavailableFor, setUsageUnavailableFor] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
@@ -798,6 +799,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
   }
 
   async function refreshAuxiliary() {
+    request<{ count: number }>("/pr-reviews/needs-you").then((result) => setReviewsNeedYou(result.count)).catch(() => undefined);
     const [taskResult, configResult] = await Promise.allSettled([
       request<{ tasks: Task[] }>("/tasks"),
       request<PublicConfig>("/config")
@@ -1326,7 +1328,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
     );
   };
 
-  const navItem = (target: View, label: string, icon: React.ReactNode, count?: number | string | null) => (
+  const navItem = (target: View, label: string, icon: React.ReactNode, count?: React.ReactNode) => (
     <button className={`sidebar-nav-item${view === target || (target === "home" && view === "workspace") ? " selected" : ""}`} type="button" aria-current={view === target ? "page" : undefined} onClick={() => openView(target)}>
       {icon}<span>{label}</span>{count != null && <small>{count}</small>}
     </button>
@@ -1352,7 +1354,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
           {navItem("home", "Workspaces", <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" /><path d="m7 9 3 3-3 3M13 15h4" /></svg>, sessions.length)}
           {navItem("studio", "Studio", <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 21V4h18v17M3 12h18M12 4v8" /><path d="M7.5 21v-4h9v4" /></svg>, workingAgents ? `${workingAgents} working` : null)}
           {navItem("tasks", "Schedules", <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>, scheduleCount)}
-          {navItem("reviews", "Reviews", <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.5" /><circle cx="6" cy="18" r="2.5" /><circle cx="18" cy="18" r="2.5" /><path d="M6 8.5v7M18 15.5V10a3 3 0 0 0-3-3h-4M13 4.5 10.5 7l2.5 2.5" /></svg>, runningReviews ? `${runningReviews} running` : null)}
+          {navItem("reviews", "Reviews", <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.5" /><circle cx="6" cy="18" r="2.5" /><circle cx="18" cy="18" r="2.5" /><path d="M6 8.5v7M18 15.5V10a3 3 0 0 0-3-3h-4M13 4.5 10.5 7l2.5 2.5" /></svg>, reviewsNeedYou ? <b className="nav-needs-you">{reviewsNeedYou} need{reviewsNeedYou === 1 ? "s" : ""} you</b> : runningReviews ? `${runningReviews} running` : null)}
           {navItem("environments", "Environments", <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true"><path d="M12 2 3 7v10l9 5 9-5V7z" /><path d="M3 7l9 5 9-5M12 12v10" /></svg>, workspaceTemplates.length || null)}
           {navItem("system", "System", <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4" /></svg>)}
           {navItem("settings", "Settings", <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" /></svg>)}
@@ -1512,7 +1514,9 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
         ) : view === "reviews" ? (
           <section className="tasks-view reviews-page">
             <div className="schedules-header"><div><h1>Reviews</h1></div></div>
-            <PullRequestReviews repositories={repositories} repoName={repositoryName} pageVisible={pageVisible} />
+            <PullRequestReviews repositories={repositories} repoName={repositoryName} pageVisible={pageVisible}
+              workspaceName={(id) => { const session = sessions.find((item) => item.id === id); return session && sessionDisplayName(session); }}
+              onOpenWorkspace={openFromStart} onChanged={setReviewsNeedYou} />
           </section>
         ) : view === "tasks" ? (
           <TasksView

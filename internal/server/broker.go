@@ -626,7 +626,7 @@ func (s *Server) newBrokerMCPServer(sessionID, userID string) *mcp.Server {
 			if err != nil && created.URL == "" {
 				return fail(err)
 			}
-			s.updateSession(sessionID, func(current *Session) { current.PullRequestURL = created.URL })
+			s.updateSession(sessionID, func(current *Session) { current.addPullRequest(created.URL) })
 			s.audit(ctx, AuditEvent{UserID: userID, SessionID: sessionID, ConnectionID: repo.connection.ID, Action: "mr.create", Detail: created.URL})
 			return ok(map[string]any{"number": created.Index, "url": created.URL, "base": base, "head": in.Branch})
 		})
