@@ -1922,8 +1922,18 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
 .pr-review-card { cursor: pointer; transition: border-color .15s, background .15s, transform .15s; }
 .pr-review-card:hover, .pr-review-card:focus-visible { border-color: var(--line-strong); background: rgba(255, 255, 255, .025); }
 .pr-review-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.pr-review-open { color: var(--muted); font-size: 12px; white-space: nowrap; }
-.pr-review-card:hover .pr-review-open { color: var(--accent); }
+.task-card.pr-review-card { align-items: center; flex-wrap: nowrap; padding: 10px 13px; }
+.pr-review-card small { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-review-card .task-title { overflow: hidden; text-overflow: ellipsis; }
+.pr-review-loops, .pr-review-pull { grid-template-columns: minmax(0, 1fr); }
+.pr-review-card > .task-card-actions { flex: 0 0 auto; width: auto; padding-left: 0; flex-wrap: nowrap; }
+.pr-review-pull { min-width: 0; display: grid; gap: 4px; }
+.task-card.pr-review-card.earlier { margin-left: 22px; padding: 6px 13px; }
+.pr-review-card.earlier small { margin-top: 0; }
+.task-card-actions .pr-review-earlier, .pr-review-more { border-color: transparent; background: transparent; color: var(--muted); font-size: 12px; white-space: nowrap; cursor: pointer; }
+.pr-review-more { min-height: 36px; border: 0; }
+.pr-review-more:hover { color: var(--accent); }
+@media (max-width: 760px) { .task-card-actions .pr-review-earlier { min-height: 40px; } }
 
 /* One review's page (PullRequestReview.tsx). */
 .prr { --prr-ok: var(--ok); --prr-warn: #e7a35a; --prr-live: #7aa2ff; --prr-bad: #e88878; display: grid; gap: 16px; min-width: 0; }
