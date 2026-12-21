@@ -130,6 +130,10 @@ type ReviewFinding struct {
 	Suggestion string `json:"suggestion,omitempty"`
 	// Commented means it was posted on its line.
 	Commented bool `json:"commented,omitempty"`
+	// CommentID is that comment on the git host, and Resolved means it was
+	// marked as done.
+	CommentID string `json:"commentId,omitempty"`
+	Resolved  bool   `json:"resolved,omitempty"`
 }
 
 type ReviewSkip struct {
@@ -153,9 +157,9 @@ type reviewConfig struct {
 	OnPush    bool  `yaml:"on_push"`
 	// FixBy is author (the agent that made the pull request, with the
 	// implementer as its stand-in) or implementer.
-	FixBy       string          `yaml:"fix_by"`
+	FixBy string `yaml:"fix_by"`
 	// note tells about a setting Anvil doesn't know, for the review's page.
-	note string
+	note        string
 	Drafts      bool            `yaml:"drafts"`
 	Reviewer    reviewAgentSpec `yaml:"reviewer"`
 	Implementer reviewAgentSpec `yaml:"implementer"`
@@ -689,7 +693,7 @@ func parseReviewFile(raw string) (reviewFile, error) {
 		if f.ID == "" {
 			f.ID = fmt.Sprintf("finding-%d", i+1)
 		}
-		f.Commented = false // ours to say, not the agent's
+		f.Commented, f.CommentID, f.Resolved = false, "", false // ours to say, not the agent's
 		// Kept in full for whoever fixes it; the comment shortens them.
 		f.Issue = oneLine(f.Issue, 4000)
 		f.Suggestion = oneLine(f.Suggestion, 4000)
@@ -740,6 +744,7 @@ func (s *Server) runReviewLoop(loop *ReviewLoop, cfg reviewConfig) {
 		s.postReviewComment(context.Background(), loop)
 		// Before a fix moves the lines.
 		s.postLineComments(context.Background(), loop)
+		s.resolveLineComments(context.Background(), loop)
 
 		toFix := []ReviewFinding{}
 		for _, finding := range review.Findings {

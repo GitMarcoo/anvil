@@ -44,13 +44,111 @@ func (s *Server) postLineComments(ctx context.Context, loop *ReviewLoop) {
 		s.logger.Warn("review line comments", "loop_id", loop.ID, "error", err)
 		return
 	}
-	for _, i := range placed {
-		round.Findings[findings[i]].Commented = true
+	for _, comment := range placed {
+		finding := &round.Findings[findings[comment.Index]]
+		finding.Commented, finding.CommentID = true, comment.ID
 	}
 	s.saveReviewLoop(loop)
 }
 
-// postedLineComments are the findings already commented on in the loop's pull
+// resolveLineComments resolves the comments, of this and earlier reviews of
+// the pull request, whose findings are no longer open after the last round:
+// whoever fixed them, a reviewer didn't find them again, or accepted why they
+// stay.
+func (s *Server) resolveLineComments(ctx context.Context, loop *ReviewLoop) {
+	open := map[string]bool{}
+	for _, finding := range loop.openFindings() {
+		open[lineCommentKey(finding)] = true
+	}
+	m := s.reviews()
+	m.mu.Lock()
+	loops := []*ReviewLoop{}
+	for _, other := range m.loops {
+		if other.RepoID == loop.RepoID && other.PullRequest == loop.PullRequest && other.ID != loop.ID {
+			loops = append(loops, cloneReviewLoop(other))
+		}
+	}
+	m.mu.Unlock()
+	slices.SortFunc(loops, func(a, b *ReviewLoop) int { return a.CreatedAt.Compare(b.CreatedAt) })
+	loops = append(loops, loop)
+
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	var host forge.Host
+	var repo forge.Repository
+	for _, other := range loops {
+		changed := false
+		for r := range other.Rounds {
+			for f := range other.Rounds[r].Findings {
+				finding := &other.Rounds[r].Findings[f]
+				if finding.CommentID == "" || finding.Resolved || open[lineCommentKey(*finding)] {
+					continue
+				}
+				if host == nil {
+					var err error
+					if host, repo, err = s.gitHost(ctx, loop.OwnerID, "", loop.Repo); err != nil {
+						s.logger.Warn("resolve review comments", "loop_id", loop.ID, "error", err)
+						return
+					}
+				}
+				body := resolvedCommentBody(*finding, findingOutcome(loops, *finding))
+				if err := host.ResolveLineComment(ctx, repo, loop.PullRequest, finding.CommentID, body); err != nil {
+					// Tried again after the next round.
+					s.logger.Warn("resolve review comment", "loop_id", loop.ID, "finding", finding.ID, "error", err)
+					continue
+				}
+				finding.Resolved, changed = true, true
+			}
+		}
+		if changed {
+			s.saveResolved(other)
+		}
+	}
+}
+
+// saveResolved saves a review without making it look newer.
+func (s *Server) saveResolved(loop *ReviewLoop) {
+	m := s.reviews()
+	m.mu.Lock()
+	if stored := m.loops[loop.ID]; stored != nil {
+		// A person may have followed up on it meanwhile.
+		loop.FollowUp, loop.Closed = stored.FollowUp, stored.Closed
+	}
+	saved := cloneReviewLoop(loop)
+	m.loops[loop.ID] = saved
+	m.mu.Unlock()
+	s.storeReviewLoop(cloneReviewLoop(loop))
+}
+
+// findingOutcome is what became of a finding, from the last round that says.
+func findingOutcome(loops []*ReviewLoop, finding ReviewFinding) string {
+	outcome := "No longer found in the latest version"
+	for _, loop := range loops {
+		for _, round := range loop.Rounds {
+			if !slices.ContainsFunc(round.Findings, func(f ReviewFinding) bool { return lineCommentKey(f) == lineCommentKey(finding) }) {
+				continue
+			}
+			if slices.Contains(round.Fixed, finding.ID) {
+				if outcome = "Fixed"; round.FixCommit != "" {
+					outcome += " in " + shortSHA(round.FixCommit)
+				}
+			}
+			for _, skip := range round.Skipped {
+				if skip.ID == finding.ID {
+					outcome = "Left as is: " + oneLine(skip.Reason, 600)
+				}
+			}
+		}
+	}
+	return outcome
+}
+
+// resolvedCommentBody replaces a comment where it can't be resolved.
+func resolvedCommentBody(finding ReviewFinding, outcome string) string {
+	return "✅ " + outcome + "\n\n<details><summary>What the reviewer found</summary>\n\n" + lineCommentBody(finding) + "\n\n</details>"
+}
+
+// postedLineComments are the findings with an open comment in the loop's pull
 // request, by lineCommentKey.
 func (s *Server) postedLineComments(loop *ReviewLoop) map[string]bool {
 	m := s.reviews()
@@ -63,7 +161,7 @@ func (s *Server) postedLineComments(loop *ReviewLoop) map[string]bool {
 		}
 		for _, round := range other.Rounds {
 			for _, finding := range round.Findings {
-				if finding.Commented {
+				if finding.Commented && !finding.Resolved {
 					posted[lineCommentKey(finding)] = true
 				}
 			}

@@ -40,9 +40,12 @@ type Host interface {
 	AddComment(ctx context.Context, repo Repository, number int64, pullRequest bool, body string) (Comment, error)
 	EditComment(ctx context.Context, repo Repository, number int64, pullRequest bool, id int64, body string) error
 	// AddLineComments comments on lines of a pull request's new version, as
-	// of commit. It returns the indexes of the comments that were placed: a
-	// host may refuse a line the pull request doesn't touch.
-	AddLineComments(ctx context.Context, repo Repository, number int64, commit, summary string, comments []LineComment) ([]int, error)
+	// of commit. It returns the comments that were placed: a host may
+	// refuse a line the pull request doesn't touch.
+	AddLineComments(ctx context.Context, repo Repository, number int64, commit, summary string, comments []LineComment) ([]PlacedComment, error)
+	// ResolveLineComment resolves a comment by its PlacedComment.ID. Forgejo's
+	// API can't, so there the comment's text becomes body instead.
+	ResolveLineComment(ctx context.Context, repo Repository, number int64, id, body string) error
 	Issues(ctx context.Context, repo Repository, state string) ([]Issue, error)
 	Issue(ctx context.Context, repo Repository, number int64) (Issue, error)
 	Merge(ctx context.Context, repo Repository, number int64, method string) error
@@ -60,17 +63,25 @@ type LineComment struct {
 	Body string
 }
 
+// PlacedComment is a posted LineComment, by its index in the request. ID is
+// what ResolveLineComment takes, empty when the host didn't tell.
+type PlacedComment struct {
+	Index int
+	ID    string
+}
+
 // placeEach posts comments one by one, for hosts that refuse a whole batch
 // over one line. It fails only when none was placed.
-func placeEach(comments []LineComment, post func(LineComment) error) ([]int, error) {
-	placed := []int{}
+func placeEach(comments []LineComment, post func(LineComment) (string, error)) ([]PlacedComment, error) {
+	placed := []PlacedComment{}
 	var failed error
 	for i, comment := range comments {
-		if err := post(comment); err != nil {
+		id, err := post(comment)
+		if err != nil {
 			failed = err
 			continue
 		}
-		placed = append(placed, i)
+		placed = append(placed, PlacedComment{Index: i, ID: id})
 	}
 	if len(placed) > 0 {
 		return placed, nil

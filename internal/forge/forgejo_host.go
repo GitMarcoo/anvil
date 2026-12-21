@@ -182,7 +182,7 @@ func (h *forgejoHost) EditComment(ctx context.Context, repo Repository, _ int64,
 }
 
 // AddLineComments posts one review holding all comments.
-func (h *forgejoHost) AddLineComments(ctx context.Context, repo Repository, number int64, commit, summary string, comments []LineComment) ([]int, error) {
+func (h *forgejoHost) AddLineComments(ctx context.Context, repo Repository, number int64, commit, summary string, comments []LineComment) ([]PlacedComment, error) {
 	type lineComment struct {
 		Path string `json:"path"`
 		Line int    `json:"new_position"`
@@ -194,15 +194,41 @@ func (h *forgejoHost) AddLineComments(ctx context.Context, repo Repository, numb
 		Body     string        `json:"body"`
 		Comments []lineComment `json:"comments"`
 	}{Event: "COMMENT", CommitID: commit, Body: summary}
-	placed := []int{}
+	placed := []PlacedComment{}
 	for i, comment := range comments {
 		review.Comments = append(review.Comments, lineComment(comment))
-		placed = append(placed, i)
+		placed = append(placed, PlacedComment{Index: i})
 	}
-	if err := h.client.API(ctx, http.MethodPost, h.repoPath(repo, fmt.Sprintf("/pulls/%d/reviews", number)), review, nil); err != nil {
+	var created struct {
+		ID int64 `json:"id"`
+	}
+	if err := h.client.API(ctx, http.MethodPost, h.repoPath(repo, fmt.Sprintf("/pulls/%d/reviews", number)), review, &created); err != nil {
 		return nil, err
 	}
+	// The answer doesn't have the comments' ids. Without them they are posted
+	// all the same, but can't be updated later.
+	var posted []struct {
+		ID   int64  `json:"id"`
+		Path string `json:"path"`
+		Body string `json:"body"`
+	}
+	_ = h.client.API(ctx, http.MethodGet, h.repoPath(repo, fmt.Sprintf("/pulls/%d/reviews/%d/comments", number, created.ID)), nil, &posted)
+	for i := range placed {
+		for _, comment := range posted {
+			if comment.Path == comments[i].Path && strings.TrimSpace(comment.Body) == strings.TrimSpace(comments[i].Body) {
+				placed[i].ID = strconv.FormatInt(comment.ID, 10)
+			}
+		}
+	}
 	return placed, nil
+}
+
+func (h *forgejoHost) ResolveLineComment(ctx context.Context, repo Repository, number int64, id, body string) error {
+	comment, err := strconv.ParseInt(id, 10, 64)
+	if err != nil {
+		return fmt.Errorf("comment id %q: %w", id, err)
+	}
+	return h.EditComment(ctx, repo, number, true, comment, body)
 }
 
 type giteaIssue struct {
