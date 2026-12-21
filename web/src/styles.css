@@ -237,6 +237,9 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
 .claude-chat .oc-permission-actions { flex-wrap: wrap; }
 .claude-working { display: flex; align-items: center; gap: 8px; margin-left: 36px; }
 .claude-mode-button { font-size: 13px; }
+.claude-earlier { align-self: center; margin: 4px auto 10px; padding: 5px 12px; border: 1px solid rgba(255, 255, 255, .14); border-radius: 999px; background: transparent; color: #a7aab1; font-size: 12px; cursor: pointer; }
+.claude-earlier:hover:not(:disabled) { color: #e8e9ec; border-color: rgba(237, 178, 127, .4); }
+.claude-earlier:disabled { cursor: progress; opacity: .7; }
 .claude-question-options { display: grid; gap: 6px; margin: 10px 0; }
 .claude-question-options button { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid rgba(237, 178, 127, .22); border-radius: 6px; background: rgba(237, 178, 127, .06); color: #e8e9ec; text-align: left; cursor: pointer; }
 .claude-question-options button:hover:not(:disabled) { border-color: rgba(237, 178, 127, .5); background: rgba(237, 178, 127, .12); }

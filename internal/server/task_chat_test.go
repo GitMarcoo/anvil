@@ -35,7 +35,7 @@ func TestTaskChatReadsTheRunsSandboxThenTheKeptCopy(t *testing.T) {
 			t.Fatalf("args = %q", args)
 		}
 		script = args[len(args)-1]
-		return []byte("ANVIL-TRANSCRIPT 999 0 /sandbox/.claude/projects/-work/a.jsonl\n" + testTranscript), nil
+		return []byte("ANVIL-TRANSCRIPT 999 0 999 /sandbox/.claude/projects/-work/a.jsonl\n" + testTranscript), nil
 	}
 
 	code, live := readTaskChat(t, s, "")

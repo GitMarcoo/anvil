@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -136,7 +137,7 @@ func TestAgentChatReadsTheTranscriptFromWhereItLeftOff(t *testing.T) {
 			return []byte("Do you want to proceed?\n❯ 1. Yes\n  2. No\n"), nil
 		}
 		// Half a line at the end is left for the next read.
-		return []byte("ANVIL-TRANSCRIPT 900 100 " + file + "\n" + line + `{"type":"user"`), nil
+		return []byte("ANVIL-TRANSCRIPT 900 100 900 " + file + "\n" + line + `{"type":"user"`), nil
 	}
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/sessions/work/agent/chat?file="+file+"&offset=100", nil))
@@ -156,7 +157,7 @@ func TestAgentChatReadsTheTranscriptFromWhereItLeftOff(t *testing.T) {
 	if got.State != "waiting" || got.WaitingFor != "permission" || len(got.Options) != 2 || got.Options[1].Label != "No" {
 		t.Fatalf("prompt = %+v", got)
 	}
-	if !strings.Contains(scripts[0], "f='"+file+"'") || !strings.Contains(scripts[0], "-le \"$size\" ]; then off=100") {
+	if !strings.Contains(scripts[0], "f='"+file+"'") || !strings.Contains(scripts[0], "-le \"$size\" ]; then off=100; fi") {
 		t.Fatalf("script = %s", scripts[0])
 	}
 }
@@ -164,7 +165,7 @@ func TestAgentChatReadsTheTranscriptFromWhereItLeftOff(t *testing.T) {
 func TestAgentChatResetsWhenTheConversationChanges(t *testing.T) {
 	s, _ := chatTestServer(t)
 	s.codexCommand = func(context.Context, ...string) ([]byte, error) {
-		return []byte("ANVIL-TRANSCRIPT 10 0 /sandbox/.claude/projects/-work/new.jsonl\n"), nil
+		return []byte("ANVIL-TRANSCRIPT 10 0 10 /sandbox/.claude/projects/-work/new.jsonl\n"), nil
 	}
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/sessions/work/agent/chat?file=/sandbox/.claude/projects/-work/old.jsonl&offset=500", nil))
@@ -327,5 +328,65 @@ func TestRecentScreenWithoutTmux(t *testing.T) {
 	}
 	if !strings.HasSuffix(screen, "progress 100%") {
 		t.Fatalf("screen %q", screen)
+	}
+}
+
+// TestChatReadsTheEndFirstAndEarlierPartsOnRequest runs the read script on a
+// long conversation: the first read gives its end, reads with before give the
+// rest back to the start, and every message comes once, in order.
+func TestChatReadsTheEndFirstAndEarlierPartsOnRequest(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "projects", "-work", "long.jsonl")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var transcript strings.Builder
+	const count = 3000
+	for i := 0; i < count; i++ {
+		// Lines of different lengths, some long, so reads start mid-line.
+		fmt.Fprintf(&transcript, `{"type":"user","uuid":"m%d","message":{"role":"user","content":"message %d %s"}}`+"\n", i, i, strings.Repeat("x", (i*37)%900))
+	}
+	if err := os.WriteFile(path, []byte(transcript.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	read := func(file string, offset, before int64) chatResponse {
+		t.Helper()
+		output, err := exec.Command("sh", "-c", transcriptReadScript(path, "/work", file, offset, chatTailLimit, before)).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return transcriptReadResponse(output, file, offset, before, "/work")
+	}
+	first := read("", 0, 0)
+	if !first.Reset || first.More || first.Start == 0 || first.Offset != int64(transcript.Len()) {
+		t.Fatalf("first read: reset %v more %v start %d offset %d of %d", first.Reset, first.More, first.Start, first.Offset, transcript.Len())
+	}
+	if last := first.Items[len(first.Items)-1].Text; !strings.HasPrefix(last, fmt.Sprintf("message %d ", count-1)) {
+		t.Fatalf("first read ends with %q", last)
+	}
+	items := first.Items
+	start := first.Start
+	for reads := 0; start > 0; reads++ {
+		if reads > 10 {
+			t.Fatal("never reached the start")
+		}
+		earlier := read(first.File, first.Offset, start)
+		if earlier.Start >= start || earlier.Reset {
+			t.Fatalf("earlier read went from %d to %d", start, earlier.Start)
+		}
+		items = append(earlier.Items, items...)
+		start = earlier.Start
+	}
+	if len(items) != count {
+		t.Fatalf("%d messages, want %d", len(items), count)
+	}
+	for i, item := range items {
+		if fields := strings.Fields(item.Text); len(fields) < 2 || fields[1] != fmt.Sprint(i) {
+			t.Fatalf("message %d is %q", i, item.Text)
+		}
+	}
+	// Reading on from the end finds nothing new, and does not reset.
+	if again := read(first.File, first.Offset, 0); again.Reset || len(again.Items) != 0 {
+		t.Fatalf("reading on: %+v", again)
 	}
 }
