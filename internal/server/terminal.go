@@ -425,12 +425,14 @@ func claudeStartCommandWithPrompt(instructionsPath, prompt, remoteName string) s
 // the sandbox is removed, as it is when the workspace sleeps; the next start
 // then found no conversation to continue and began a new one. The folder for
 // this directory becomes a link to keep, after anything already in it has been
-// copied there. When that fails, Claude Code keeps it in the sandbox as before.
+// copied there; a file keep already has is only replaced by a newer one (or,
+// where cp can't compare, never). When that fails, Claude Code keeps it in the
+// sandbox as before.
 func claudeKeepConversations(keep string) string {
 	return `anvil_claude_keep=` + terminalShellQuote(keep) + `"/$(basename "$anvil_claude_projects")"; ` +
 		`if mkdir -p "$anvil_claude_keep" "$(dirname "$anvil_claude_projects")" 2>/dev/null; then ` +
 		`if [ -d "$anvil_claude_projects" ] && [ ! -L "$anvil_claude_projects" ]; then ` +
-		`cp -a "$anvil_claude_projects"/. "$anvil_claude_keep"/ 2>/dev/null && rm -rf "$anvil_claude_projects"; fi; ` +
+		`{ cp -au "$anvil_claude_projects"/. "$anvil_claude_keep"/ 2>/dev/null || cp -an "$anvil_claude_projects"/. "$anvil_claude_keep"/ 2>/dev/null; } && rm -rf "$anvil_claude_projects"; fi; ` +
 		`if [ ! -e "$anvil_claude_projects" ] || [ -L "$anvil_claude_projects" ]; then ln -sfn "$anvil_claude_keep" "$anvil_claude_projects" 2>/dev/null; fi; fi; `
 }
 

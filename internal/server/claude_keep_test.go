@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestClaudeConversationsOutliveTheSandbox runs the start script's first part
@@ -72,5 +73,27 @@ func TestClaudeConversationsOutliveTheSandbox(t *testing.T) {
 	// Starting again in the same sandbox keeps the link.
 	if got := start(filepath.Join(root, "sandbox-2")); got != "continue" {
 		t.Fatalf("second start: %s", got)
+	}
+
+	// A sandbox holding an older copy of a kept conversation doesn't replace it.
+	stale := filepath.Join(root, "sandbox-3", ".claude", "projects", name)
+	if err := os.MkdirAll(stale, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stale, "new.jsonl"), []byte("old\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(keep, name, "new.jsonl"), []byte("{}\nnewer\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(stale, "new.jsonl"), past, past); err != nil {
+		t.Fatal(err)
+	}
+	if got := start(filepath.Join(root, "sandbox-3")); got != "continue" {
+		t.Fatalf("stale sandbox: %s", got)
+	}
+	if data, _ := os.ReadFile(filepath.Join(keep, name, "new.jsonl")); string(data) != "{}\nnewer\n" {
+		t.Fatalf("the kept conversation was replaced by %q", data)
 	}
 }
