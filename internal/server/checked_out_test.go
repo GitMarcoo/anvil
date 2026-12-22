@@ -78,3 +78,51 @@ func TestReviewGoesToTheSessionOnTheBranch(t *testing.T) {
 		t.Fatalf("Main's branch = %+v", got)
 	}
 }
+
+// A branch that can't be read, or a review without one, matches nothing.
+func TestUnknownBranchesNeverMatch(t *testing.T) {
+	s := New(nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	workspace := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(workspace, ".git"), 0o755)
+	_ = os.WriteFile(filepath.Join(workspace, ".git", "HEAD"), []byte("4f5344a0\n"), 0o644)
+	detached := worktreeOn(t, workspace, "detached", "x", "")
+	_ = os.WriteFile(filepath.Join(workspace, ".git", "worktrees", "detached", "HEAD"), []byte("4f5344a0\n"), 0o644)
+	s.sessions["w"] = &Session{ID: "w", Status: "running", Mode: "terminal", Agent: "claude", RepositoryURL: "https://git.example.test/o/r.git", WorkspacePath: workspace, CreatedAt: time.Now(),
+		Threads: []Thread{{ID: "detached", Path: detached}}}
+	if got := s.reviewAgentFor(&ReviewLoop{Repo: "https://git.example.test/o/r.git"}); got != nil {
+		t.Fatalf("a review without a branch went to %+v", got)
+	}
+	if got := threadOnBranch(s.sessions["w"], ""); got != "" {
+		t.Fatalf("thread on no branch = %q", got)
+	}
+}
+
+// When Main and a session have the branch, the session gets the review.
+func TestTheSessionGoesBeforeMain(t *testing.T) {
+	s := New(nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	workspace := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(workspace, ".git"), 0o755)
+	_ = os.WriteFile(filepath.Join(workspace, ".git", "HEAD"), []byte("ref: refs/heads/feature\n"), 0o644)
+	s.sessions["w"] = &Session{ID: "w", Status: "running", Mode: "terminal", Agent: "claude", RepositoryURL: "https://git.example.test/o/r.git", WorkspacePath: workspace, PublishBranch: "feature", CreatedAt: time.Now(),
+		Threads: []Thread{{ID: "t1", Branch: "other", Path: worktreeOn(t, workspace, "t1", "feature", "")}}}
+	if got := s.reviewAgentFor(&ReviewLoop{Repo: "https://git.example.test/o/r.git", HeadBranch: "feature"}); got == nil || got.Thread != "t1" {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+// A session keeps the pull requests it opened before, so a review of an
+// older one still finds it.
+func TestRecordPullRequest(t *testing.T) {
+	s := New(nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	session := &Session{ID: "w", Status: "running", Mode: "terminal", Agent: "claude", RepositoryURL: "https://git.example.test/o/r.git", CreatedAt: time.Now(), Threads: []Thread{{ID: "t1", Branch: "gone"}, {ID: "t2"}}}
+	recordPullRequest(session, "t1", "https://git.example.test/o/r/pulls/1")
+	recordPullRequest(session, "t1", "https://git.example.test/o/r/pulls/2")
+	recordPullRequest(session, "", "https://git.example.test/o/r/pulls/3")
+	if t1 := session.Threads[0]; t1.PullRequestURL != "https://git.example.test/o/r/pulls/2" || len(t1.PullRequestURLs) != 1 || session.Threads[1].PullRequestURL != "" || session.PullRequestURL != "https://git.example.test/o/r/pulls/3" {
+		t.Fatalf("session = %+v", session)
+	}
+	s.sessions["w"] = session
+	if got := s.reviewAgentFor(&ReviewLoop{Repo: session.RepositoryURL, PullRequestURL: "https://git.example.test/o/r/pulls/1", HeadBranch: "elsewhere"}); got == nil || got.Thread != "t1" {
+		t.Fatalf("a review of the older pull request went to %+v", got)
+	}
+}

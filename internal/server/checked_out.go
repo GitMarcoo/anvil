@@ -2,6 +2,7 @@ package server
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"anvil/internal/safefs"
@@ -47,6 +48,28 @@ func checkedOutBranch(workspace, dir string) string {
 		return ""
 	}
 	return branch
+}
+
+// onBranch reports whether branch, read or recorded, is the wanted one; an
+// unknown ("") branch is never a match.
+func onBranch(branch, wanted string) bool {
+	return wanted != "" && branch == wanted
+}
+
+// recordPullRequest records a pull request opened from a workspace: on the
+// workspace, and on its session thread (by id) when one opened it.
+func recordPullRequest(session *Session, thread, url string) {
+	session.addPullRequest(url)
+	for i := range session.Threads {
+		current := &session.Threads[i]
+		if current.ID != thread || url == "" || current.PullRequestURL == url {
+			continue
+		}
+		if current.PullRequestURL != "" && !slices.Contains(current.PullRequestURLs, current.PullRequestURL) {
+			current.PullRequestURLs = append(slices.Clone(current.PullRequestURLs), current.PullRequestURL)
+		}
+		current.PullRequestURL = url
+	}
 }
 
 // threadOnBranch is the session of a workspace that works on branch: the one
