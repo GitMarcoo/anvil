@@ -296,8 +296,9 @@ func TestBrain2SkipsWhatTheCollectorLeavesOut(t *testing.T) {
 	f.idle(t, time.Now().Add(-time.Hour+time.Second))
 	f.s.brain2Tick(context.Background(), time.Now())
 	f.settle(t, 2)
-	if len(f.brain2.requests()) != 0 || f.last() == nil || !strings.Contains(f.last().Error, "not a Brain2 envelope") {
-		t.Fatalf("last = %+v", f.last())
+	f.lastWhen(t, func(last *Brain2Delivery) bool { return strings.Contains(last.Error, "not a Brain2 envelope") })
+	if len(f.brain2.requests()) != 0 {
+		t.Fatal("output that isn't an envelope was sent")
 	}
 }
 
@@ -476,5 +477,98 @@ func TestBrain2Settings(t *testing.T) {
 	f.s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/brain2", strings.NewReader(`{"token":"`+brain2TestToken+`"}`)))
 	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("without a master key = %d", w.Code)
+	}
+}
+
+func TestBrain2KeepsNothingForStoppedWorkspaces(t *testing.T) {
+	f := newBrain2Fixture(t, false)
+	f.idle(t, time.Now().Add(-time.Hour))
+	f.s.brain2Tick(context.Background(), time.Now())
+	f.brain2.waitFor(t, 1)
+	f.s.updateSession("w1", func(session *Session) { session.Status = "stopped" })
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		f.s.brain2Tick(context.Background(), time.Now())
+		b := f.s.brain2()
+		b.mu.Lock()
+		left := len(b.handled) + len(b.agents)
+		b.mu.Unlock()
+		if left == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d entries kept for a stopped workspace", left)
+		}
+	}
+}
+
+func TestBrain2SendsAgainToANewAddress(t *testing.T) {
+	f := newBrain2Fixture(t, false)
+	f.s.brain2BeforeStop(context.Background(), f.session)
+	f.brain2.waitFor(t, 1)
+	f.lastWhen(t, func(last *Brain2Delivery) bool { return last.Status == "archived" })
+	// The same session to the same Brain2 isn't sent again, to a new one it is.
+	f.s.brain2BeforeStop(context.Background(), f.session)
+	if time.Sleep(100 * time.Millisecond); len(f.brain2.requests()) != 1 {
+		t.Fatal("an unchanged session was sent again")
+	}
+	f.configure(t, `{"url":"`+f.brain2.server.URL+`/ingest/"}`)
+	if len(f.brain2.requests()) != 1 {
+		t.Fatal("saving the same address should change nothing")
+	}
+	f.configure(t, `{"token":"`+brain2TestToken+`2"}`)
+	f.s.brain2BeforeStop(context.Background(), f.session)
+	f.brain2.waitFor(t, 2)
+}
+
+func TestBrain2RemovesALeftoverTaskEnvelope(t *testing.T) {
+	repo := t.TempDir()
+	path := filepath.Join(repo, ".git", "anvil-brain2.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ReportTaskBrain2(context.Background(), repo)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("a transcript copy was left in .git")
+	}
+}
+
+// A secret cut in half by the length limits is still removed.
+func TestBrain2CollectorScrubsBeforeCutting(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("no python3")
+	}
+	workspace := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(workspace, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeBrain2Collector(workspace); err != nil {
+		t.Fatal(err)
+	}
+	key := "sk-ant-api03-" + strings.Repeat("Ab1", 20)
+	command := strings.Repeat("x", 290) + " " + key
+	result := strings.Repeat("y", 1990) + " " + key
+	lines := []map[string]any{
+		{"type": "user", "uuid": "u1", "sessionId": "s1", "cwd": "/w", "timestamp": "2026-12-22T10:00:00Z", "message": map[string]any{"role": "user", "content": "Run it"}},
+		{"type": "assistant", "uuid": "a1", "sessionId": "s1", "timestamp": "2026-12-22T10:00:01Z", "message": map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "tool_use", "id": "t1", "name": "Bash", "input": map[string]any{"command": command}}}}},
+		{"type": "user", "uuid": "u2", "sessionId": "s1", "timestamp": "2026-12-22T10:00:02Z", "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": "t1", "content": result}}}},
+	}
+	var transcript bytes.Buffer
+	for _, line := range lines {
+		data, _ := json.Marshal(line)
+		transcript.Write(append(data, '\n'))
+	}
+	path := filepath.Join(t.TempDir(), "s1.jsonl")
+	if err := os.WriteFile(path, transcript.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	output, err := exec.Command("python3", filepath.Join(workspace, ".git", "anvil-terminal", brain2Collector), "--source", "anvil", "--print", path).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(output, []byte("sk-ant-a")) || !bytes.Contains(output, []byte(`"anthropic-key": 2`)) {
+		t.Fatalf("output = %s", output)
 	}
 }

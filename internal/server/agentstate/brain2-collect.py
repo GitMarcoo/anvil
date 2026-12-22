@@ -70,13 +70,15 @@ def project_key(folder):
     return folder[len(home):] if folder.startswith(home) else folder.lstrip("-")
 
 
-def summarize_input(name, data):
+def summarize_input(name, data, counts=None):
+    # Scrubbed before it is cut short, so a secret cut in half is still found.
+    # (Anvil's copy; the Brain2 repository scrubs after cutting.)
     if not isinstance(data, dict):
-        return str(data)[:SUMMARY_CHARS]
+        return scrub(str(data), counts)[:SUMMARY_CHARS]
     for field in ("command", "file_path", "notebook_path", "path", "pattern", "url", "query"):
         if isinstance(data.get(field), str):
-            return data[field][:SUMMARY_CHARS]
-    return json.dumps(data, ensure_ascii=False)[:SUMMARY_CHARS]
+            return scrub(data[field], counts)[:SUMMARY_CHARS]
+    return scrub(json.dumps(data, ensure_ascii=False), counts)[:SUMMARY_CHARS]
 
 
 def result_text(content):
@@ -87,7 +89,7 @@ def result_text(content):
     return ""
 
 
-def convert(record, tool_names):
+def convert(record, tool_names, counts=None):
     """One transcript record as a list of envelope content blocks."""
     content = record.get("message", {}).get("content")
     if isinstance(content, str):
@@ -104,10 +106,10 @@ def convert(record, tool_names):
             blocks.append({
                 "type": "tool_call",
                 "name": block.get("name"),
-                "input_summary": summarize_input(block.get("name"), block.get("input")),
+                "input_summary": summarize_input(block.get("name"), block.get("input"), counts),
             })
         elif kind == "tool_result":
-            text = REMINDER.sub("", result_text(block.get("content"))).strip()
+            text = scrub(REMINDER.sub("", result_text(block.get("content"))).strip(), counts)
             blocks.append({
                 "type": "tool_result",
                 "name": tool_names.get(block.get("tool_use_id")),
@@ -130,6 +132,7 @@ def envelope(path, project, private):
             except ValueError:
                 continue
     title, meta, models, messages, unknown, tool_names = None, {}, set(), [], 0, {}
+    counts = {}
     for record in records:
         kind = record.get("type")
         if kind == "ai-title":
@@ -145,7 +148,7 @@ def envelope(path, project, private):
         model = record.get("message", {}).get("model")
         if model and not model.startswith("<"):
             models.add(model)
-        blocks = convert(record, tool_names)
+        blocks = convert(record, tool_names, counts)
         if blocks and record.get("uuid"):
             messages.append({
                 "id": record["uuid"],
@@ -163,7 +166,6 @@ def envelope(path, project, private):
     )
     if "#no-brain2" in first:
         return None
-    counts = {}
     item = {
         "schema": "brain2.ingest/v1",
         "kind": "coding_session",

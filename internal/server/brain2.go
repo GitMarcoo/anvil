@@ -393,6 +393,7 @@ func (b *brain2State) agentLock(key string) *sync.Mutex {
 // once per idle stretch.
 func (s *Server) brain2Tick(ctx context.Context, now time.Time) {
 	b := s.brain2()
+	s.brain2Forget()
 	for _, session := range s.SessionsSnapshot() {
 		if session.Status != "running" || session.Sandbox == nil || session.WorkspacePath == "" || s.brain2Target(session.OwnerID, session.RepositoryURL) == nil {
 			continue
@@ -411,6 +412,32 @@ func (s *Server) brain2Tick(ctx context.Context, now time.Time) {
 				continue
 			}
 			go s.brain2Send(ctx, session, agent.kind)
+		}
+	}
+}
+
+// brain2Forget drops what is kept per agent for workspaces that are gone or
+// no longer running.
+func (s *Server) brain2Forget() {
+	running := map[string]bool{}
+	for _, session := range s.SessionsSnapshot() {
+		if session.Status == "running" {
+			running[session.ID] = true
+		}
+	}
+	b := s.brain2()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for key := range b.handled {
+		if !running[strings.SplitN(key, "/", 2)[0]] {
+			delete(b.handled, key)
+		}
+	}
+	for key, lock := range b.agents {
+		// One being used stays; it goes at a later tick.
+		if !running[strings.SplitN(key, "/", 2)[0]] && lock.TryLock() {
+			delete(b.agents, key)
+			lock.Unlock()
 		}
 	}
 }
@@ -510,14 +537,16 @@ func PrepareTaskBrain2(ctx context.Context, repositoryPath string) {
 
 // ReportTaskBrain2 hands over the envelope the run left in .git.
 func ReportTaskBrain2(ctx context.Context, repositoryPath string) {
-	brain2, ok := ctx.Value(taskBrain2Key{}).(*taskBrain2)
-	if !ok || !brain2.wanted {
-		return
-	}
 	path := filepath.Join(repositoryPath, ".git", "anvil-brain2.json")
-	data, err := safefs.ReadGitFile(path, brain2EnvelopeLimit+1)
+	brain2, wanted := ctx.Value(taskBrain2Key{}).(*taskBrain2)
+	var data []byte
+	var err error
+	if wanted && brain2.wanted {
+		data, err = safefs.ReadGitFile(path, brain2EnvelopeLimit+1)
+	}
+	// Not left behind, also when it isn't wanted.
 	_ = safefs.RemoveAll(repositoryPath, path)
-	if err == nil && len(data) > 0 {
+	if wanted && brain2.wanted && err == nil && len(data) > 0 {
 		brain2.deliver(data)
 	}
 }
@@ -617,6 +646,15 @@ func (s *Server) updateBrain2(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.brain2Record(owner, func(settings *Brain2Settings) {
+		if (req.URL != nil && url != settings.URL) || req.Token != nil {
+			// Another Brain2 has none of the sessions yet.
+			b := s.brain2()
+			for key := range b.sent {
+				if strings.HasPrefix(key, owner+"\x00") {
+					delete(b.sent, key)
+				}
+			}
+		}
 		if req.URL != nil {
 			settings.URL = url
 		}
