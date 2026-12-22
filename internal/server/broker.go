@@ -626,7 +626,16 @@ func (s *Server) newBrokerMCPServer(sessionID, userID string) *mcp.Server {
 			if err != nil && created.URL == "" {
 				return fail(err)
 			}
-			s.updateSession(sessionID, func(current *Session) { current.addPullRequest(created.URL) })
+			// Sessions share the workspace's tools; the one on the branch opened it.
+			thread := threadOnBranch(repo.session, in.Branch)
+			s.updateSession(sessionID, func(current *Session) {
+				current.addPullRequest(created.URL)
+				for i := range current.Threads {
+					if current.Threads[i].ID == thread {
+						current.Threads[i].PullRequestURL = created.URL
+					}
+				}
+			})
 			s.audit(ctx, AuditEvent{UserID: userID, SessionID: sessionID, ConnectionID: repo.connection.ID, Action: "mr.create", Detail: created.URL})
 			return ok(map[string]any{"number": created.Index, "url": created.URL, "base": base, "head": in.Branch})
 		})
