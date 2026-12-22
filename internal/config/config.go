@@ -107,6 +107,9 @@ type RunConfig struct {
 	// ReviewOutput makes the run return the review the agent wrote to
 	// .git/ANVIL_REVIEW.json.
 	ReviewOutput bool
+	// ReturnOutput makes the run return what the agent wrote to
+	// .git/ANVIL_OUTPUT.
+	ReturnOutput bool
 }
 
 func LoadRunConfig(flags RunFlags) (RunConfig, error) {

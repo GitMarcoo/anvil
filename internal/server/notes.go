@@ -298,15 +298,19 @@ func (s *Server) trimNotes(owner string) {
 			mine = append(mine, note)
 		}
 	}
-	state.mu.Unlock()
-	if len(mine) < notesKeptLimit {
-		return
-	}
-	sort.Slice(mine, func(i, j int) bool { return mine[i].CreatedAt.Before(mine[j].CreatedAt) })
-	for _, note := range mine[:len(mine)-notesKeptLimit+1] {
-		if note.Status == "done" {
-			s.removeNote(note.ID)
+	// Picked under the lock: a status can change as soon as it's released.
+	drop := []string{}
+	if len(mine) >= notesKeptLimit {
+		sort.Slice(mine, func(i, j int) bool { return mine[i].CreatedAt.Before(mine[j].CreatedAt) })
+		for _, note := range mine[:len(mine)-notesKeptLimit+1] {
+			if note.Status == "done" {
+				drop = append(drop, note.ID)
+			}
 		}
+	}
+	state.mu.Unlock()
+	for _, id := range drop {
+		s.removeNote(id, "done")
 	}
 }
 
@@ -390,28 +394,35 @@ func (s *Server) deleteNote(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "note not found")
 		return
 	}
-	if note.Status == "sending" {
+	if !s.removeNote(note.ID, "") {
 		writeError(w, http.StatusConflict, errNoteSending.Error())
 		return
 	}
-	s.removeNote(note.ID)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *Server) removeNote(id string) {
+// removeNote deletes a note and its screenshot, unless it is being sent or
+// (with only) its status is another. It reports whether it did.
+func (s *Server) removeNote(id string, only string) bool {
 	state := s.notesState()
 	state.mu.Lock()
+	note := state.notes[id]
+	if note == nil || note.Status == "sending" || (only != "" && note.Status != only) {
+		state.mu.Unlock()
+		return false
+	}
 	delete(state.notes, id)
 	store, path := state.store, state.screenshotPath(id)
-	state.mu.Unlock()
-	if path != "" {
-		_ = os.Remove(path)
-	}
 	if store != nil {
 		if err := store.DeleteNote(context.Background(), id); err != nil {
 			s.logger.Warn("delete note", "note_id", id, "error", err)
 		}
 	}
+	state.mu.Unlock()
+	if path != "" {
+		_ = os.Remove(path)
+	}
+	return true
 }
 
 func (s *Server) noteScreenshot(w http.ResponseWriter, r *http.Request) {

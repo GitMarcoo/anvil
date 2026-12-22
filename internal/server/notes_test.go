@@ -294,3 +294,30 @@ func TestNotesWhileSending(t *testing.T) {
 		t.Fatalf("edit after sending = %d", w.Code)
 	}
 }
+
+// Trimming never takes a note that is being sent, even one that was done.
+func TestNotesTrimmingLeavesNotesBeingSent(t *testing.T) {
+	s, _, _ := notesServer(t)
+	limit := notesKeptLimit
+	notesKeptLimit = 2
+	defer func() { notesKeptLimit = limit }()
+	w := call(t, s, http.MethodPost, "/notes", `{"comment":"old"}`)
+	var old Note
+	_ = json.Unmarshal(w.Body.Bytes(), &old)
+	call(t, s, http.MethodPatch, "/notes/"+old.ID, `{"status":"done"}`)
+	time.Sleep(2 * time.Millisecond)
+	if _, _, ok := s.claimNotes([]string{old.ID}); !ok {
+		t.Fatal("claim")
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 20 {
+			call(t, s, http.MethodPost, "/notes", `{"comment":"new"}`)
+		}
+	}()
+	<-done
+	if storedNote(s, old.ID).Status != "sending" {
+		t.Fatal("a note being sent was trimmed")
+	}
+}

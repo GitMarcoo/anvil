@@ -14,6 +14,12 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
   and Anvil keeps it with a screenshot, the element and the page's errors.
   Give notes to a Claude Code agent one at a time or as a batch from the new
   Notes page.
+- **Build your own automation on Anvil.** The API now has what a separate
+  program needs to run work on Anvil: one event stream for all your tasks and
+  workspaces, labels, a result file for tasks, tasks that work on an open pull
+  request, messages to a workspace's agent with a reply, and access tokens
+  limited to reading, tasks or workspaces. See `docs/automation.md`.
+
 - **Send sessions to Brain2.** Under Settings → Brain2, Anvil sends your
   workspaces' and tasks' Claude Code sessions to Brain2, which keeps them as
   notes in your vault. Secrets are removed in the sandbox, and the token stays

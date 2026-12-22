@@ -216,10 +216,15 @@ func (s *Server) setAutoStartHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
+	filter, err := labelFilterFrom(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	s.mu.RLock()
 	sessions := make([]*Session, 0, len(s.sessions))
 	for _, session := range s.sessions {
-		if session.Status != "deleted" && s.canSee(r, session.OwnerID) {
+		if session.Status != "deleted" && s.canSee(r, session.OwnerID) && filter.matches(session.Labels) {
 			copy := cloneSession(session)
 			s.decorateSleep(copy)
 			sessions = append(sessions, copy)
@@ -228,17 +233,22 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	s.mu.RUnlock()
 	for _, session := range sessions {
 		// The dashboard lists every workspace's state without asking each one.
-		activity := s.terminalActivity(terminalKey(session.ID, false))
-		session.AgentState, session.AgentWaitingFor, session.AgentStateReported = activity.State, activity.WaitingFor, activity.Reported
-		session.AgentWorkingSince, session.AgentOutputRate = activity.WorkingSince, activity.OutputRate
-		for i := range session.Threads {
-			s.decorateThread(session.ID, &session.Threads[i])
-		}
+		s.decorateAgents(session)
 		if session.Mode == "opencode-web" && session.Status == "running" && shouldRefreshOpenCodeTitle(session.Title) {
 			s.scheduleOpenCodeTitleRefresh(session)
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sessions": sessions})
+}
+
+// decorateAgents fills in what the workspace's agents are doing.
+func (s *Server) decorateAgents(session *Session) {
+	activity := s.terminalActivity(terminalKey(session.ID, false))
+	session.AgentState, session.AgentWaitingFor, session.AgentStateReported = activity.State, activity.WaitingFor, activity.Reported
+	session.AgentWorkingSince, session.AgentOutputRate = activity.WorkingSince, activity.OutputRate
+	for i := range session.Threads {
+		s.decorateThread(session.ID, &session.Threads[i])
+	}
 }
 
 func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
@@ -249,6 +259,10 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 	var req CreateSessionRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if err := validateLabels(req.Labels); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if !s.requireGitAccess(w, r, req.RepositoryURL) {
@@ -275,7 +289,7 @@ func (s *Server) newSession(owner string, req CreateSessionRequest, prepare func
 		autoStart = *req.AutoStart
 	}
 	// Leave the title empty until OpenCode has enough activity to generate a useful one.
-	session := &Session{ID: id, OwnerID: owner, Status: "creating", Mode: sessionMode(req.Mode), Agent: req.Agent, Model: req.Model, Template: strings.TrimSpace(req.Template), DebugEnabled: req.DebugEnabled, IsMain: req.IsMain, AutoStart: autoStart, RepositoryURL: req.RepositoryURL, CreatedAt: time.Now().UTC(), Sandbox: sandboxInfo(id, req.PublishPorts)}
+	session := &Session{ID: id, OwnerID: owner, Status: "creating", Mode: sessionMode(req.Mode), Agent: req.Agent, Model: req.Model, Template: strings.TrimSpace(req.Template), DebugEnabled: req.DebugEnabled, IsMain: req.IsMain, AutoStart: autoStart, RepositoryURL: req.RepositoryURL, Labels: req.Labels, CreatedAt: time.Now().UTC(), Sandbox: sandboxInfo(id, req.PublishPorts)}
 	if prepare != nil {
 		prepare(session)
 	}
@@ -293,6 +307,7 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	populateSessionUsage(r.Context(), []*Session{session})
+	s.decorateAgents(session)
 	s.decorateSleep(session)
 	writeJSON(w, http.StatusOK, session)
 }
@@ -483,6 +498,7 @@ func (s *Server) setSession(session *Session) {
 	s.unmarkOtherMainSessionsLocked(session)
 	s.sessions[session.ID] = session
 	s.saveSessionLocked(session)
+	s.events.publish(sessionEvent("session.created", session))
 }
 
 func (s *Server) unmarkOtherMainSessionsLocked(session *Session) {
@@ -523,7 +539,9 @@ func (s *Server) updateSession(id string, fn func(*Session)) {
 	defer s.mu.Unlock()
 	if session := s.sessions[id]; session != nil {
 		before := sandboxRuntimeKey(session)
+		status, pullRequest := session.Status, session.PullRequestURL
 		fn(session)
+		s.publishSessionChange(status, pullRequest, session)
 		s.unmarkOtherMainSessionsLocked(session)
 		// Port lookups cost an sbx call, so only drop them when the sandbox changed.
 		if sandboxRuntimeKey(session) != before {

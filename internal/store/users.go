@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"anvil/internal/server"
@@ -56,7 +57,9 @@ func (s *SQLite) migrateAuth(ctx context.Context) error {
 			return fmt.Errorf("migrate accounts: %w", err)
 		}
 	}
-	return nil
+	// Tokens from before scopes keep full access, which is what none means.
+	_, err := s.addColumnIfMissing(ctx, "access_tokens", "scopes", "TEXT NOT NULL DEFAULT ''")
+	return err
 }
 
 func notFound(err error) error {
@@ -211,8 +214,8 @@ func (s *SQLite) DeleteUserAuthSessions(ctx context.Context, userID string) erro
 }
 
 func (s *SQLite) CreateAccessToken(ctx context.Context, token *server.AccessToken, tokenHash string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO access_tokens (id, token_hash, user_id, name, last4, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		token.ID, tokenHash, token.UserID, token.Name, token.Last4, formatTime(token.CreatedAt), formatTime(token.ExpiresAt))
+	_, err := s.db.ExecContext(ctx, `INSERT INTO access_tokens (id, token_hash, user_id, name, last4, created_at, expires_at, scopes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		token.ID, tokenHash, token.UserID, token.Name, token.Last4, formatTime(token.CreatedAt), formatTime(token.ExpiresAt), strings.Join(token.Scopes, " "))
 	if err != nil {
 		return fmt.Errorf("create access token: %w", err)
 	}
@@ -221,8 +224,8 @@ func (s *SQLite) CreateAccessToken(ctx context.Context, token *server.AccessToke
 
 func scanToken(row rowScanner, extra ...any) (*server.AccessToken, error) {
 	var token server.AccessToken
-	var createdAt, expiresAt, lastUsedAt string
-	dest := append([]any{&token.ID, &token.UserID, &token.Name, &token.Last4, &createdAt, &expiresAt, &lastUsedAt}, extra...)
+	var createdAt, expiresAt, lastUsedAt, scopes string
+	dest := append([]any{&token.ID, &token.UserID, &token.Name, &token.Last4, &createdAt, &expiresAt, &lastUsedAt, &scopes}, extra...)
 	if err := row.Scan(dest...); err != nil {
 		return nil, notFound(err)
 	}
@@ -236,10 +239,11 @@ func scanToken(row rowScanner, extra ...any) (*server.AccessToken, error) {
 	if token.LastUsedAt, err = optionalTime(lastUsedAt); err != nil {
 		return nil, err
 	}
+	token.Scopes = strings.Fields(scopes)
 	return &token, nil
 }
 
-const tokenColumns = `id, user_id, name, last4, created_at, expires_at, last_used_at`
+const tokenColumns = `id, user_id, name, last4, created_at, expires_at, last_used_at, scopes`
 
 func (s *SQLite) AccessTokenUser(ctx context.Context, tokenHash string) (*server.User, *server.AccessToken, error) {
 	token, err := scanToken(s.db.QueryRowContext(ctx, `SELECT `+tokenColumns+` FROM access_tokens WHERE token_hash = ?`, tokenHash))
