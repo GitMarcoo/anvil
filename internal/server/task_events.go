@@ -32,6 +32,7 @@ func (s *Server) appendTaskEventLocked(id string, eventType string, status strin
 		event.Error = eventErr.Error()
 	}
 	s.taskEventLog[id] = append(s.taskEventLog[id], event)
+	s.events.publish(Event{Type: eventType, Labels: task.Labels, Task: &event, owner: task.OwnerID})
 	watchers := make([]chan TaskEvent, 0, len(s.taskWatchers[id]))
 	for watcher := range s.taskWatchers[id] {
 		watchers = append(watchers, watcher)

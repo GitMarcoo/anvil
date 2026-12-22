@@ -13,9 +13,15 @@ import (
 )
 
 func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
+	filter, err := labelFilterFrom(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	tasks := []*Task{}
 	for _, task := range s.tasksSnapshot() {
-		if s.canSee(r, task.OwnerID) {
+		if s.canSee(r, task.OwnerID) && filter.matches(task.Labels) {
+			task.Output = ""
 			tasks = append(tasks, task)
 		}
 	}
@@ -41,6 +47,9 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 
 // taskRunConfig validates a task request and resolves it into a run configuration.
 func taskRunConfig(req CreateTaskRequest) (config.RunConfig, error) {
+	if err := validateLabels(req.Labels); err != nil {
+		return config.RunConfig{}, err
+	}
 	timeout, err := parseDuration(req.Timeout)
 	if err != nil {
 		return config.RunConfig{}, err
@@ -76,6 +85,7 @@ func taskRunConfig(req CreateTaskRequest) (config.RunConfig, error) {
 	cfg.ExistingPullRequestURL = strings.TrimSpace(req.PullRequestURL)
 	cfg.AllowPushBranch = req.allowPushBranch
 	cfg.ReviewOutput = req.reviewOutput
+	cfg.ReturnOutput = req.ReturnOutput
 	return cfg, nil
 }
 
@@ -87,6 +97,11 @@ func (s *Server) submitTask(req CreateTaskRequest, scheduleID string) (*Task, in
 
 // submitTaskFor is submitTask for a given owner; schedules run as theirs.
 func (s *Server) submitTaskFor(req CreateTaskRequest, scheduleID string, ownerID string) (*Task, int, error) {
+	if req.PullRequest != 0 {
+		if status, err := s.onPullRequest(context.Background(), &req, ownerID); err != nil {
+			return nil, status, err
+		}
+	}
 	cfg, err := taskRunConfig(req)
 	if err != nil {
 		return nil, http.StatusBadRequest, err
@@ -119,6 +134,7 @@ func (s *Server) submitTaskFor(req CreateTaskRequest, scheduleID string, ownerID
 		ScheduleID:        scheduleID,
 		ReviewStep:        req.reviewStep,
 		ReviewPullRequest: req.reviewPullRequest,
+		Labels:            req.Labels,
 	}}
 	if cfg.KeepSandbox {
 		task.Sandbox = sandboxInfo(id, cfg.PublishPorts)
@@ -144,6 +160,9 @@ type TaskResult struct {
 	// Review is what the agent wrote to .git/ANVIL_REVIEW.json, for runs
 	// with ReviewOutput.
 	Review string
+	// Output is what the agent wrote to .git/ANVIL_OUTPUT, for runs with
+	// ReturnOutput.
+	Output string
 }
 
 type taskResultKey struct{}
@@ -212,6 +231,7 @@ func (s *Server) runTask(ctx context.Context, id string, cfg config.RunConfig) {
 			t.PullRequestURL = result.PullRequestURL
 			t.ChangedFiles = result.ChangedFiles
 			t.Review = result.Review
+			t.Output = result.Output
 		})
 	})
 	ctx = context.WithValue(ctx, taskTranscriptKey{}, func(data []byte) { s.saveTaskTranscript(id, data) })
