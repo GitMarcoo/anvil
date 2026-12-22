@@ -115,6 +115,16 @@ func readAgentReview(repositoryPath string) string {
 	return string(data)
 }
 
+// readAgentOutput returns what a task's agent wrote to .git/ANVIL_OUTPUT, for
+// whoever created the task.
+func readAgentOutput(repositoryPath string) string {
+	data, err := safefs.ReadFile(repositoryPath, filepath.Join(".git", "ANVIL_OUTPUT"), 256*1024)
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
 // agentTranscriptLimit bounds the Claude Code conversation kept for a run.
 const agentTranscriptLimit = 32 << 20
 

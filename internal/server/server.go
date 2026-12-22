@@ -58,6 +58,8 @@ type Server struct {
 	brain2Once             sync.Once
 	brain2State            *brain2State
 	reviewPoll             time.Duration
+	events                 eventHub
+	agentMessageLog        agentMessageLog
 	workspaceTemplateStore WorkspaceTemplateStore
 	secrets                SecretManager
 	auth                   *authState
@@ -153,6 +155,11 @@ type TaskDetails struct {
 	// ExternalID), on pull request ReviewPullRequest.
 	ReviewStep        string `json:"reviewStep,omitempty"`
 	ReviewPullRequest int64  `json:"reviewPullRequest,omitempty"`
+	// Labels are the creator's own; see validateLabels.
+	Labels map[string]string `json:"labels,omitempty"`
+	// Output is what the agent wrote to .git/ANVIL_OUTPUT, for tasks created
+	// with returnOutput. Lists leave it out.
+	Output string `json:"output,omitempty"`
 	// FollowUpOf is the earlier task whose open pull request this run continued.
 	FollowUpOf string `json:"followUpOf,omitempty"`
 }
@@ -204,6 +211,8 @@ type Session struct {
 	Usage           *Usage    `json:"usage,omitempty"`
 	CreatedAt       time.Time `json:"createdAt"`
 	EndedAt         time.Time `json:"endedAt,omitempty"`
+	// Labels are the creator's own; see validateLabels.
+	Labels map[string]string `json:"labels,omitempty"`
 	// SleepReason is "idle" when Anvil stopped the sandbox because nothing used it.
 	SleepReason string `json:"sleepReason,omitempty"`
 	// Threads are the workspace's extra sessions, each on its own worktree.
@@ -283,6 +292,8 @@ type CreateSessionRequest struct {
 	// first message (Claude Code and Codex).
 	StartAgent  bool   `json:"startAgent,omitempty"`
 	Instruction string `json:"instruction,omitempty"`
+	// Labels are kept with the session, for its creator to find it by.
+	Labels map[string]string `json:"labels,omitempty"`
 }
 
 type CreateTaskRequest struct {
@@ -312,7 +323,13 @@ type CreateTaskRequest struct {
 	// Set by schedule follow-ups: continue this branch and update its pull request.
 	ContinueBranch string `json:"continueBranch,omitempty"`
 	PullRequestURL string `json:"pullRequestUrl,omitempty"`
-	// Set only by review loops, never from a request body.
+	// PullRequest is the number of an open pull request to work on: the task
+	// starts from its branch and, with createPR, pushes to it.
+	PullRequest int64 `json:"pullRequest,omitempty"`
+	// ReturnOutput keeps what the agent writes to .git/ANVIL_OUTPUT.
+	ReturnOutput bool              `json:"returnOutput,omitempty"`
+	Labels       map[string]string `json:"labels,omitempty"`
+	// Set by Anvil itself, never from a request body.
 	allowPushBranch   string
 	reviewOutput      bool
 	reviewStep        string

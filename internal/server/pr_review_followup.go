@@ -352,9 +352,8 @@ func (s *Server) reviewAgentFor(loop *ReviewLoop) *reviewAgent {
 // followUpPoll is how often a waking workspace and agent are looked at.
 var followUpPoll = time.Second
 
-// wakeAndSend wakes a workspace and starts its agent when needed, and sends
-// message once the agent takes one.
-func (s *Server) wakeAndSend(ctx context.Context, sessionID, threadID, message string) error {
+// wakeSession starts a sleeping workspace and waits until it runs.
+func (s *Server) wakeSession(ctx context.Context, sessionID string) error {
 	session := s.sessionSnapshot(sessionID)
 	if session == nil {
 		return errAgentSessionNotFound
@@ -369,7 +368,7 @@ func (s *Server) wakeAndSend(ctx context.Context, sessionID, threadID, message s
 			return errAgentSessionNotFound
 		}
 		if session.Status == "running" {
-			break
+			return nil
 		}
 		if session.Status != "creating" && session.Status != "restoring" {
 			return errors.New("the workspace could not start: " + strings.TrimSpace(session.Error))
@@ -377,6 +376,14 @@ func (s *Server) wakeAndSend(ctx context.Context, sessionID, threadID, message s
 		if err := waitFor(ctx, followUpPoll); err != nil {
 			return errors.New("the workspace took too long to start")
 		}
+	}
+}
+
+// wakeAndSend wakes a workspace and starts its agent when needed, and sends
+// message once the agent takes one.
+func (s *Server) wakeAndSend(ctx context.Context, sessionID, threadID, message string) error {
+	if err := s.wakeSession(ctx, sessionID); err != nil {
+		return err
 	}
 	target, _, problem := s.chatTargetIn(sessionID, threadID)
 	if target == nil {

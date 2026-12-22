@@ -106,6 +106,10 @@ func executeRun(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) 
 	if cfg.ReviewOutput {
 		review = readAgentReview(repositoryPath)
 	}
+	output := ""
+	if cfg.ReturnOutput {
+		output = readAgentOutput(repositoryPath)
+	}
 	if cfg.AllowPushBranch != "" && cfg.AllowPushBranch == workingBranch {
 		ctx = gitpkg.WithAllowedPush(ctx, workingBranch)
 	}
@@ -130,7 +134,7 @@ func executeRun(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) 
 		fmt.Fprintf(os.Stderr, "Coding agent exited with an error after changing the repository; continuing with validation and publish: %v\n", agentErr)
 	}
 	result, err := handleRepositoryChanges(ctx, cfg, gitClient, repositoryPath, t, changeSummary, readAgentSummary(repositoryPath), sandbox.Name(taskID), &cleanupWorkspace, cfg.ExistingPullRequestURL)
-	server.ReportTaskResult(ctx, server.TaskResult{Status: result.Status, Branch: result.Branch, Commit: result.Commit, PullRequestURL: result.PullRequestURL, ChangedFiles: result.ChangedFiles, Review: review})
+	server.ReportTaskResult(ctx, server.TaskResult{Status: result.Status, Branch: result.Branch, Commit: result.Commit, PullRequestURL: result.PullRequestURL, ChangedFiles: result.ChangedFiles, Review: review, Output: output})
 	if err != nil {
 		return err
 	}

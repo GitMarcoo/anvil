@@ -20,7 +20,7 @@ func (s *Server) appSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "an access token is required")
 		return
 	}
-	user, viaCookie, err := s.identify(r)
+	user, _, viaCookie, err := s.identify(r)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "check sign-in")
 		return
