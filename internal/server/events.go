@@ -58,8 +58,10 @@ type eventHub struct {
 	log     []Event
 	changed chan struct{}
 
-	readers     int
-	stopWatch   chan struct{}
+	readers   int
+	stopWatch chan struct{}
+	// watchDone closes when the last started watcher has returned.
+	watchDone   chan struct{}
 	agentStates map[string]agentActivity
 }
 
@@ -123,23 +125,32 @@ func (h *eventHub) next(after int64) (events []Event, last int64, missed bool, m
 func (h *eventHub) addReader(seed func(), watch func(stop <-chan struct{})) (remove func()) {
 	h.mu.Lock()
 	h.readers++
-	var stop chan struct{}
+	var stop, done, previous chan struct{}
 	if h.readers == 1 {
-		stop = make(chan struct{})
-		h.stopWatch = stop
+		stop, done, previous = make(chan struct{}), make(chan struct{}), h.watchDone
+		h.stopWatch, h.watchDone = stop, done
 	}
 	h.mu.Unlock()
 	if stop != nil {
+		// The last reader's watcher may still be in a pass; once it has
+		// returned, the states it kept are stale and start again from now.
+		if previous != nil {
+			<-previous
+		}
+		h.mu.Lock()
+		h.agentStates = map[string]agentActivity{}
+		h.mu.Unlock()
 		seed()
-		go watch(stop)
+		go func() {
+			defer close(done)
+			watch(stop)
+		}()
 	}
 	return func() {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		if h.readers--; h.readers == 0 {
 			close(h.stopWatch)
-			// Unwatched, they go stale; the next first reader seeds again.
-			h.agentStates = map[string]agentActivity{}
 		}
 	}
 }

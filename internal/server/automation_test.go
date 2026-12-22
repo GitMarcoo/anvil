@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -451,14 +452,53 @@ func TestAgentEventsStartFromNow(t *testing.T) {
 	stop()
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		s.events.mu.Lock()
-		left, readers := len(s.events.agentStates), s.events.readers
+		readers := s.events.readers
 		s.events.mu.Unlock()
-		if left == 0 && readers == 0 {
+		if readers == 0 {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("%d agent states kept with %d readers", left, readers)
+			t.Fatalf("%d readers left", readers)
 		}
+	}
+	// Nobody watched the agent meanwhile: a new first reader starts from
+	// what it is now, not from what the last one saw.
+	setState("idle")
+	next, stop = eventReader(t, s, "", "", nil)
+	defer stop()
+	next()
+	setState("waiting permission")
+	if event := next(); event.Type != "session.agent" || event.Session.AgentWaitingFor != "permission" {
+		t.Fatalf("after coming back = %+v", event)
+	}
+}
+
+// Readers that come and go at once never run two watchers.
+func TestEventReadersComingAndGoing(t *testing.T) {
+	hub := &eventHub{}
+	var mu sync.Mutex
+	running, most := 0, 0
+	watch := func(stop <-chan struct{}) {
+		mu.Lock()
+		running++
+		most = max(most, running)
+		mu.Unlock()
+		<-stop
+		time.Sleep(time.Millisecond)
+		mu.Lock()
+		running--
+		mu.Unlock()
+	}
+	for range 50 {
+		remove := hub.addReader(func() {}, watch)
+		remove()
+	}
+	hub.addReader(func() {}, watch)()
+	time.Sleep(20 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if most != 1 {
+		t.Fatalf("%d watchers ran at once", most)
 	}
 }
 
