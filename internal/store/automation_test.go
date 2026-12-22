@@ -42,7 +42,7 @@ func TestScopedTokenIsLimited(t *testing.T) {
 			limited++
 		}
 	}
-	if len(listed) != 2 || limited != 1 {
+	if len(listed) != 3 || limited != 1 { // smith (tasks), smith (full) and limited (read)
 		t.Fatalf("tokens = %v", listed)
 	}
 }
