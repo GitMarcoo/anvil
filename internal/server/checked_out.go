@@ -61,15 +61,23 @@ func onBranch(branch, wanted string) bool {
 func recordPullRequest(session *Session, thread, url string) {
 	session.addPullRequest(url)
 	for i := range session.Threads {
-		current := &session.Threads[i]
-		if current.ID != thread || url == "" || current.PullRequestURL == url {
-			continue
+		if session.Threads[i].ID == thread {
+			session.Threads[i].addPullRequest(url)
 		}
-		if current.PullRequestURL != "" && !slices.Contains(current.PullRequestURLs, current.PullRequestURL) {
-			current.PullRequestURLs = append(slices.Clone(current.PullRequestURLs), current.PullRequestURL)
-		}
-		current.PullRequestURL = url
 	}
+}
+
+// addPullRequest makes url the thread's latest pull request and keeps the
+// one before it.
+func (thread *Thread) addPullRequest(url string) {
+	if url == "" || thread.PullRequestURL == url {
+		return
+	}
+	if thread.PullRequestURL != "" && !slices.Contains(thread.PullRequestURLs, thread.PullRequestURL) {
+		// A new slice: snapshots share the old one.
+		thread.PullRequestURLs = append(slices.Clone(thread.PullRequestURLs), thread.PullRequestURL)
+	}
+	thread.PullRequestURL = url
 }
 
 // threadOnBranch is the session of a workspace that works on branch: the one

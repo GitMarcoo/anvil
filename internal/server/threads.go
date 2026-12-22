@@ -340,8 +340,8 @@ func (s *Server) publishThread(w http.ResponseWriter, r *http.Request) {
 	}
 	s.updateSession(session.ID, func(current *Session) {
 		for i := range current.Threads {
-			if current.Threads[i].ID == thread.ID && result.PullRequestURL != "" {
-				current.Threads[i].PullRequestURL = result.PullRequestURL
+			if current.Threads[i].ID == thread.ID {
+				current.Threads[i].addPullRequest(result.PullRequestURL)
 			}
 		}
 	})

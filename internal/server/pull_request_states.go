@@ -61,7 +61,7 @@ func (s *Server) listPullRequestStates(w http.ResponseWriter, r *http.Request) {
 		}
 		urls := []string{session.PullRequestURL}
 		for _, thread := range session.Threads {
-			urls = append(urls, thread.PullRequestURL)
+			urls = append(append(urls, thread.PullRequestURL), thread.PullRequestURLs...)
 		}
 		for _, raw := range urls {
 			if raw != "" {

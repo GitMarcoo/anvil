@@ -126,3 +126,13 @@ func TestRecordPullRequest(t *testing.T) {
 		t.Fatalf("a review of the older pull request went to %+v", got)
 	}
 }
+
+func TestThreadKeepsItsEarlierPullRequests(t *testing.T) {
+	thread := Thread{ID: "t1"}
+	for _, url := range []string{"a", "a", "", "b", "c"} {
+		thread.addPullRequest(url)
+	}
+	if thread.PullRequestURL != "c" || len(thread.PullRequestURLs) != 2 || thread.PullRequestURLs[0] != "a" || thread.PullRequestURLs[1] != "b" {
+		t.Fatalf("thread = %+v", thread)
+	}
+}
