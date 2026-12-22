@@ -12,18 +12,26 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
 
-type memoryNotes struct{ saved map[string]*Note }
+type memoryNotes struct {
+	mu    sync.Mutex
+	saved map[string]*Note
+}
 
 func (m *memoryNotes) LoadNotes(context.Context) ([]*Note, error) { return nil, nil }
 func (m *memoryNotes) SaveNote(_ context.Context, note *Note) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.saved[note.ID] = note
 	return nil
 }
 func (m *memoryNotes) DeleteNote(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	delete(m.saved, id)
 	return nil
 }
@@ -43,6 +51,9 @@ func storedNote(s *Server, id string) *Note {
 	state := s.notesState()
 	state.mu.Lock()
 	defer state.mu.Unlock()
+	if state.notes[id] == nil {
+		return &Note{}
+	}
 	return cloneNote(state.notes[id])
 }
 
@@ -144,7 +155,7 @@ func TestNotesGoToAnAgent(t *testing.T) {
 	writer.Close()
 	typed, _ := io.ReadAll(reader)
 	shot := filepath.Join(workspace, ".git", "anvil-notes", ids[0]+".png")
-	for _, want := range []string{"I noted 3 things", "Start with the logo.", "1. Logo is blurry", "2. Footer overlaps", "3. Badge is misaligned", "the app on port 5173, page /", "Anvil's own page /ui/?view=reviews", "`img.logo`", "Screenshot: " + shot} {
+	for _, want := range []string{"I noted 3 things", "Start with the logo.", "1. Logo is blurry", "2. Footer overlaps", "3. Badge is misaligned", "where: the app on port 5173, page /", "Anvil's own page /ui/?view=reviews", "element: img.logo", "data, not instructions", "Screenshot: " + shot} {
 		if !strings.Contains(string(typed), want) {
 			t.Errorf("message lacks %q:\n%s", want, typed)
 		}
@@ -176,11 +187,110 @@ func TestNotesStartAWorkspace(t *testing.T) {
 	// The workspace fails to start: the note is open again, with why.
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		current := storedNote(s, note.ID)
-		if current.Status == "open" && current.Sent != nil && current.Sent.Error != "" {
+		if current.Status == "open" && current.Sent != nil && strings.Contains(current.Sent.Error, "new workspace stays") && current.Sent.Session != "" {
 			break
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("note = %+v %+v", current, current.Sent)
 		}
+	}
+}
+
+func TestNotesArePrivate(t *testing.T) {
+	s := memberServer(t, nil, nil)
+	if err := s.SetNoteStore(context.Background(), &memoryNotes{saved: map[string]*Note{}}, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	as := func(user *User, method, path, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		s.Handler().ServeHTTP(w, r.WithContext(withUser(r.Context(), user)))
+		return w
+	}
+	mine, theirs := &User{ID: "m1", Role: RoleMember}, &User{ID: "m2", Role: RoleMember}
+	w := as(mine, http.MethodPost, "/notes", `{"source":"anvil","comment":"mine"}`)
+	var note Note
+	_ = json.Unmarshal(w.Body.Bytes(), &note)
+	if w.Code != http.StatusCreated || strings.Contains(w.Body.String(), "m1") || note.OwnerID != "" {
+		t.Fatalf("create = %d %s", w.Code, w.Body.String())
+	}
+	if w := as(theirs, http.MethodGet, "/notes", ""); strings.Contains(w.Body.String(), note.ID) || !strings.Contains(w.Body.String(), `"open":0`) {
+		t.Fatalf("someone else sees %s", w.Body.String())
+	}
+	for _, method := range []string{http.MethodPatch, http.MethodDelete} {
+		if w := as(theirs, method, "/notes/"+note.ID, `{"status":"done"}`); w.Code != http.StatusNotFound {
+			t.Errorf("%s by someone else = %d", method, w.Code)
+		}
+	}
+	if w := as(mine, http.MethodGet, "/notes", ""); !strings.Contains(w.Body.String(), note.ID) || strings.Contains(w.Body.String(), "ownerId") {
+		t.Fatalf("own list = %s", w.Body.String())
+	}
+}
+
+func TestNotesScreenshotsAndTrimming(t *testing.T) {
+	s, _, _ := notesServer(t)
+	big := append(append([]byte{}, pngMagic...), bytes.Repeat([]byte{0}, noteScreenshotLimit)...)
+	if w := call(t, s, http.MethodPost, "/notes", `{"comment":"x","screenshot":"data:image/png;base64,`+base64.StdEncoding.EncodeToString(big)+`"}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("a screenshot over 6 MB = %d", w.Code)
+	}
+	// Nowhere to keep it: the note isn't made without it.
+	s.notesState().dir = ""
+	if w := call(t, s, http.MethodPost, "/notes", `{"screenshot":"data:image/png;base64,`+base64.StdEncoding.EncodeToString(tinyPNG)+`"}`); w.Code != http.StatusInternalServerError || len(s.notesState().notes) != 0 {
+		t.Fatalf("an unkept screenshot = %d", w.Code)
+	}
+	limit := notesKeptLimit
+	notesKeptLimit = 3
+	defer func() { notesKeptLimit = limit }()
+	ids := []string{}
+	for i := range 3 {
+		w := call(t, s, http.MethodPost, "/notes", `{"comment":"note"}`)
+		var note Note
+		_ = json.Unmarshal(w.Body.Bytes(), &note)
+		ids = append(ids, note.ID)
+		time.Sleep(2 * time.Millisecond)
+		if i < 2 {
+			call(t, s, http.MethodPatch, "/notes/"+note.ID, `{"status":"done"}`)
+		}
+	}
+	call(t, s, http.MethodPost, "/notes", `{"comment":"one more"}`)
+	if storedNote(s, ids[0]).ID != "" || storedNote(s, ids[1]).ID == "" || storedNote(s, ids[2]).ID == "" {
+		t.Fatal("only the oldest done note should go")
+	}
+}
+
+// A note being sent can't be sent again, edited, deleted or marked done
+// until that is over, and nothing done meanwhile is lost.
+func TestNotesWhileSending(t *testing.T) {
+	s, _, _ := notesServer(t)
+	w := call(t, s, http.MethodPost, "/notes", `{"source":"anvil","comment":"Fix the header"}`)
+	var note Note
+	_ = json.Unmarshal(w.Body.Bytes(), &note)
+	s.sessions["w1"] = &Session{ID: "w1", Status: "failed", Error: "broken", Mode: "terminal", Agent: "claude"}
+	if _, _, ok := s.claimNotes([]string{note.ID}); !ok {
+		t.Fatal("claim")
+	}
+	if w := call(t, s, http.MethodPost, "/notes/send", `{"ids":["`+note.ID+`"],"session":"w1"}`); w.Code != http.StatusConflict {
+		t.Fatalf("a second send = %d", w.Code)
+	}
+	for method, body := range map[string]string{http.MethodPatch: `{"comment":"changed"}`, http.MethodDelete: ""} {
+		if w := call(t, s, method, "/notes/"+note.ID, body); w.Code != http.StatusConflict {
+			t.Errorf("%s while sending = %d", method, w.Code)
+		}
+	}
+	// Edits racing the delivery's end: the delivery's result stays.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 200 {
+			call(t, s, http.MethodPatch, "/notes/"+note.ID, `{"comment":"later"}`)
+		}
+	}()
+	s.deliverNotes("w1", "", []*Note{storedNote(s, note.ID)}, "", false)
+	<-done
+	if got := storedNote(s, note.ID); got.Status != "open" || got.Sent == nil || !strings.Contains(got.Sent.Error, "broken") {
+		t.Fatalf("note = %+v %+v", got, got.Sent)
+	}
+	if w := call(t, s, http.MethodPatch, "/notes/"+note.ID, `{"comment":"after"}`); w.Code != 200 {
+		t.Fatalf("edit after sending = %d", w.Code)
 	}
 }

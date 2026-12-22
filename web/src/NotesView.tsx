@@ -147,8 +147,8 @@ export function NotesView({ workspaces, repositories, repoName, pageVisible, onO
             {note.status === "open" && note.sent?.error && <small className="inline-error">Not given: {note.sent.error}</small>}
           </div>
           <div className="note-card-actions">
-            {note.status === "done" ? <button type="button" disabled={busy} onClick={() => void update(note.id, { status: "open" })}>Reopen</button>
-              : note.status !== "sending" && <button type="button" disabled={busy} onClick={() => void update(note.id, { status: "done" })}>Done</button>}
+            {(note.status === "done" || note.status === "sent") && <button type="button" disabled={busy} title="Back to the open notes, to give it to an agent again" onClick={() => void update(note.id, { status: "open" })}>Reopen</button>}
+            {(note.status === "open" || note.status === "sent") && <button type="button" disabled={busy} onClick={() => void update(note.id, { status: "done" })}>Done</button>}
             {note.status !== "sending" && <button type="button" className="danger" disabled={busy} aria-label="Delete note" onClick={() => void act(async () => { await request(`/notes/${encodeURIComponent(note.id)}`, { method: "DELETE" }); })}>Delete</button>}
           </div>
         </li>)}</ul>
