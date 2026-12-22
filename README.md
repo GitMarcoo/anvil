@@ -455,6 +455,16 @@ What a review leaves open is on its page under **Left for you**: tick the findin
 
 Pull requests from forks are reviewed once and not fixed, since Anvil cannot push to a fork. Pushes the loop makes itself never start another review. A review that was running when Anvil restarted is marked interrupted on the pull request. Over the API: `GET /pr-reviews`, `POST /pr-reviews` (`repoId`, `pullRequest`), `POST /pr-reviews/{id}/follow-up` (`action`: `send`, `fix` or `done`, with `findings`, `answers` and `remarks`), `GET /pr-reviews/needs-you`, and `GET`/`POST /pr-reviews/repos`, `DELETE /pr-reviews/repos/{id}`.
 
+## Brain2
+
+Anvil can send your Claude Code sessions to [Brain2](https://brain2.example.com), which keeps each one as a note in your Obsidian vault under `50 Sessions/<repository>/<date> <title> (<id>).md`. Turn it on under **Settings → Brain2** with the ingest address (`https://brain2.example.com/ingest`) and the token for the `anvil` source. It is per person: only your own workspaces and tasks are sent.
+
+A workspace's session is sent when its Claude Code agent has been idle for three minutes, so a quick follow-up doesn't send it twice, and when the workspace stops, sleeps or is deleted. A task's session is sent when the task ends. Continuing a session updates the same note.
+
+The token never enters a sandbox. Anvil puts `brain2-collect.py` and `scrub.py` (from the Brain2 repository, `collector`) in the workspace's `.git/anvil-terminal/`. In the sandbox, the collector turns the transcript into an envelope with secrets removed and writes it to `.git`, which Anvil's server shares. The server checks it (a JSON object of at most 25 MB) and sends it to `<address>/v1/items`. The sandbox needs `python3` 3.9 or newer and `git`.
+
+When Brain2 can't be reached, the session is sent at the next trigger; stopping a workspace never waits for Brain2. A session removed in Brain2 on purpose (it answers 409) is never sent again. Start a conversation with `#no-brain2` to keep it out, or leave a whole repository out under **Settings → Brain2**.
+
 ## API Keys and Claude Code
 
 **Settings** in the dashboard manages provider API keys (Anthropic, OpenAI, GitHub, Google, OpenRouter and the other providers Docker Sandboxes supports). Keys are stored with `sbx secret set` in the Docker Sandboxes secret store: the sandbox proxy adds them to agents' API requests, so a key never enters a sandbox, and Anvil never returns a stored value. Keys still set in `/etc/anvil/anvil.env` are shown as coming from the environment. The Forgejo token stays in `anvil.env` because Anvil itself uses it.

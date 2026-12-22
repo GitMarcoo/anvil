@@ -146,7 +146,7 @@ func (s *SQLite) migrate(ctx context.Context) error {
 	)`); err != nil {
 		return fmt.Errorf("migrate schedules: %w", err)
 	}
-	for _, table := range []string{"review_repos", "review_loops"} {
+	for _, table := range []string{"review_repos", "review_loops", "brain2_settings"} {
 		if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+table+` (
 			id TEXT PRIMARY KEY,
 			item_json TEXT NOT NULL,
@@ -526,6 +526,14 @@ func (s *SQLite) DeleteReviewRepo(ctx context.Context, id string) error {
 		return fmt.Errorf("delete review repository %s: %w", id, err)
 	}
 	return nil
+}
+
+func (s *SQLite) LoadBrain2Settings(ctx context.Context) ([]*server.Brain2Settings, error) {
+	return loadJSONRows[server.Brain2Settings](ctx, s, "brain2_settings")
+}
+
+func (s *SQLite) SaveBrain2Settings(ctx context.Context, settings *server.Brain2Settings) error {
+	return s.saveJSONRow(ctx, "brain2_settings", "owner:"+settings.OwnerID, settings.CreatedAt, settings)
 }
 
 func (s *SQLite) LoadReviewLoops(ctx context.Context) ([]*server.ReviewLoop, error) {
