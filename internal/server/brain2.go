@@ -87,7 +87,8 @@ type brain2State struct {
 	handled map[string]time.Time
 	// agents serializes work on one agent's transcript.
 	agents map[string]*sync.Mutex
-	// sent is the hash of what was last accepted, by owner and session.
+	// sent is the hash of what was last accepted, by owner, Brain2 (address
+	// and token) and session.
 	sent   map[string]string
 	client *http.Client
 }
@@ -276,7 +277,10 @@ func (s *Server) brain2Deliver(ctx context.Context, owner, repo string, data []b
 	title := oneLine(envelope.Metadata.Title, 120)
 	digest := sha256.Sum256(data)
 	hash := hex.EncodeToString(digest[:])
-	sentKey := owner + "\x00" + envelope.ExternalID
+	// Per Brain2: a send still on its way to an old address or token
+	// doesn't count for a new one.
+	tokenDigest := sha256.Sum256([]byte(target.token))
+	sentKey := owner + "\x00" + target.url + "\x00" + hex.EncodeToString(tokenDigest[:8]) + "\x00" + envelope.ExternalID
 	b := s.brain2()
 	b.mu.Lock()
 	settings := b.settings[owner]

@@ -572,3 +572,23 @@ func TestBrain2CollectorScrubsBeforeCutting(t *testing.T) {
 		t.Fatalf("output = %s", output)
 	}
 }
+
+// A send that finishes after the settings changed counts only for the
+// Brain2 it went to.
+func TestBrain2SentIsPerBrain2(t *testing.T) {
+	f := newBrain2Fixture(t, false)
+	f.s.brain2BeforeStop(context.Background(), f.session)
+	f.brain2.waitFor(t, 1)
+	f.lastWhen(t, func(last *Brain2Delivery) bool { return last.Status == "archived" })
+	// As if the change landed while that send was on its way: the hashes
+	// are not cleared.
+	sealed, err := f.s.connections.box.Seal(brain2TestToken+"-new", "brain2:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.s.brain2Record("", func(settings *Brain2Settings) { settings.Token = sealed })
+	f.s.brain2BeforeStop(context.Background(), f.session)
+	if got := f.brain2.waitFor(t, 2); got[1].Auth != "Bearer "+brain2TestToken+"-new" {
+		t.Fatalf("auth = %q", got[1].Auth)
+	}
+}
