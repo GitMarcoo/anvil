@@ -474,7 +474,12 @@ func (s *Server) createAccessToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "create token")
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"token": value, "accessToken": token})
+	response := map[string]any{"token": value, "accessToken": token}
+	if len(scopes) == 0 {
+		// Left out by choice or by mistake, so say what it means.
+		response["warning"] = fullAccessWarning
+	}
+	writeJSON(w, http.StatusCreated, response)
 }
 
 func (s *Server) deleteAccessToken(w http.ResponseWriter, r *http.Request) {

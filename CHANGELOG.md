@@ -10,6 +10,9 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
 
 ### Added
 
+- **Full-access tokens say so.** Creating an access token without scopes
+  shows a warning in Settings and returns one from `POST /me/tokens`.
+
 - **Build your own automation on Anvil.** The API now has what a separate
   program needs to run work on Anvil: one event stream for all your tasks and
   workspaces, labels, a result file for tasks, tasks that work on an open pull

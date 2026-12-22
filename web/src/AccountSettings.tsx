@@ -42,6 +42,7 @@ export function AccountPanel({ user, onSignOut }: { user: User; onSignOut: () =>
   const [newToken, setNewToken] = useState({ name: "", expiresInDays: 90, password: "", access: "" });
   const [creating, setCreating] = useState(false);
   const [createdToken, setCreatedToken] = useState("");
+  const [tokenWarning, setTokenWarning] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState(() => {
@@ -116,6 +117,7 @@ export function AccountPanel({ user, onSignOut }: { user: User; onSignOut: () =>
     {createdToken && <div className="token-reveal" role="status">
       <strong>Copy this token now. Anvil won’t show it again.</strong>
       <div className="settings-command"><code>{createdToken}</code><CopyButton text={createdToken} /></div>
+      {tokenWarning && <p className="settings-hint token-warning">{tokenWarning}</p>}
       <button type="button" className="system-text-button" onClick={() => setCreatedToken("")}>Done</button>
     </div>}
     <div className="settings-secrets">
@@ -128,9 +130,10 @@ export function AccountPanel({ user, onSignOut }: { user: User; onSignOut: () =>
         </div>
       </div>)}
     </div>
-    {creating ? <form className="account-row token-form" onSubmit={(event) => { event.preventDefault(); void run("token", async () => { const result = await authRequest<{ token: string }>("/me/tokens", { method: "POST", body: JSON.stringify({ name: newToken.name, expiresInDays: newToken.expiresInDays, password: newToken.password, scopes: newToken.access.split(" ").filter(Boolean) }) }); setCreatedToken(result.token); setCreating(false); setNewToken({ name: "", expiresInDays: 90, password: "", access: "" }); await loadTokens(); }); }}>
+    {creating ? <form className="account-row token-form" onSubmit={(event) => { event.preventDefault(); void run("token", async () => { const result = await authRequest<{ token: string; warning?: string }>("/me/tokens", { method: "POST", body: JSON.stringify({ name: newToken.name, expiresInDays: newToken.expiresInDays, password: newToken.password, scopes: newToken.access.split(" ").filter(Boolean) }) }); setCreatedToken(result.token); setTokenWarning(result.warning || ""); setCreating(false); setNewToken({ name: "", expiresInDays: 90, password: "", access: "" }); await loadTokens(); }); }}>
       <label className="account-field">Name<input value={newToken.name} maxLength={80} onChange={(event) => setNewToken({ ...newToken, name: event.target.value })} placeholder="Claude Code on my laptop" autoFocus /></label>
-      <label className="account-field">Access<select value={newToken.access} onChange={(event) => setNewToken({ ...newToken, access: event.target.value })}>{tokenAccess.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+      <label className="account-field">Access<select value={newToken.access} onChange={(event) => setNewToken({ ...newToken, access: event.target.value })}>{tokenAccess.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
+        {!newToken.access && <small className="token-warning">Full access, including your keys, settings and tokens. Pick less for a script.</small>}</label>
       <label className="account-field">Expires<select value={newToken.expiresInDays} onChange={(event) => setNewToken({ ...newToken, expiresInDays: Number(event.target.value) })}><option value={30}>In 30 days</option><option value={90}>In 90 days</option><option value={365}>In a year</option><option value={0}>Never</option></select></label>
       <label className="account-field">Your password<input type="password" value={newToken.password} onChange={(event) => setNewToken({ ...newToken, password: event.target.value })} autoComplete="current-password" /></label>
       <button type="button" disabled={busy !== ""} onClick={() => setCreating(false)}>Cancel</button>

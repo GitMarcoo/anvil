@@ -2091,3 +2091,4 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
 .brain2-leave-out code { flex: 1; min-width: 0; overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .brain2-leave-out button { min-height: 28px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: transparent; color: inherit; font-size: 12px; cursor: pointer; }
 .brain2-token > div:first-child { flex: 1; min-width: 0; }
+.token-warning { color: #f0b37e; }
