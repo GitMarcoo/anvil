@@ -10,6 +10,10 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
 
 ### Added
 
+- **Notes.** Point at something in a preview or in Anvil, say what you noticed,
+  and Anvil keeps it with a screenshot, the element and the page's errors.
+  Give notes to a Claude Code agent one at a time or as a batch from the new
+  Notes page.
 - **Send sessions to Brain2.** Under Settings → Brain2, Anvil sends your
   workspaces' and tasks' Claude Code sessions to Brain2, which keeps them as
   notes in your vault. Secrets are removed in the sandbox, and the token stays

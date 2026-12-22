@@ -146,7 +146,7 @@ func (s *SQLite) migrate(ctx context.Context) error {
 	)`); err != nil {
 		return fmt.Errorf("migrate schedules: %w", err)
 	}
-	for _, table := range []string{"review_repos", "review_loops", "brain2_settings"} {
+	for _, table := range []string{"review_repos", "review_loops", "brain2_settings", "notes"} {
 		if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+table+` (
 			id TEXT PRIMARY KEY,
 			item_json TEXT NOT NULL,
@@ -534,6 +534,21 @@ func (s *SQLite) LoadBrain2Settings(ctx context.Context) ([]*server.Brain2Settin
 
 func (s *SQLite) SaveBrain2Settings(ctx context.Context, settings *server.Brain2Settings) error {
 	return s.saveJSONRow(ctx, "brain2_settings", "owner:"+settings.OwnerID, settings.CreatedAt, settings)
+}
+
+func (s *SQLite) LoadNotes(ctx context.Context) ([]*server.Note, error) {
+	return loadJSONRows[server.Note](ctx, s, "notes")
+}
+
+func (s *SQLite) SaveNote(ctx context.Context, note *server.Note) error {
+	return s.saveJSONRow(ctx, "notes", note.ID, note.CreatedAt, note)
+}
+
+func (s *SQLite) DeleteNote(ctx context.Context, id string) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM notes WHERE id = ?`, id); err != nil {
+		return fmt.Errorf("delete note %s: %w", id, err)
+	}
+	return nil
 }
 
 func (s *SQLite) LoadReviewLoops(ctx context.Context) ([]*server.ReviewLoop, error) {

@@ -349,34 +349,41 @@ func (s *Server) reviewAgentFor(loop *ReviewLoop) *reviewAgent {
 	return found
 }
 
+// wakeSession starts a stopped workspace and waits until it runs.
+func (s *Server) wakeSession(ctx context.Context, sessionID string) (*Session, error) {
+	session := s.sessionSnapshot(sessionID)
+	if session == nil {
+		return nil, errAgentSessionNotFound
+	}
+	if session.Status == "stopped" || session.Status == "stale" {
+		if err := s.RestartSessionAndWait(ctx, sessionID); err != nil {
+			return nil, fmt.Errorf("wake the workspace: %w", err)
+		}
+	}
+	for {
+		if session = s.sessionSnapshot(sessionID); session == nil || session.Status == "deleted" {
+			return nil, errAgentSessionNotFound
+		}
+		if session.Status == "running" {
+			return session, nil
+		}
+		if session.Status != "creating" && session.Status != "restoring" {
+			return nil, errors.New("the workspace could not start: " + strings.TrimSpace(session.Error))
+		}
+		if err := waitFor(ctx, followUpPoll); err != nil {
+			return nil, errors.New("the workspace took too long to start")
+		}
+	}
+}
+
 // followUpPoll is how often a waking workspace and agent are looked at.
 var followUpPoll = time.Second
 
 // wakeAndSend wakes a workspace and starts its agent when needed, and sends
 // message once the agent takes one.
 func (s *Server) wakeAndSend(ctx context.Context, sessionID, threadID, message string) error {
-	session := s.sessionSnapshot(sessionID)
-	if session == nil {
-		return errAgentSessionNotFound
-	}
-	if session.Status == "stopped" || session.Status == "stale" {
-		if err := s.RestartSessionAndWait(ctx, sessionID); err != nil {
-			return fmt.Errorf("wake the workspace: %w", err)
-		}
-	}
-	for {
-		if session = s.sessionSnapshot(sessionID); session == nil || session.Status == "deleted" {
-			return errAgentSessionNotFound
-		}
-		if session.Status == "running" {
-			break
-		}
-		if session.Status != "creating" && session.Status != "restoring" {
-			return errors.New("the workspace could not start: " + strings.TrimSpace(session.Error))
-		}
-		if err := waitFor(ctx, followUpPoll); err != nil {
-			return errors.New("the workspace took too long to start")
-		}
+	if _, err := s.wakeSession(ctx, sessionID); err != nil {
+		return err
 	}
 	target, _, problem := s.chatTargetIn(sessionID, threadID)
 	if target == nil {

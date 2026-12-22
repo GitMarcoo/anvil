@@ -455,6 +455,12 @@ What a review leaves open is on its page under **Left for you**: tick the findin
 
 Pull requests from forks are reviewed once and not fixed, since Anvil cannot push to a fork. Pushes the loop makes itself never start another review. A review that was running when Anvil restarted is marked interrupted on the pull request. Over the API: `GET /pr-reviews`, `POST /pr-reviews` (`repoId`, `pullRequest`), `POST /pr-reviews/{id}/follow-up` (`action`: `send`, `fix` or `done`, with `findings`, `answers` and `remarks`), `GET /pr-reviews/needs-you`, and `GET`/`POST /pr-reviews/repos`, `DELETE /pr-reviews/repos/{id}`.
 
+## Notes
+
+Spotted something in a workspace's preview, or in Anvil itself? Press **✎ Note** above the preview, or **Note on this page** in the sidebar, and click what you mean (or drag a box around it, or take the whole page). Write what you noticed and save it. Each note keeps a screenshot of the area, the element's CSS path, text and HTML, the page and screen size, and the page's last console errors and failed requests. To collect those, Anvil's preview adds a small recorder script to the HTML pages it serves; your app itself is not changed.
+
+Notes wait on the **Notes** page. Pick one or several and give them to a Claude Code agent: the Main agent or a session of a workspace (Anvil wakes it when it sleeps), or a new workspace on a repository. The agent gets them in its chat, with the screenshots copied to `.git/anvil-notes/` in its workspace so it can open them. As with review follow-ups, Anvil doesn't type into an agent that waits for an answer from you. In a preview, **Save and give to** sends the note to the workspace's agent right away. The screenshot is drawn in the browser from the page's elements: web fonts and CSS background images may look different, and very large pages get no screenshot. On a phone the preview opens in its own tab, so notes on a preview are made on a computer.
+
 ## Brain2
 
 Anvil can send your Claude Code sessions to [Brain2](https://brain2.example.com), which keeps each one as a note in your Obsidian vault under `50 Sessions/<repository>/<date> <title> (<id>).md`. Turn it on under **Settings → Brain2** with the ingest address (`https://brain2.example.com/ingest`) and the token for the `anvil` source. It is per person: only your own workspaces and tasks are sent.

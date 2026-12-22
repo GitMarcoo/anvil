@@ -56,6 +56,8 @@ type Server struct {
 	reviewsOnce            sync.Once
 	reviewState            *reviewManager
 	brain2Once             sync.Once
+	notesOnce              sync.Once
+	notes                  *noteState
 	brain2State            *brain2State
 	reviewPoll             time.Duration
 	workspaceTemplateStore WorkspaceTemplateStore
