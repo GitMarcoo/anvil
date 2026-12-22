@@ -91,6 +91,10 @@ func newServeCommand() *cobra.Command {
 			if err := enableAccounts(cmd.Context(), srv, sessionStore, logger); err != nil {
 				return err
 			}
+			if err := srv.SetBrain2Store(cmd.Context(), sessionStore); err != nil {
+				return fmt.Errorf("load brain2 settings: %w", err)
+			}
+			srv.StartBrain2(cmd.Context())
 			srv.SetIntegrationRecords(sessionStore)
 			srv.AddIntegration(linear.New(srv.IntegrationHost(), logger))
 			srv.WarmSettings()

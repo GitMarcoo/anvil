@@ -126,7 +126,7 @@ func (p *terminalProcess) noteInput(data string) {
 // report and tells the start commands below where everything is.
 func writeAgentStateFiles(workspacePath, kind string) (string, error) {
 	dir := filepath.Join(workspacePath, ".git", "anvil-terminal")
-	for _, name := range []string{"state.sh", "transcript.sh", "codex.pl", "opencode.js"} {
+	for _, name := range []string{"state.sh", "transcript.sh", "codex.pl", "opencode.js", brain2Collector, "scrub.py"} {
 		data, err := agentStateFiles.ReadFile("agentstate/" + name)
 		if err != nil {
 			return "", err

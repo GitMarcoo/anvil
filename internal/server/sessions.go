@@ -339,6 +339,7 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "session not found")
 		return
 	}
+	running := session.Status == "running"
 	endedAt := time.Now().UTC()
 	s.updateSession(id, func(session *Session) {
 		if session.Status == "deleted" {
@@ -355,6 +356,9 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 	if s.remover != nil {
 		sessionCopy := *session
 		go func() {
+			if running {
+				s.brain2BeforeStop(context.Background(), &sessionCopy)
+			}
 			if err := s.remover(context.Background(), &sessionCopy, s.logger.With("session_id", id)); err != nil {
 				s.logger.Warn("delete session cleanup", "session_id", id, "error", err)
 			}

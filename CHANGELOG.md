@@ -10,6 +10,11 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
 
 ### Added
 
+- **Send sessions to Brain2.** Under Settings → Brain2, Anvil sends your
+  workspaces' and tasks' Claude Code sessions to Brain2, which keeps them as
+  notes in your vault. Secrets are removed in the sandbox, and the token stays
+  on the server. Repositories can be left out.
+
 - **Pull request reviews.** For a repository set up under Reviews, a reviewer agent reviews every new pull request. When it
   finds something to fix, an implementer agent fixes it on the pull request's
   branch and the reviewer looks again, for at most `max_rounds` rounds. Anvil

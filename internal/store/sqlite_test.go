@@ -196,3 +196,38 @@ func TestAutoStartMigrationEnablesExistingMainSandboxes(t *testing.T) {
 		t.Fatalf("auto-start after migration = %v", got)
 	}
 }
+
+func TestBrain2SettingsRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "anvil.db")
+	db, err := OpenSQLite(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, owner := range []string{"", "u1"} {
+		settings := &server.Brain2Settings{OwnerID: owner, URL: "https://brain2.example.test/ingest", Token: "v1:sealed", LeaveOut: []string{"https://git.example.test/o/app.git"}, Forgotten: []string{"sess-1"}, CreatedAt: time.Now().UTC()}
+		if err := db.SaveBrain2Settings(ctx, settings); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Saving again replaces the row.
+	if err := db.SaveBrain2Settings(ctx, &server.Brain2Settings{OwnerID: "u1", URL: "https://other.example.test", CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if db, err = OpenSQLite(path); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	loaded, err := db.LoadBrain2Settings(ctx)
+	if err != nil || len(loaded) != 2 {
+		t.Fatalf("loaded %d, %v", len(loaded), err)
+	}
+	byOwner := map[string]*server.Brain2Settings{}
+	for _, settings := range loaded {
+		byOwner[settings.OwnerID] = settings
+	}
+	if first := byOwner[""]; first == nil || first.Token != "v1:sealed" || first.Forgotten[0] != "sess-1" || byOwner["u1"].URL != "https://other.example.test" {
+		t.Fatalf("loaded = %+v %+v", byOwner[""], byOwner["u1"])
+	}
+}

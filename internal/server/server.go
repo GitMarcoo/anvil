@@ -55,6 +55,8 @@ type Server struct {
 	scheduleStore          ScheduleStore
 	reviewsOnce            sync.Once
 	reviewState            *reviewManager
+	brain2Once             sync.Once
+	brain2State            *brain2State
 	reviewPoll             time.Duration
 	workspaceTemplateStore WorkspaceTemplateStore
 	secrets                SecretManager
@@ -389,7 +391,17 @@ func (s *Server) SetSessionRestarter(restarter SessionRestarter) {
 }
 
 func (s *Server) SetSessionStopper(stopper SessionStopper) {
-	s.stopper = stopper
+	if stopper == nil {
+		s.stopper = nil
+		return
+	}
+	s.stopper = func(ctx context.Context, session *Session, logger *slog.Logger) error {
+		// Brain2 gets the workspace's sessions while the sandbox is there.
+		if session.Status == "running" {
+			s.brain2BeforeStop(ctx, session)
+		}
+		return stopper(ctx, session, logger)
+	}
 }
 
 func (s *Server) SetIDEAccessManager(manager IDEAccessManager) {

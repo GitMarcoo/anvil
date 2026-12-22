@@ -2084,3 +2084,10 @@ body.resizing-workspace { cursor: col-resize !important; user-select: none; }
   .pr-review-repos li { flex-wrap: wrap; }
   .pr-review-repo-copy { flex-basis: 100%; }
 }
+
+.brain2-token { margin-top: 10px; }
+.brain2-leave-out { display: grid; gap: 6px; margin: 10px 0 0; padding: 0; list-style: none; }
+.brain2-leave-out li { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.brain2-leave-out code { flex: 1; min-width: 0; overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.brain2-leave-out button { min-height: 28px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: transparent; color: inherit; font-size: 12px; cursor: pointer; }
+.brain2-token > div:first-child { flex: 1; min-width: 0; }

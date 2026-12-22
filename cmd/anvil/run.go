@@ -96,10 +96,12 @@ func executeRun(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) 
 		defer func() { _ = sandboxClient.Remove(context.Background(), taskID) }()
 	}
 	logger.Info("starting docker sandbox", "task_id", taskID, "branch", workingBranch, "timeout", cfg.Timeout)
+	server.PrepareTaskBrain2(ctx, repositoryPath)
 	agentErr := runnerClient.Run(ctx, t)
 	if transcript := readAgentTranscript(repositoryPath); transcript != nil {
 		server.ReportTaskTranscript(ctx, transcript)
 	}
+	server.ReportTaskBrain2(ctx, repositoryPath)
 	review := ""
 	if cfg.ReviewOutput {
 		review = readAgentReview(repositoryPath)

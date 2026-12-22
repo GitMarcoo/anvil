@@ -215,6 +215,7 @@ func (s *Server) runTask(ctx context.Context, id string, cfg config.RunConfig) {
 		})
 	})
 	ctx = context.WithValue(ctx, taskTranscriptKey{}, func(data []byte) { s.saveTaskTranscript(id, data) })
+	ctx = s.taskBrain2Context(ctx, id)
 	err := s.executor(ctx, cfg, s.logger.With("task_id", id))
 	s.updateTask(id, func(t *Task) {
 		t.EndedAt = time.Now().UTC()
