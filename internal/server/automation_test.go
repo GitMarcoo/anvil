@@ -2,6 +2,7 @@ package server
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -366,8 +367,18 @@ func TestAgentMessageIsDeliveredAndAnswered(t *testing.T) {
 	}
 	// The reply is still there after a restart, which forgets the message.
 	s.agentMessageLog.messages = nil
-	if got := read("replied"); got.Reply != "Yes." {
+	if got := read("replied"); got.Reply != "Yes." || got.CreatedAt.IsZero() {
 		t.Fatalf("reply after a restart = %+v", got)
+	}
+	// A reply that can't be read makes the message fail, and says why.
+	if err := os.WriteFile(replyFile, bytes.Repeat([]byte("x"), agentReplyLimit+1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if w := request(t, s, http.MethodGet, "/sessions/web/agent/messages/"+message.ID, ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"status":"failed"`) || !strings.Contains(w.Body.String(), "can't be read") || strings.Contains(w.Body.String(), "0001-01-01") {
+		t.Fatalf("a reply that is too large = %d %s", w.Code, w.Body)
+	}
+	if w := request(t, s, http.MethodPost, "/sessions/web/agent/messages", `{"text":"hi","thread":"nope"}`); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "thread not found") {
+		t.Fatalf("an unknown thread = %d %s", w.Code, w.Body)
 	}
 
 	for path, want := range map[string]int{"/sessions/web/agent/messages/20260101-000000-abcdef01": 404, "/sessions/web/agent/messages/..%2Fconfig": 404, "/sessions/none/agent/messages/" + message.ID: 404} {
@@ -404,5 +415,59 @@ func TestAgentMessageSaysWhyItFailed(t *testing.T) {
 	}
 	if message.Status != "failed" || !strings.Contains(message.Error, "no space left") {
 		t.Fatalf("message = %+v", message)
+	}
+}
+
+// The first reader only hears about agents that change after it connects,
+// and agents nobody watched are seeded again for the next one.
+func TestAgentEventsStartFromNow(t *testing.T) {
+	check := agentStateCheck
+	agentStateCheck = 20 * time.Millisecond
+	defer func() { agentStateCheck = check }()
+	s := New(nil, nil)
+	workspace := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(workspace, ".git", "anvil-terminal"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	state := agentStatePath(workspace, "agent")
+	setState := func(text string) {
+		t.Helper()
+		if err := os.WriteFile(state, []byte(text+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setState("idle")
+	s.sessions["w"] = &Session{ID: "w", Status: "running", Mode: "terminal", Agent: "claude", WorkspacePath: workspace}
+	s.terminals = map[string]*terminalProcess{terminalKey("w", false): {statePath: state, clients: map[*terminalClient]struct{}{}, done: make(chan struct{})}}
+
+	next, stop := eventReader(t, s, "", "", nil)
+	if ready := next(); ready.Type != "ready" {
+		t.Fatalf("first = %+v", ready)
+	}
+	setState("waiting question")
+	if event := next(); event.Type != "session.agent" || event.Session.AgentState != "waiting" {
+		t.Fatalf("the first agent event should be the change, got %+v", event)
+	}
+	stop()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		s.events.mu.Lock()
+		left, readers := len(s.events.agentStates), s.events.readers
+		s.events.mu.Unlock()
+		if left == 0 && readers == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d agent states kept with %d readers", left, readers)
+		}
+	}
+}
+
+func TestAgentStatesOfGoneAgentsAreForgotten(t *testing.T) {
+	hub := &eventHub{}
+	hub.agentChanged("gone", agentActivity{State: "idle"})
+	hub.agentChanged("here", agentActivity{State: "idle"})
+	hub.forgetAgentsExcept(map[string]bool{"here": true})
+	if _, gone := hub.agentStates["gone"]; gone || len(hub.agentStates) != 1 {
+		t.Fatalf("states = %+v", hub.agentStates)
 	}
 }

@@ -35,7 +35,7 @@ type AgentMessage struct {
 	Status    string    `json:"status"`
 	Error     string    `json:"error,omitempty"`
 	Reply     string    `json:"reply,omitempty"`
-	CreatedAt time.Time `json:"createdAt,omitempty"`
+	CreatedAt time.Time `json:"createdAt,omitzero"`
 }
 
 type agentMessageLog struct {
@@ -113,7 +113,7 @@ func (s *Server) sendAgentMessageHandler(w http.ResponseWriter, r *http.Request)
 	if thread != "" {
 		_, found := s.findThread(id, thread)
 		if found == nil {
-			writeError(w, http.StatusNotFound, "session not found")
+			writeError(w, http.StatusNotFound, "thread not found")
 			return
 		}
 		// As in chatTargetIn: a session without its own agent has the workspace's.
@@ -184,37 +184,46 @@ func (s *Server) getAgentMessageHandler(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusNotFound, "message not found")
 		return
 	}
-	reply, err := s.readAgentReply(session, id)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
-		return
-	}
-	if reply != "" {
+	reply, written, err := s.readAgentReply(session, id)
+	switch {
+	case err != nil:
+		// A reply that can't be read stays so; say why instead of failing.
+		message.ID, message.SessionID, message.Status, message.Error, message.Reply = id, session.ID, "failed", err.Error(), ""
+		if !known {
+			message.CreatedAt = written
+		}
+	case reply != "":
 		// The file outlives a restart of Anvil, which forgets the message.
 		message.ID, message.SessionID, message.Status, message.Error, message.Reply = id, session.ID, "replied", "", reply
-	} else if !known {
+		if !known {
+			message.CreatedAt = written
+		}
+	case !known:
 		writeError(w, http.StatusNotFound, "message not found; Anvil may have restarted since it was sent")
 		return
 	}
 	writeJSON(w, http.StatusOK, message)
 }
 
-func (s *Server) readAgentReply(session *Session, messageID string) (string, error) {
+// readAgentReply returns the agent's reply and when it was written, or ""
+// while there is none yet.
+func (s *Server) readAgentReply(session *Session, messageID string) (string, time.Time, error) {
 	if session.WorkspacePath == "" {
-		return "", nil
+		return "", time.Time{}, nil
 	}
 	path := agentReplyPath(session.WorkspacePath, messageID)
 	data, info, err := safefs.ReadGitFileInfo(path, agentReplyLimit)
 	if err != nil {
-		if _, statErr := safefs.Stat(session.WorkspacePath, filepath.Join(".git", filepath.Base(path))); statErr != nil {
-			return "", nil // not written yet
+		stat, statErr := safefs.Stat(session.WorkspacePath, filepath.Join(".git", filepath.Base(path)))
+		if statErr != nil {
+			return "", time.Time{}, nil // not written yet
 		}
-		return "", errors.New("the agent's reply can't be read: " + err.Error())
+		return "", stat.ModTime().UTC(), errors.New("the agent's reply can't be read: " + err.Error())
 	}
 	if time.Since(info.ModTime()) < agentReplySettle {
-		return "", nil // may still be being written
+		return "", time.Time{}, nil // may still be being written
 	}
-	return strings.TrimSpace(string(data)), nil
+	return strings.TrimSpace(string(data)), info.ModTime().UTC(), nil
 }
 
 // agentReplySettle is how long a reply must be unchanged before it is read.

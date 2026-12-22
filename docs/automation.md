@@ -89,6 +89,7 @@ and sends the text. It answers at once with a message id.
 With `"reply": true` Anvil asks the agent to write its answer to a file and
 returns it as `reply`. An agent may never answer, so set your own time limit.
 
-It works for Claude Code and OpenCode chat workspaces. An agent that waits for
-an answer to a question or permission isn't sent anything, because the text
-would answer that.
+It works for Claude Code and OpenCode chat workspaces. A Claude Code agent that
+waits for an answer to a question or permission isn't sent anything, because
+the text would answer that. Anvil can't tell that for OpenCode chat, so there
+the message is sent as it is.

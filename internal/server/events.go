@@ -117,19 +117,40 @@ func (h *eventHub) next(after int64) (events []Event, last int64, missed bool, m
 }
 
 // addReader starts watch for the first reader and stops it after the last.
-func (h *eventHub) addReader(watch func(stop <-chan struct{})) (remove func()) {
+// For the first reader, seed first records the agents' states as they are,
+// so only what changes after it connects becomes an event. Call it before
+// position.
+func (h *eventHub) addReader(seed func(), watch func(stop <-chan struct{})) (remove func()) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	h.readers++
+	var stop chan struct{}
 	if h.readers == 1 {
-		h.stopWatch = make(chan struct{})
-		go watch(h.stopWatch)
+		stop = make(chan struct{})
+		h.stopWatch = stop
+	}
+	h.mu.Unlock()
+	if stop != nil {
+		seed()
+		go watch(stop)
 	}
 	return func() {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		if h.readers--; h.readers == 0 {
 			close(h.stopWatch)
+			// Unwatched, they go stale; the next first reader seeds again.
+			h.agentStates = map[string]agentActivity{}
+		}
+	}
+}
+
+// forgetAgentsExcept drops the states of agents that no longer exist.
+func (h *eventHub) forgetAgentsExcept(live map[string]bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for key := range h.agentStates {
+		if !live[key] {
+			delete(h.agentStates, key)
 		}
 	}
 }
@@ -181,7 +202,7 @@ func (s *Server) watchAgentStates(stop <-chan struct{}) {
 	ticker := time.NewTicker(agentStateCheck)
 	defer ticker.Stop()
 	for {
-		s.publishAgentStates()
+		s.publishAgentStates(true)
 		select {
 		case <-ticker.C:
 		case <-stop:
@@ -190,14 +211,19 @@ func (s *Server) watchAgentStates(stop <-chan struct{}) {
 	}
 }
 
-func (s *Server) publishAgentStates() {
+// publishAgentStates records each terminal agent's state, and with publish
+// set publishes those that changed.
+func (s *Server) publishAgentStates(publish bool) {
+	live := map[string]bool{}
+	defer func() { s.events.forgetAgentsExcept(live) }()
 	for _, session := range s.SessionsSnapshot() {
 		if session.Status == "deleted" {
 			continue
 		}
 		check := func(key, thread string) {
+			live[key] = true
 			activity := s.terminalActivity(key)
-			if !s.events.agentChanged(key, activity) {
+			if !s.events.agentChanged(key, activity) || !publish {
 				return
 			}
 			event := sessionEvent("session.agent", session)
@@ -227,8 +253,8 @@ func (s *Server) eventsHandler(w http.ResponseWriter, r *http.Request) {
 	if asked == "" {
 		asked = r.URL.Query().Get("lastEventId")
 	}
+	defer s.events.addReader(func() { s.publishAgentStates(false) }, s.watchAgentStates)()
 	after, id, known := s.events.position(asked)
-	defer s.events.addReader(s.watchAgentStates)()
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
