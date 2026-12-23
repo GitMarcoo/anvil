@@ -305,8 +305,9 @@ func (s *Server) followUpWorkspace(loop *ReviewLoop, message string) (*Session, 
 }
 
 // reviewAgentFor finds the Claude Code agent that made the review's pull
-// request: the one that opened it, or whose branch it is. Sessions inside a
-// workspace go before its Main agent, and newer workspaces before older ones.
+// request: the one that opened it, or whose branch it is (the one it has
+// checked out, or was made with). Sessions inside a workspace go before its
+// Main agent, and newer workspaces before older ones.
 func (s *Server) reviewAgentFor(loop *ReviewLoop) *reviewAgent {
 	host, path := repoLocation(loop.Repo)
 	path = strings.TrimSuffix(path, ".git")
@@ -319,9 +320,8 @@ func (s *Server) reviewAgentFor(loop *ReviewLoop) *reviewAgent {
 		}
 		found, newest, exact = &reviewAgent{Session: session.ID, Thread: thread, Status: session.Status}, session.CreatedAt, opened
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	for _, session := range s.sessions {
+	// A snapshot: reading which branch is checked out touches the disk.
+	for _, session := range s.SessionsSnapshot() {
 		sessionHost, sessionPath := repoLocation(session.RepositoryURL)
 		if session.Status == "deleted" || session.Status == "failed" || session.OwnerID != loop.OwnerID || sessionHost != host || !strings.EqualFold(strings.TrimSuffix(sessionPath, ".git"), path) {
 			continue
@@ -332,8 +332,9 @@ func (s *Server) reviewAgentFor(loop *ReviewLoop) *reviewAgent {
 			if agent == "" {
 				agent = session.Agent
 			}
-			opened := thread.PullRequestURL != "" && thread.PullRequestURL == loop.PullRequestURL
-			if (agent == "claude" || agent == "") && (opened || thread.Branch == loop.HeadBranch) {
+			opened := loop.PullRequestURL != "" && (thread.PullRequestURL == loop.PullRequestURL || slices.Contains(thread.PullRequestURLs, loop.PullRequestURL))
+			branch := onBranch(thread.Branch, loop.HeadBranch) || onBranch(checkedOutBranch(session.WorkspacePath, thread.Path), loop.HeadBranch)
+			if (agent == "claude" || agent == "") && (opened || branch) {
 				consider(session, thread.ID, true)
 				matched = true
 			}
@@ -342,7 +343,7 @@ func (s *Server) reviewAgentFor(loop *ReviewLoop) *reviewAgent {
 			continue
 		}
 		opened := session.PullRequestURL == loop.PullRequestURL || slices.Contains(session.PullRequestURLs, loop.PullRequestURL)
-		if (opened && loop.PullRequestURL != "") || session.PublishBranch == loop.HeadBranch {
+		if (opened && loop.PullRequestURL != "") || onBranch(session.PublishBranch, loop.HeadBranch) || onBranch(checkedOutBranch(session.WorkspacePath, ""), loop.HeadBranch) {
 			consider(session, "", opened)
 		}
 	}
