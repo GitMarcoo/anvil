@@ -38,8 +38,12 @@ func agentStatePath(workspacePath, kind string) string {
 	return filepath.Join(workspacePath, ".git", "anvil-terminal", kind+".state")
 }
 
-// maxSubagents is how many of an agent's subagents are shown.
-const maxSubagents = 8
+// maxSubagents is how many of an agent's subagents are shown, and
+// maxSubagentEntries how many entries of their folder are looked at.
+const (
+	maxSubagents       = 8
+	maxSubagentEntries = 200
+)
 
 // subagentsDir is where an agent's hooks keep its running subagents
 // (subagents.sh): a file per subagent, holding its description.
@@ -61,23 +65,29 @@ func readSubagents(statePath string) []string {
 	if err != nil {
 		return nil
 	}
-	entries, err := safefs.ReadDir(base, dir)
+	// The sandbox decides how big the folder is, so only so much is read.
+	entries, err := safefs.ReadDir(base, dir, maxSubagentEntries)
 	if err != nil {
 		return nil
 	}
 	type helper struct {
-		what string
+		name string
 		at   time.Time
 	}
-	helpers := []helper{}
+	found := []helper{}
 	for _, entry := range entries {
-		if len(helpers) >= 50 {
-			break
-		}
 		if !subagentID.MatchString(entry.Name()) || !entry.Type().IsRegular() {
 			continue
 		}
-		data, info, err := safefs.ReadGitFileInfo(filepath.Join(dir, entry.Name()), 512)
+		if info, err := entry.Info(); err == nil {
+			found = append(found, helper{entry.Name(), info.ModTime()})
+		}
+	}
+	// The newest by time, read only those.
+	sort.Slice(found, func(i, j int) bool { return found[i].at.Before(found[j].at) })
+	out := []string{}
+	for _, item := range found[max(0, len(found)-maxSubagents):] {
+		data, err := safefs.ReadGitFile(filepath.Join(dir, item.name), 512)
 		if err != nil {
 			continue
 		}
@@ -90,12 +100,7 @@ func readSubagents(statePath string) []string {
 		if what = strings.TrimSpace(oneLine(what, 80)); what == "" {
 			what = "Subagent"
 		}
-		helpers = append(helpers, helper{what, info.ModTime()})
-	}
-	sort.Slice(helpers, func(i, j int) bool { return helpers[i].at.Before(helpers[j].at) })
-	out := []string{}
-	for _, item := range helpers[max(0, len(helpers)-maxSubagents):] {
-		out = append(out, item.what)
+		out = append(out, what)
 	}
 	return out
 }

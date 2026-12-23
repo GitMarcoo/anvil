@@ -349,3 +349,24 @@ func TestSubagentHooksTakeTurns(t *testing.T) {
 		t.Fatalf("%d entries after 12 parallel starts", len(entries))
 	}
 }
+
+// With many entries, the newest by time are shown, whatever the folder order.
+func TestSubagentsShowTheNewest(t *testing.T) {
+	workspace := t.TempDir()
+	state := agentStatePath(workspace, "agent")
+	dir := subagentsDir(state)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for i := range 60 {
+		path := filepath.Join(dir, fmt.Sprintf("toolu_%02d", i))
+		_ = os.WriteFile(path, []byte(fmt.Sprintf("job %02d", i)), 0o644)
+		at := now.Add(time.Duration(i-60) * time.Minute)
+		_ = os.Chtimes(path, at, at)
+	}
+	got := readSubagents(state)
+	if len(got) != maxSubagents || got[0] != "job 52" || got[maxSubagents-1] != "job 59" {
+		t.Fatalf("subagents = %q", got)
+	}
+}
