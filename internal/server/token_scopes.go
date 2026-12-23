@@ -20,6 +20,9 @@ const (
 
 var tokenScopes = []string{ScopeRead, ScopeTasks, ScopeSessions}
 
+// fullAccessWarning comes with a new token that has no scopes.
+const fullAccessWarning = "This token has full access: it can do everything your account can, including reading keys, changing settings and making new tokens. For a program that needs less, create a token with scopes (read, tasks, sessions)."
+
 var (
 	scopeAnyRoutes = []string{
 		"GET /healthz", "GET /openapi.json", "GET /me", "GET /config", "GET /repositories",

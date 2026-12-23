@@ -10,6 +10,8 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
 
 ### Added
 
+- **Full-access tokens say so.** Creating an access token without scopes
+  shows a warning in Settings and returns one from `POST /me/tokens`.
 - **Notes.** Point at something in a preview or in Anvil, say what you noticed,
   and Anvil keeps it with a screenshot, the element and the page's errors.
   Give notes to a Claude Code agent one at a time or as a batch from the new

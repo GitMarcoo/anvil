@@ -19,6 +19,9 @@ func TestScopedTokenIsLimited(t *testing.T) {
 		created := admin.expect(http.StatusCreated, "POST", "/me/tokens", body)
 		return &client{h: h, http: &http.Client{}, token: created["token"].(string)}
 	}
+	if scoped := admin.expect(http.StatusCreated, "POST", "/me/tokens", map[string]any{"name": "limited", "password": "correct horse battery", "scopes": []string{"read"}}); scoped["warning"] != nil {
+		t.Fatalf("a token with scopes has no warning: %v", scoped)
+	}
 	admin.expect(http.StatusBadRequest, "POST", "/me/tokens", map[string]any{"name": "x", "password": "correct horse battery", "scopes": []string{"everything"}})
 
 	tasks := create("tasks")
@@ -39,7 +42,7 @@ func TestScopedTokenIsLimited(t *testing.T) {
 			limited++
 		}
 	}
-	if len(listed) != 2 || limited != 1 {
+	if len(listed) != 3 || limited != 1 { // smith (tasks), smith (full) and limited (read)
 		t.Fatalf("tokens = %v", listed)
 	}
 }

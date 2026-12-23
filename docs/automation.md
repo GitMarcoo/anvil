@@ -30,7 +30,8 @@ as your account and sees only your work.
 
 All of them can list your repositories and environments. None reaches settings,
 keys, connections, tokens, terminals, previews, the MCP endpoint or deleting a
-workspace; only a token without scopes does.
+workspace; only a token without scopes does. A token created without scopes has
+full access, and the answer to `POST /me/tokens` then has a `warning` saying so.
 
 **A scope limits the API, not the agent.** An agent started with a `tasks` token
 still has the git access your connections give it.
