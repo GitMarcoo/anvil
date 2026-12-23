@@ -25,13 +25,19 @@ type Turn = { id: string; role: "user" | "assistant"; items: ChatItem[]; time?: 
 
 const waitingTitles: Record<string, string> = { permission: "Claude needs your permission", question: "Claude has a question", error: "Claude stopped with an error", startup: "Claude Code needs you before it starts" };
 
+// RequestError is an answer that refuses the request; other errors from call
+// mean no answer came.
+export class RequestError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
+
 export async function call<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { ...init, headers: { "Content-Type": "application/json", ...init?.headers }, signal: init?.signal ?? AbortSignal.timeout(30000) });
   const text = await response.text();
   if (!response.ok) {
     let message = text;
     try { message = (JSON.parse(text) as { error?: string }).error || text; } catch { /* plain text */ }
-    throw new Error(message || `Request failed (${response.status})`);
+    throw new RequestError(message || `Request failed (${response.status})`, response.status);
   }
   return (text ? JSON.parse(text) : {}) as T;
 }
@@ -117,6 +123,10 @@ export function ClaudeChat({ sessionId, thread, autoStart = true, onShowTerminal
     try { return JSON.parse(sessionStorage.getItem(queueKey) || "[]") as string[]; } catch { return []; }
   });
   const flushing = useRef(false);
+  const [flushes, setFlushes] = useState(0);
+  // Set when sending the queue failed: it waits for you, as the message may
+  // have arrived although no answer came.
+  const [queuePaused, setQueuePaused] = useState(false);
   // questionStep is how many of an AskUserQuestion call's questions were answered here.
   const [questionStep, setQuestionStep] = useState({ id: "", step: 0 });
   // The prompt that was just answered stays hidden until the screen changes.
@@ -264,15 +274,17 @@ export function ClaudeChat({ sessionId, thread, autoStart = true, onShowTerminal
 
   // Once Claude is done, the queued messages go as one, as in Claude Code.
   useEffect(() => {
-    if (read?.state !== "idle" || queued.length === 0 || sending || flushing.current) return;
+    if (read?.state !== "idle" || queued.length === 0 || queuePaused || sending || flushing.current) return;
     flushing.current = true;
     const batch = queued;
     void send({ text: batch.join("\n\n") }).then((sent) => {
       if (sent) setQueued((current) => current.slice(batch.length));
+      else setQueuePaused(true);
       // Wait for the next read, which shows Claude working on them.
-      window.setTimeout(() => { flushing.current = false; }, 4000);
+      window.setTimeout(() => { flushing.current = false; setFlushes((count) => count + 1); }, 4000);
     });
-  }, [read?.state, queued, sending]);
+  }, [read?.state, queued, sending, queuePaused, flushes]);
+  useEffect(() => { if (queued.length === 0 || read?.state === "working") setQueuePaused(false); }, [read?.state, queued]);
 
   async function send(body: { text?: string; key?: string }) {
     setSending(true);
@@ -305,7 +317,9 @@ export function ClaudeChat({ sessionId, thread, autoStart = true, onShowTerminal
 
   async function sendQueuedNow(index: number) {
     const text = queued[index];
-    if (text !== undefined && await send({ text })) setQueued((current) => current.filter((_, other) => other !== index));
+    if (text === undefined || !await send({ text })) return;
+    setQueued((current) => current.filter((_, other) => other !== index));
+    setQueuePaused(false);
   }
 
   async function answer(key: string) {
@@ -378,7 +392,7 @@ export function ClaudeChat({ sessionId, thread, autoStart = true, onShowTerminal
       <form className="oc-composer" onSubmit={(event) => void submit(event)}>
         {queued.length > 0 && <ul className="claude-queue" aria-label="Queued messages">
           {queued.map((text, index) => <li key={index}>
-            <span className="claude-queue-label">Sends when Claude is done</span>
+            <span className="claude-queue-label">{queuePaused ? "Not sent" : "Sends when Claude is done"}</span>
             <p>{text}</p>
             <button type="button" disabled={sending} onClick={() => void sendQueuedNow(index)}>Send now</button>
             <button type="button" aria-label="Remove queued message" onClick={() => setQueued((current) => current.filter((_, other) => other !== index))}>×</button>

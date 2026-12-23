@@ -317,3 +317,11 @@ func TestForgejoHost(t *testing.T) {
 		t.Fatal("unknown provider accepted")
 	}
 }
+
+func TestPullRequestRef(t *testing.T) {
+	for provider, want := range map[string]string{"forgejo": "refs/pull/7/head", "gitea": "refs/pull/7/head", "github": "refs/pull/7/head", "gitlab": "refs/merge-requests/7/head"} {
+		if got := PullRequestRef(provider, 7); got != want {
+			t.Errorf("%s = %q, want %q", provider, got, want)
+		}
+	}
+}

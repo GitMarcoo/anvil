@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -42,6 +43,7 @@ func TestSQLiteSessionRoundTrip(t *testing.T) {
 		},
 		PublishBranch:       "agent/session-session-1",
 		PullRequestURL:      "https://forgejo.example.com/pulls/1",
+		PullRequestURLs:     []string{"https://forgejo.example.com/pulls/0", "https://forgejo.example.com/pulls/1"},
 		LastPublishedCommit: "abc123",
 		CreatedAt:           createdAt,
 	}
@@ -63,7 +65,7 @@ func TestSQLiteSessionRoundTrip(t *testing.T) {
 	if got.Sandbox == nil || got.Sandbox.WebURL != session.Sandbox.WebURL || got.Sandbox.OpenCodeSessionID != session.Sandbox.OpenCodeSessionID || len(got.Sandbox.PublishedPorts) != 1 {
 		t.Fatalf("loaded sandbox = %+v", got.Sandbox)
 	}
-	if got.PublishBranch != session.PublishBranch || got.PullRequestURL != session.PullRequestURL || got.LastPublishedCommit != session.LastPublishedCommit {
+	if got.PublishBranch != session.PublishBranch || got.PullRequestURL != session.PullRequestURL || strings.Join(got.PullRequestURLs, " ") != strings.Join(session.PullRequestURLs, " ") || got.LastPublishedCommit != session.LastPublishedCommit {
 		t.Fatalf("loaded publish metadata = %+v", got)
 	}
 }

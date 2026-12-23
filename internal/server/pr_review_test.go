@@ -91,6 +91,8 @@ func (f *fakeForgejo) handler(t *testing.T) http.Handler {
 		defer f.mu.Unlock()
 		path := r.URL.Path
 		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(path, "/repos/o/r"):
+			_ = json.NewEncoder(w).Encode(map[string]string{"default_branch": "main"})
 		case r.Method == http.MethodGet && strings.HasSuffix(path, "/pulls/7"):
 			_ = json.NewEncoder(w).Encode(f.pull)
 		case r.Method == http.MethodGet && strings.HasSuffix(path, "/pulls"):
@@ -349,4 +351,53 @@ func TestReviewWebhookChecks(t *testing.T) {
 	if loop.MaxRounds != 1 || !strings.Contains(loop.Note, "fork") || loop.Status != "approved" {
 		t.Fatalf("fork loop = %+v", loop)
 	}
+}
+
+func TestReviewOfAForkKeepsItsFindings(t *testing.T) {
+	fake := &fakeForgejo{comments: map[int64]string{}}
+	s, runs := reviewTestServer(t, fake, []string{`{"findings":[{"id":"x","severity":"blocking","issue":"breaks the build"}]}`}, true)
+	// The fork's branch has the name of one in the repository.
+	fake.pull.HeadRef.Repo.FullName, fake.pull.HeadRef.Ref = "someone/r", "main"
+	webhook(t, s, "opened", "head1")
+	loop := waitForLoop(t, s, func(l *ReviewLoop) bool { return l.Status != "running" })
+	if loop.Status != "open-findings" || !strings.Contains(loop.Outcome, "fork") || len(*runs) != 1 {
+		t.Fatalf("loop = %+v after %d runs", loop, len(*runs))
+	}
+	run := (*runs)[0]
+	if run.ContinueRef != "refs/pull/7/head" || run.ContinueCommit != "head1" || run.ContinueBranch != "anvil-fork-pr-7" || run.CreatePR || run.AllowPushBranch != "" {
+		t.Fatalf("run = %+v", run)
+	}
+	if !strings.Contains(run.Task, "`anvil-fork-pr-7`") {
+		t.Fatalf("the reviewer should know its branch: %s", run.Task)
+	}
+}
+
+func TestReviewNeverFixesOnAProtectedBranch(t *testing.T) {
+	// main is the default branch, master one the connection protects.
+	for _, branch := range []string{"main", "master"} {
+		fake := &fakeForgejo{comments: map[int64]string{}}
+		s, runs := reviewTestServer(t, fake, []string{`{"findings":[{"id":"x","severity":"major","issue":"wrong"}]}`}, true)
+		fake.pull.HeadRef.Ref = branch
+		webhook(t, s, "opened", "head1")
+		loop := waitForLoop(t, s, func(l *ReviewLoop) bool { return l.Status != "running" })
+		if loop.Status != "open-findings" || !strings.Contains(loop.Outcome, "pushing to "+branch+" is blocked") || len(*runs) != 1 {
+			t.Fatalf("%s: loop = %+v after %d runs", branch, loop, len(*runs))
+		}
+	}
+}
+
+func TestReviewReusesTheLatestComment(t *testing.T) {
+	fake := &fakeForgejo{comments: map[int64]string{}}
+	s, _ := reviewTestServer(t, fake, []string{`{"findings":[]}`}, true)
+	m := s.reviews()
+	at := time.Now().Add(-time.Hour)
+	for i := int64(1); i <= 8; i++ {
+		id := fmt.Sprintf("old-%d", i)
+		m.loops[id] = &ReviewLoop{ID: id, RepoID: "repo1", PullRequest: 7, Status: "approved", CommentID: i, CreatedAt: at.Add(time.Duration(i) * time.Minute)}
+	}
+	loop, _, err := s.startReviewLoop(context.Background(), m.repos["repo1"], 7, "", nil)
+	if err != nil || loop.CommentID != 8 {
+		t.Fatalf("loop = %+v, %v; want the newest comment, 8", loop, err)
+	}
+	waitForLoop(t, s, func(l *ReviewLoop) bool { return l.ID == loop.ID && l.Status == "approved" })
 }

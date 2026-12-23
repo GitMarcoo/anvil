@@ -6,13 +6,13 @@ import { around, describeElement, recentErrors, screenshot, type Box, type Captu
 // given to an agent, or goes to this workspace's agent right away.
 
 export type NoteTarget =
-  | { kind: "preview"; frame: HTMLIFrameElement; sessionId: string; port: number; canSend: boolean; agentName: string }
+  | { kind: "preview"; frame: HTMLIFrameElement; sessionId: string; thread?: string; port: number; canSend: boolean; agentName: string }
   | { kind: "anvil" };
 
 export type SavedNote = { id: string; comment: string };
 
-async function post<T>(path: string, body: unknown): Promise<T> {
-  const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+async function post<T>(path: string, body: unknown, method = "POST"): Promise<T> {
+  const response = await fetch(path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const text = await response.text();
   if (!response.ok) {
     let message = text;
@@ -32,6 +32,8 @@ export function NoteTaker({ target, onClose, onSaved }: { target: NoteTarget; on
   const [shooting, setShooting] = useState(false);
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState("");
+  // Set once the note is kept, so trying to send it again doesn't make another.
+  const [kept, setKept] = useState<SavedNote | null>(null);
   const [error, setError] = useState(doc && win ? "" : "The preview isn't loaded yet.");
 
   useEffect(() => {
@@ -56,12 +58,15 @@ export function NoteTaker({ target, onClose, onSaved }: { target: NoteTarget; on
     if (!capture) return;
     setBusy(send ? "send" : "save"); setError("");
     try {
-      const note = await post<SavedNote>("/notes", {
+      let note = kept;
+      if (note && note.comment !== comment) note = await post<SavedNote>(`/notes/${encodeURIComponent(note.id)}`, { comment }, "PATCH");
+      if (!note) note = await post<SavedNote>("/notes", {
         source: target.kind, sessionId: target.kind === "preview" ? target.sessionId : undefined, port: target.kind === "preview" ? target.port : undefined,
         pageUrl: capture.pageUrl, viewport: capture.viewport, element: capture.element, errors: capture.errors, screenshot: capture.screenshot, comment,
       });
+      setKept({ id: note.id, comment });
       if (send && target.kind === "preview") {
-        await post("/notes/send", { ids: [note.id], session: target.sessionId });
+        await post("/notes/send", { ids: [note.id], session: target.sessionId, thread: target.thread });
         onSaved(`Noted and given to ${target.agentName}.`);
       } else onSaved("Noted. It waits on the Notes page until you give it to an agent.");
     } catch (saveError) { setError(saveError instanceof Error ? saveError.message : String(saveError)); setBusy(""); }
@@ -91,7 +96,7 @@ export function NoteTaker({ target, onClose, onSaved }: { target: NoteTarget; on
         <div className="note-actions">
           <button className="action-button" type="submit" disabled={!!busy || shooting || !capture}>{busy === "save" ? "Saving…" : "Save note"}</button>
           {target.kind === "preview" && target.canSend && <button className="toolbar-button" type="button" disabled={!!busy || shooting || !comment.trim()} onClick={() => void save(true)}>{busy === "send" ? "Sending…" : `Save and give to ${target.agentName}`}</button>}
-          <button className="toolbar-button" type="button" disabled={!!busy} onClick={() => { setPicked(null); setCapture(null); }}>Point again</button>
+          <button className="toolbar-button" type="button" disabled={!!busy} onClick={() => { setPicked(null); setCapture(null); setKept(null); }}>Point again</button>
         </div>
       </form>
     </section>

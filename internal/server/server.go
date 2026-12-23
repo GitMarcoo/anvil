@@ -337,6 +337,8 @@ type CreateTaskRequest struct {
 	Labels       map[string]string `json:"labels,omitempty"`
 	// Set by Anvil itself, never from a request body.
 	allowPushBranch   string
+	continueRef       string
+	continueCommit    string
 	reviewOutput      bool
 	reviewStep        string
 	reviewPullRequest int64

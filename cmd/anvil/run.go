@@ -66,7 +66,12 @@ func executeRun(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) 
 	if err := gitClient.Checkout(ctx, repositoryPath, baseBranch); err != nil {
 		return fmt.Errorf("checkout base branch %q: %w", baseBranch, err)
 	}
-	if cfg.ContinueBranch != "" {
+	if cfg.ContinueRef != "" {
+		// A fork's pull request has no branch in this repository.
+		if err := gitClient.CheckoutRef(ctx, repositoryPath, cfg.ContinueRef, cfg.ContinueCommit, workingBranch); err != nil {
+			return fmt.Errorf("check out the fork's pull request: %w", err)
+		}
+	} else if cfg.ContinueBranch != "" {
 		// A follow-up continues the branch of an open pull request.
 		if err := gitClient.Checkout(ctx, repositoryPath, workingBranch); err != nil {
 			return fmt.Errorf("check out branch %q to follow up: %w", workingBranch, err)

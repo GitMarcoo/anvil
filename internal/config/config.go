@@ -102,6 +102,11 @@ type RunConfig struct {
 	// the push then updates (schedule follow-ups).
 	ContinueBranch         string
 	ExistingPullRequestURL string
+	// ContinueRef and ContinueCommit are where ContinueBranch comes from when
+	// the repository has no such branch: the git host's ref of a fork's pull
+	// request, and the commit in it to work on.
+	ContinueRef    string
+	ContinueCommit string
 	// AllowPushBranch lets the push go to this branch although it is not an
 	// agent/ branch: a review loop fixing the pull request it reviews. Only
 	// Anvil sets it, after checking the branch is that open pull request's.

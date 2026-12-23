@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { call, ChatTurns, type ChatItem, type ChatRead } from "./ClaudeChat";
+import { call, ChatTurns, RequestError, type ChatItem, type ChatRead } from "./ClaudeChat";
 import { SmithingMark } from "./SmithingMark";
 
 // RunConversation shows what a task run's Claude Code did, read-only: live
@@ -11,6 +11,8 @@ export function RunConversation({ taskId, title, subtitle, onClose }: { taskId: 
   const [working, setWorking] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
+  // retrying is set while a failed read is tried again.
+  const [retrying, setRetrying] = useState(false);
   const position = useRef({ file: "", offset: 0 });
   const seen = useRef(new Set<string>());
   const feedRef = useRef<HTMLDivElement>(null);
@@ -22,7 +24,7 @@ export function RunConversation({ taskId, title, subtitle, onClose }: { taskId: 
     position.current = { file: "", offset: 0 };
     seen.current = new Set();
     pinnedToBottom.current = true;
-    setItems([]); setWorking(false); setLoaded(false); setError("");
+    setItems([]); setWorking(false); setLoaded(false); setError(""); setRetrying(false);
     const load = async () => {
       let delay = 0;
       try {
@@ -36,14 +38,18 @@ export function RunConversation({ taskId, title, subtitle, onClose }: { taskId: 
         if (next.reset) setItems(fresh);
         else if (fresh.length > 0) setItems((current) => [...current, ...fresh]);
         position.current = { file: next.file || "", offset: next.offset };
-        setWorking(next.state === "working"); setLoaded(true); setError("");
+        setWorking(next.state === "working"); setLoaded(true); setError(""); setRetrying(false);
         // A finished run is read once; a working one is followed.
         delay = next.more ? 0 : next.state === "working" ? 1500 : -1;
       } catch (err) {
         if (cancelled) return;
         setLoaded(true);
         setError(err instanceof Error ? err.message : String(err));
-        delay = -1;
+        // An answer such as "kept no conversation" is final; a lost connection
+        // or a server error isn't.
+        const final = err instanceof RequestError && err.status < 500;
+        setRetrying(!final);
+        delay = final ? -1 : 5000;
       }
       if (delay >= 0) timer = window.setTimeout(() => void load(), document.hidden ? Math.max(delay, 8000) : delay);
     };
@@ -63,7 +69,7 @@ export function RunConversation({ taskId, title, subtitle, onClose }: { taskId: 
           <span className="oc-brand-mark">✳</span>
           <div className="oc-toolbar-title">
             <strong>{title}</strong>
-            <span className={`oc-connection ${error ? "offline" : "connected"}`}>{working ? <SmithingMark working /> : <i />}{error ? "Not available" : working ? "Working now" : loaded ? `${items.filter((item) => item.role === "tool").length} tool calls${subtitle ? ` · ${subtitle}` : ""}` : "Loading…"}</span>
+            <span className={`oc-connection ${error ? "offline" : "connected"}`}>{working ? <SmithingMark working /> : <i />}{error ? retrying ? "Reconnecting…" : "Not available" : working ? "Working now" : loaded ? `${items.filter((item) => item.role === "tool").length} tool calls${subtitle ? ` · ${subtitle}` : ""}` : "Loading…"}</span>
           </div>
         </div>
         {onClose && <div className="oc-toolbar-controls"><button type="button" className="oc-new-chat" onClick={onClose} aria-label="Close the agent session">Close</button></div>}
@@ -73,7 +79,7 @@ export function RunConversation({ taskId, title, subtitle, onClose }: { taskId: 
         pinnedToBottom.current = target.scrollHeight - target.scrollTop - target.clientHeight < 96;
       }}>
         {!loaded && <div className="oc-chat-empty"><span className="loader" /><p>Loading the agent's session…</p></div>}
-        {loaded && error && <div className="oc-chat-empty"><span className="oc-empty-spark">✳</span><strong>No session to show</strong><p>{error === "this run kept no conversation" ? "This run ended before Anvil kept agent sessions, or its agent wrote none." : error}</p></div>}
+        {loaded && error && items.length === 0 && <div className="oc-chat-empty"><span className="oc-empty-spark">✳</span><strong>{retrying ? "Can't load the session yet" : "No session to show"}</strong><p>{error === "this run kept no conversation" ? "This run ended before Anvil kept agent sessions, or its agent wrote none." : error}</p></div>}
         {loaded && !error && items.length === 0 && <div className="oc-chat-empty"><span className="oc-empty-spark">✳</span><strong>{working ? "The agent is starting" : "Nothing in this session"}</strong>{working && <p>Its conversation shows up here as it works.</p>}</div>}
         <ChatTurns items={items} working={working} you="Anvil" foldLong />
         {working && items.length > 0 && <div className="oc-step-mark claude-working"><SmithingMark working /> Claude is working…</div>}

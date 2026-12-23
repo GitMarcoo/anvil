@@ -56,6 +56,15 @@ type Host interface {
 	DeleteWebhook(ctx context.Context, repo Repository, id int64) error
 }
 
+// PullRequestRef is the ref where a host keeps a pull request's commits in the
+// target repository, also when its branch is in a fork.
+func PullRequestRef(provider string, number int64) string {
+	if provider == "gitlab" {
+		return fmt.Sprintf("refs/merge-requests/%d/head", number)
+	}
+	return fmt.Sprintf("refs/pull/%d/head", number)
+}
+
 // LineComment is a comment on a line of a file's new version.
 type LineComment struct {
 	Path string

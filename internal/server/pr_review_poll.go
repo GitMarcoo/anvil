@@ -68,11 +68,11 @@ func (s *Server) pollReviewRepo(ctx context.Context, repo *ReviewRepo) {
 	if err == nil {
 		changed = m.markClosedLocked(repo.ID, pulls)
 	}
-	defer func() {
+	storeChanged := func() {
 		for _, loop := range changed {
 			s.storeReviewLoop(loop)
 		}
-	}()
+	}
 	if err != nil {
 		current.CheckError = err.Error()
 		m.mu.Unlock()
@@ -85,6 +85,7 @@ func (s *Server) pollReviewRepo(ctx context.Context, repo *ReviewRepo) {
 		current.Polled, current.PolledFrom = true, newestPullRequest(pulls)
 		saved, store := *current, m.store
 		m.mu.Unlock()
+		storeChanged()
 		if store != nil {
 			if err := store.SaveReviewRepo(ctx, &saved); err != nil {
 				s.logger.Warn("save review repository", "repo", repo.Repo, "error", err)
@@ -94,6 +95,8 @@ func (s *Server) pollReviewRepo(ctx context.Context, repo *ReviewRepo) {
 	}
 	polledFrom := current.PolledFrom
 	m.mu.Unlock()
+	// Before anything else changes these reviews: the copies would overwrite it.
+	storeChanged()
 	defer s.learnClosedAs(ctx, repo)
 	for _, pull := range pulls {
 		action := s.pollAction(repo.ID, pull, polledFrom)

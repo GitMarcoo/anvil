@@ -161,7 +161,9 @@ type reviewConfig struct {
 	// implementer as its stand-in) or implementer.
 	FixBy string `yaml:"fix_by"`
 	// note tells about a setting Anvil doesn't know, for the review's page.
-	note        string
+	note string
+	// forkRef is where the git host keeps a fork's pull request.
+	forkRef     string
 	Drafts      bool            `yaml:"drafts"`
 	Reviewer    reviewAgentSpec `yaml:"reviewer"`
 	Implementer reviewAgentSpec `yaml:"implementer"`
@@ -625,9 +627,10 @@ func (s *Server) startReviewLoop(ctx context.Context, repo *ReviewRepo, number i
 		return nil, http.StatusConflict, errors.New("a review of this pull request is already running")
 	}
 	// The latest loop of the pull request keeps editing the same comment.
+	var commented time.Time
 	for _, previous := range m.loops {
-		if previous.RepoID == repo.ID && previous.PullRequest == number && previous.CommentID != 0 && previous.CreatedAt.Before(loop.CreatedAt) {
-			loop.CommentID = previous.CommentID
+		if previous.RepoID == repo.ID && previous.PullRequest == number && previous.CommentID != 0 && previous.CreatedAt.Before(loop.CreatedAt) && previous.CreatedAt.After(commented) {
+			loop.CommentID, commented = previous.CommentID, previous.CreatedAt
 		}
 	}
 	if previous := m.latestLoopsLocked()[key]; previous != nil {
@@ -643,7 +646,7 @@ func (s *Server) startReviewLoop(ctx context.Context, repo *ReviewRepo, number i
 		// A fork's branch cannot be pushed to: review once, fix nothing.
 		loop.MaxRounds = 1
 		cfg.MaxRounds = 1
-		cfg.Fix = nil
+		cfg.forkRef = forge.PullRequestRef(host.Provider(), number)
 		loop.Note = strings.TrimSpace(loop.Note + " The branch is in a fork, so Anvil reviews it once and fixes nothing.")
 	}
 	s.saveReviewLoop(loop)
@@ -773,6 +776,10 @@ func (s *Server) runReviewLoop(loop *ReviewLoop, cfg reviewConfig) {
 			}
 			return
 		}
+		if loop.FromFork {
+			finish("open-findings", fmt.Sprintf("Found %d finding(s) to fix. The branch is in a fork, so Anvil can't fix them.", len(toFix)))
+			return
+		}
 		if round == cfg.MaxRounds {
 			finish("open-findings", fmt.Sprintf("Stopped after %d rounds, the most this repository allows, with %d finding(s) still to fix.", round, len(toFix)))
 			return
@@ -789,6 +796,13 @@ func (s *Server) runReviewLoop(loop *ReviewLoop, cfg reviewConfig) {
 func (s *Server) fixReviewRound(loop *ReviewLoop, cfg reviewConfig, toFix []ReviewFinding, finish func(status, outcome string)) bool {
 	last := &loop.Rounds[len(loop.Rounds)-1]
 	round := last.Number
+	if refused, err := s.reviewPushRefused(loop); err != nil {
+		finish("failed", fmt.Sprintf("Round %d's findings were not fixed: could not check whether Anvil may push to the branch: %s", round, err))
+		return false
+	} else if refused != "" {
+		finish("open-findings", fmt.Sprintf("Round %d's findings were not fixed: %s.", round, refused))
+		return false
+	}
 	fix, fixTask, err := s.runReviewTask(loop, cfg, s.implementerPrompt(loop, toFix), cfg.Implementer, true, toFix)
 	last.FixTask = fixTask
 	if err != nil {
@@ -810,6 +824,23 @@ func (s *Server) fixReviewRound(loop *ReviewLoop, cfg reviewConfig, toFix []Revi
 	return true
 }
 
+// reviewPushRefused says why the implementer may not push to the pull request's
+// branch, or "" when it may. Its push doesn't go through the broker, which
+// checks this for workspaces.
+func (s *Server) reviewPushRefused(loop *ReviewLoop) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	host, repo, err := s.gitHost(ctx, loop.OwnerID, "", loop.Repo)
+	if err != nil {
+		return "", err
+	}
+	status, err := s.mayPushPullRequest(ctx, host, repo, forge.PullRequestInfo{HeadBranch: loop.HeadBranch}, loop.OwnerID, loop.Repo)
+	if status == http.StatusForbidden {
+		return err.Error(), nil
+	}
+	return "", err
+}
+
 func mergeQuestions(existing, added []string) []string {
 	seen := map[string]bool{}
 	for _, q := range existing {
@@ -825,6 +856,15 @@ func mergeQuestions(existing, added []string) []string {
 	return existing
 }
 
+// checkoutBranch is the branch the agents have checked out. A fork's gets a
+// name of its own: the repository can have another branch with the same name.
+func (loop *ReviewLoop) checkoutBranch() string {
+	if loop.FromFork {
+		return fmt.Sprintf("anvil-fork-pr-%d", loop.PullRequest)
+	}
+	return loop.HeadBranch
+}
+
 // runReviewTask runs one agent on the pull request's branch and waits for it.
 func (s *Server) runReviewTask(loop *ReviewLoop, cfg reviewConfig, prompt string, agent reviewAgentSpec, fix bool, toFix []ReviewFinding) (reviewFile, string, error) {
 	req := CreateTaskRequest{
@@ -835,10 +875,13 @@ func (s *Server) runReviewTask(loop *ReviewLoop, cfg reviewConfig, prompt string
 		Agent:             agent.Agent,
 		Model:             agent.Model,
 		Timeout:           cfg.Timeout,
-		ContinueBranch:    loop.HeadBranch,
+		ContinueBranch:    loop.checkoutBranch(),
 		reviewOutput:      true,
 		reviewStep:        "review",
 		reviewPullRequest: loop.PullRequest,
+	}
+	if loop.FromFork {
+		req.continueRef, req.continueCommit = cfg.forkRef, loop.HeadSHA
 	}
 	if fix {
 		req.reviewStep = "fix"
@@ -902,7 +945,7 @@ const reviewFileFormat = `{
 
 func (s *Server) reviewerPrompt(loop *ReviewLoop, cfg reviewConfig) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Review pull request #%d %q. The checked-out branch `%s` is the pull request; it targets `%s`.\n\n", loop.PullRequest, loop.Title, loop.HeadBranch, loop.BaseBranch)
+	fmt.Fprintf(&b, "Review pull request #%d %q. The checked-out branch `%s` is the pull request; it targets `%s`.\n\n", loop.PullRequest, loop.Title, loop.checkoutBranch(), loop.BaseBranch)
 	fmt.Fprintf(&b, "See the change with `git diff origin/%s...HEAD` and `git log origin/%s..HEAD`, and read the surrounding code as needed. You may run the project's tests. Do not change any files: this run only reviews, and changes are thrown away.\n\n", loop.BaseBranch, loop.BaseBranch)
 	b.WriteString("Report real problems only: bugs, security issues, missing error handling, broken or missing tests, and changes that contradict the rest of the code. Severity: blocking (must not merge), major (should be fixed before merging), minor (worth fixing), nit (style or taste). Give each problem a short id that stays the same if you see it again, and the file and line it is on in the checked-out version, preferably a line the pull request changes: it is shown there. Put decisions that need a person (product or design choices, unclear requirements) under questions instead of findings.\n")
 	if strings.TrimSpace(cfg.Focus) != "" {

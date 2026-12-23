@@ -24,6 +24,7 @@ export default defineConfig({
       "/config": "http://localhost:8080",
       "/schedules": "http://localhost:8080",
       "/pr-reviews": "http://localhost:8080",
+      "/notes": "http://localhost:8080",
       "/environments": "http://localhost:8080",
       "/workspace-templates": "http://localhost:8080",
       "/settings": "http://localhost:8080",

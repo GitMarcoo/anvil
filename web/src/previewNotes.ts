@@ -191,11 +191,20 @@ function start(sessionId: string, port: number) {
       if (url) shotBox.append(el("img", { src: url, alt: "Screenshot of what the note is about" }));
       else shotBox.textContent = "No screenshot of this page; the note still has where you pointed.";
     }).catch(() => { shotBox.textContent = "No screenshot of this page."; }).finally(() => { save.removeAttribute("disabled"); send?.removeAttribute("disabled"); });
+    // Set once the note is kept, so trying to send it again doesn't make another.
+    let kept: { id: string; comment: string } | null = null;
     async function store(andSend: boolean) {
       save.setAttribute("disabled", ""); send?.setAttribute("disabled", ""); error.hidden = true;
       try {
-        const note = await api<Note>("/notes", { method: "POST", body: JSON.stringify({ source: "preview", sessionId, port, pageUrl, viewport, element, errors, screenshot: shot, comment: comment.value }) });
-        if (andSend) await api("/notes/send", { method: "POST", body: JSON.stringify({ ids: [note.id], session: sessionId }) });
+        const text = comment.value;
+        if (!kept) {
+          const note = await api<Note>("/notes", { method: "POST", body: JSON.stringify({ source: "preview", sessionId, port, pageUrl, viewport, element, errors, screenshot: shot, comment: text }) });
+          kept = { id: note.id, comment: text };
+        } else if (kept.comment !== text) {
+          await api(`/notes/${encodeURIComponent(kept.id)}`, { method: "PATCH", body: JSON.stringify({ comment: text }) });
+          kept.comment = text;
+        }
+        if (andSend) await api("/notes/send", { method: "POST", body: JSON.stringify({ ids: [kept.id], session: sessionId }) });
         finish();
         toast(andSend ? `Noted and given to ${agentName()}.` : "Noted. Give it to the agent later, alone or with the others.");
         void refresh();

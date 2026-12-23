@@ -84,6 +84,7 @@ func taskRunConfig(req CreateTaskRequest) (config.RunConfig, error) {
 	cfg.ContinueBranch = strings.TrimSpace(req.ContinueBranch)
 	cfg.ExistingPullRequestURL = strings.TrimSpace(req.PullRequestURL)
 	cfg.AllowPushBranch = req.allowPushBranch
+	cfg.ContinueRef, cfg.ContinueCommit = req.continueRef, req.continueCommit
 	cfg.ReviewOutput = req.reviewOutput
 	cfg.ReturnOutput = req.ReturnOutput
 	return cfg, nil

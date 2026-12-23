@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -154,5 +155,43 @@ func TestClosedLookupsMoveOnAfterFailures(t *testing.T) {
 	}
 	if got := m.loops[old].ClosedAs; got != "merged" {
 		t.Errorf("older pull request = %q, want merged: failing ones hold it up", got)
+	}
+}
+
+// savedReviews keeps the last saved state of each review.
+type savedReviews struct {
+	ReviewStore
+	mu    sync.Mutex
+	loops map[string]*ReviewLoop
+}
+
+func (store *savedReviews) SaveReviewLoop(_ context.Context, loop *ReviewLoop) error {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	store.loops[loop.ID] = cloneReviewLoop(loop)
+	return nil
+}
+
+func TestPollingSavesHowAPullRequestWasClosed(t *testing.T) {
+	fake := &fakeForgejo{comments: map[int64]string{}}
+	s, _ := reviewTestServer(t, fake, []string{`{"findings":[]}`}, true)
+	fake.pull.State, fake.pull.Merged = "closed", true
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/pulls") {
+			_, _ = w.Write([]byte("[]"))
+			return
+		}
+		fake.handler(t).ServeHTTP(w, r)
+	}))
+	defer host.Close()
+	t.Setenv("ANVIL_FORGEJO_URL", host.URL)
+	store := &savedReviews{loops: map[string]*ReviewLoop{}}
+	m := s.reviews()
+	m.store = store
+	m.repos["repo1"].Polled = true
+	m.loops["done"] = &ReviewLoop{ID: "done", RepoID: "repo1", PullRequest: 7, Status: "approved", CreatedAt: time.Now()}
+	s.pollReviews(context.Background())
+	if saved := store.loops["done"]; saved == nil || !saved.Closed || saved.ClosedAs != "merged" {
+		t.Fatalf("saved = %+v, want closed as merged", saved)
 	}
 }

@@ -84,12 +84,13 @@ func newServeCommand() *cobra.Command {
 			srv.SetTaskStore(sessionStore)
 			srv.SetScheduleStore(sessionStore)
 			srv.SetWorkspaceTemplateStore(sessionStore)
-			if err := srv.SetReviewStore(cmd.Context(), sessionStore); err != nil {
-				return fmt.Errorf("load pull request reviews: %w", err)
-			}
-			srv.StartReviewPolling(cmd.Context())
 			if err := enableAccounts(cmd.Context(), srv, sessionStore, logger); err != nil {
 				return err
+			}
+			// Needs the accounts: it updates interrupted reviews' comments, with
+			// their owner's connection.
+			if err := srv.SetReviewStore(cmd.Context(), sessionStore); err != nil {
+				return fmt.Errorf("load pull request reviews: %w", err)
 			}
 			if err := srv.SetBrain2Store(cmd.Context(), sessionStore); err != nil {
 				return fmt.Errorf("load brain2 settings: %w", err)
@@ -117,6 +118,7 @@ func newServeCommand() *cobra.Command {
 				defer cancel()
 				warmUpAndCleanUp(ctx, deletedSessions, logger)
 			}()
+			srv.StartReviewPolling(cmd.Context())
 			go srv.RunScheduler(cmd.Context())
 			go srv.RunSleeper(cmd.Context())
 			go srv.StartIntegrations(cmd.Context())
