@@ -103,6 +103,12 @@ func (s *Server) reopenUnreadNotes(session *Session) {
 // file from started on, and returns what was never taken out, and every
 // message it saw.
 func pendingMessages(lines []byte, started time.Time) (queue, seen []string) {
+	take := func(message string) {
+		message = strings.TrimSpace(message)
+		if i := slices.IndexFunc(queue, func(queued string) bool { return strings.TrimSpace(queued) == message }); i >= 0 {
+			queue = slices.Delete(queue, i, i+1)
+		}
+	}
 	for _, line := range strings.Split(string(lines), "\n") {
 		start := strings.Index(line, "{")
 		if start < 0 {
@@ -121,6 +127,7 @@ func pendingMessages(lines []byte, started time.Time) (queue, seen []string) {
 			continue
 		}
 		if entry.Type == "user" {
+			before := len(seen)
 			var text string
 			var blocks []struct {
 				Text string `json:"text"`
@@ -132,6 +139,10 @@ func pendingMessages(lines []byte, started time.Time) (queue, seen []string) {
 					seen = append(seen, block.Text)
 				}
 			}
+			// Read, whichever one the dequeue before it was taken for.
+			for _, message := range seen[before:] {
+				take(message)
+			}
 		}
 		if entry.Type != "queue-operation" {
 			continue
@@ -140,14 +151,20 @@ func pendingMessages(lines []byte, started time.Time) (queue, seen []string) {
 		case "enqueue":
 			queue, seen = append(queue, entry.Content), append(seen, entry.Content)
 		case "dequeue":
-			if len(queue) > 0 {
-				queue = queue[1:]
-			}
-		case "remove":
-			if i := slices.Index(queue, entry.Content); i >= 0 {
+			// It doesn't say which: messages go before notifications.
+			i := slices.IndexFunc(queue, func(message string) bool {
+				return !strings.HasPrefix(strings.TrimSpace(message), "<task-notification>")
+			})
+			if i = max(i, 0); i < len(queue) {
 				queue = slices.Delete(queue, i, i+1)
 			}
-		default: // such as taking all of them back into the input box
+		case "remove", "popOne", "popAll": // the last two: back into the input box
+			if entry.Content == "" {
+				queue = nil
+			} else {
+				take(entry.Content)
+			}
+		default:
 			queue = nil
 		}
 	}

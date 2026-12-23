@@ -92,6 +92,28 @@ func TestPendingMessages(t *testing.T) {
 	}
 }
 
+func TestPendingMessagesFollowsClaudeCodesQueue(t *testing.T) {
+	now := time.Now()
+	const notification = "<task-notification>\ndone\n</task-notification>"
+	in := func(content string) string { return queueLine(now, "enqueue", content) }
+	for name, test := range map[string]struct {
+		lines string
+		want  []string
+	}{
+		"a note goes before a notification":     {in(notification) + in("note") + queueLine(now, "dequeue", ""), []string{notification}},
+		"what was read isn't waiting":           {in("other") + in("note") + queueLine(now, "dequeue", "") + userLine(now, "\n\nnote"), nil},
+		"one taken back leaves the others":      {in("a") + in("b") + queueLine(now, "popOne", "b"), []string{"a"}},
+		"all taken back, one entry each":        {in("a") + in("b") + queueLine(now, "popAll", "a") + queueLine(now, "popAll", "b"), nil},
+		"all taken back, without their text":    {in("a") + in("b") + queueLine(now, "popAll", ""), nil},
+		"an unknown operation clears the lot":   {in("a") + queueLine(now, "something", "x"), nil},
+		"dequeue with only a notification left": {in(notification) + queueLine(now, "dequeue", ""), nil},
+	} {
+		if got, _ := pendingMessages([]byte(test.lines), now.Add(-time.Minute)); !slices.Equal(got, test.want) {
+			t.Errorf("%s: pending = %q, want %q", name, got, test.want)
+		}
+	}
+}
+
 func TestStopAgentReopensNotesItDidNotRead(t *testing.T) {
 	q, now := newQueueTest(t), time.Now()
 	q.start(now.Add(-2 * time.Hour))
