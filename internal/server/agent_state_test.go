@@ -432,3 +432,73 @@ func TestClaudeStartsWithAutoModeAsTheDefault(t *testing.T) {
 		}
 	}
 }
+
+// Moving between the choices redraws only those, and the logo moves by
+// itself; both are recorded from Claude Code. The question stays open.
+func TestMovingBetweenAQuestionsChoices(t *testing.T) {
+	question, err := os.ReadFile("testdata/claude-auto-mode-question.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var moves []string
+	data, err := os.ReadFile("testdata/claude-auto-mode-moves.json")
+	if err != nil || json.Unmarshal(data, &moves) != nil || len(moves) < 3 {
+		t.Fatalf("moves: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "agent.state")
+	if err := os.WriteFile(path, []byte("idle\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	process := &terminalProcess{clients: map[*terminalClient]struct{}{}, done: make(chan struct{}), statePath: path}
+	s := &Server{terminals: map[string]*terminalProcess{"ws:agent": process}}
+	process.broadcast(string(question))
+	for range 50 {
+		process.broadcast("\x1b[H█▟\x1b[7G█▟\x1b[37;3H")
+	}
+	for range 5 {
+		for i, move := range moves {
+			process.noteInput([]string{"\x1b[B", "\x1bOA", "\t"}[i%3])
+			process.broadcast(move)
+			if got := s.terminalActivity("ws:agent"); got.State != "waiting" || got.WaitingFor != "startup" {
+				t.Fatalf("after moving = %+v", got)
+			}
+		}
+	}
+	process.noteInput("\r")
+	process.broadcast("❯ ")
+	if got := s.terminalActivity("ws:agent"); got.State != "idle" {
+		t.Fatalf("after answering = %+v", got)
+	}
+}
+
+// Once the agent has worked, a reply that ends like a question is a reply.
+func TestAReplyIsNotAStartupQuestion(t *testing.T) {
+	reply := "The script prints: Press Enter to continue.\r\n✻ Worked for 12s"
+	for _, looked := range []bool{true, false} {
+		path := filepath.Join(t.TempDir(), "agent.state")
+		report := func(state string, ago time.Duration) {
+			t.Helper()
+			if err := os.WriteFile(path, []byte(state+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			_ = os.Chtimes(path, time.Now(), time.Now().Add(-ago))
+		}
+		process := &terminalProcess{clients: map[*terminalClient]struct{}{}, done: make(chan struct{}), statePath: path}
+		s := &Server{terminals: map[string]*terminalProcess{"ws:agent": process}}
+		report("idle", time.Minute)
+		process.broadcast("❯ ")
+		if looked { // the dashboard may or may not ask in between
+			s.terminalActivity("ws:agent")
+		}
+		report("working", 30*time.Second)
+		process.broadcast(reply)
+		report("idle", 0)
+		if got := s.terminalActivity("ws:agent"); got.State != "idle" {
+			t.Fatalf("looked at before = %v: %+v", looked, got)
+		}
+		process.broadcast(reply)
+		if got := s.terminalActivity("ws:agent"); got.State != "idle" {
+			t.Fatalf("drawn again = %+v", got)
+		}
+	}
+}

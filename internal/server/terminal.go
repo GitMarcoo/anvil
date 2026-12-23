@@ -68,8 +68,14 @@ type terminalProcess struct {
 	// dialogAt is when a startup dialog was drawn that nobody has answered yet
 	// (see noteOutput); dialogCarry is the end of the previous output.
 	// dialogTail counts the visible characters drawn after it.
-	dialogAt    time.Time
-	dialogTail  int
+	dialogAt   time.Time
+	dialogTail int
+	// dialogMoving is set while someone moves between its choices.
+	dialogMoving bool
+	// startedIdle is the idle report the session started with; underway is
+	// set at any other report, when startup is over (see noteReport).
+	startedIdle time.Time
+	underway    bool
 	dialogCarry string
 	done        chan struct{}
 	// startedAt is when the terminal (and the agent in it) started.

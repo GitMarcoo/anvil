@@ -135,6 +135,9 @@ var startupDialogPattern = regexp.MustCompile(`(?i)enter\s+to\s+(confirm|continu
 // terminalControl is a colour, style or title sequence, which can sit inside a word.
 var terminalControl = regexp.MustCompile(`\x1b\[[0-9;:]*m|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
 
+// dialogMove is one or more arrow keys, Tab or Shift+Tab.
+var dialogMove = regexp.MustCompile(`^(?:\x1b[\[O][A-D]|\x1b\[Z|\t)+$`)
+
 const (
 	// startupDialogCarry is how much of the previous output is kept to find
 	// the question's line when it is split between two reads.
@@ -155,13 +158,26 @@ func (p *terminalProcess) noteOutput(data string, now time.Time) {
 	text := func(raw string) string {
 		return ansiPattern.ReplaceAllString(terminalControl.ReplaceAllString(raw, ""), " ")
 	}
-	visible := func(plain string) int { return len([]rune(strings.Join(strings.Fields(plain), ""))) }
+	visible := func(plain string) int {
+		count := 0
+		for _, r := range plain {
+			// Block characters are Claude Code's logo, which moves by itself.
+			if !unicode.IsSpace(r) && !unicode.IsControl(r) && (r < 0x2580 || r > 0x259f) {
+				count++
+			}
+		}
+		return count
+	}
 	before, joinedText := len(text(carry)), text(carry+data)
 	matches := startupDialogPattern.FindAllStringIndex(joinedText, -1)
 	// A match that ends in the carry was seen already, and may have been answered.
 	if last := len(matches) - 1; last >= 0 && matches[last][1] > before {
-		p.dialogAt, p.dialogTail = now, visible(joinedText[matches[last][1]:])
-	} else {
+		// Also when nobody looks at the agent: see whether it is under way.
+		p.noteReport(readAgentReport(p.statePath))
+		if !p.underway {
+			p.dialogAt, p.dialogTail = now, visible(joinedText[matches[last][1]:])
+		}
+	} else if !p.dialogMoving {
 		p.dialogTail += visible(text(data))
 	}
 	joined := carry + data
@@ -171,11 +187,26 @@ func (p *terminalProcess) noteOutput(data string, now time.Time) {
 	p.dialogCarry = joined
 }
 
+// noteReport notices when the agent has got to work, or reports idle a second
+// time: startup is over, and a line that looks like a question is just part
+// of the conversation. The caller holds p.mu.
+func (p *terminalProcess) noteReport(report agentReport, reported bool) {
+	if !reported || p.underway {
+		return
+	}
+	if report.state == "idle" && (p.startedIdle.IsZero() || report.at.Equal(p.startedIdle)) {
+		p.startedIdle = report.at
+		return
+	}
+	p.underway, p.dialogAt = true, time.Time{}
+}
+
 // startupDialog tells whether the agent waits on a startup question: one has
 // been drawn and nobody has answered it. Before the session starts nothing
 // else is on the screen; once it reports idle, the question must still be the
 // last thing there. The caller holds p.mu.
 func (p *terminalProcess) startupDialog(report agentReport, reported bool) bool {
+	p.noteReport(report, reported)
 	if p.dialogAt.IsZero() {
 		return false
 	}
@@ -187,12 +218,20 @@ func (p *terminalProcess) startupDialog(report agentReport, reported bool) bool 
 // older versions not at all after Escape.
 func (p *terminalProcess) noteInput(data string) {
 	escape := data == "\x1b"
-	// Other escape sequences are arrow keys and the browser terminal's own replies.
+	if dialogMove.MatchString(data) {
+		// Moving between a question's choices redraws them, but not the line
+		// it is recognized by; the question stays open.
+		p.mu.Lock()
+		p.dialogMoving = !p.dialogAt.IsZero() && p.dialogTail <= startupDialogTail
+		p.mu.Unlock()
+		return
+	}
+	// Other escape sequences are the browser terminal's own replies.
 	if data == "" || (!escape && strings.HasPrefix(data, "\x1b")) {
 		return
 	}
 	p.mu.Lock()
-	p.dialogAt = time.Time{}
+	p.dialogAt, p.dialogMoving = time.Time{}, false
 	p.mu.Unlock()
 	report, ok := readAgentReport(p.statePath)
 	if !ok || report.state != "waiting" || (report.reason != "permission" && !escape) {
