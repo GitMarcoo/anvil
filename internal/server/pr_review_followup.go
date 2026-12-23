@@ -117,7 +117,7 @@ func (m *reviewManager) markClosedLocked(repoID string, open []forge.PullRequest
 		if loop.Closed != listed || (!listed && len(open) >= openPullRequestsLimit) {
 			continue
 		}
-		loop.Closed = !listed
+		loop.Closed, loop.ClosedAs = !listed, ""
 		changed = append(changed, cloneReviewLoop(loop))
 	}
 	return changed
@@ -405,8 +405,29 @@ func (s *Server) wakeAndSend(ctx context.Context, sessionID, threadID, message s
 		started = process.startedAt
 	}
 	// An agent that is still loading would lose the message. Its last report
-	// may be from before it stopped, so give it some time first.
-	for time.Since(started) < agentLoadTime || (s.terminalActivity(key).State == "working" && time.Since(started) < 3*time.Minute) {
+	// may be from before it stopped, so give it some time first. After that,
+	// one that reports its state takes messages, also while it works; one that
+	// doesn't is waited for a little longer while its screen moves.
+	// A report left by an earlier agent says nothing about this one.
+	statePath := agentStatePath(target.session.WorkspacePath, target.kind)
+	earlier := func(report agentReport) bool {
+		process := s.chatProcess(target)
+		return process != nil && !report.at.IsZero() && report.at.Equal(process.earlierReport())
+	}
+	for {
+		since := time.Since(started)
+		if since >= agentLoadTime {
+			report, reported := readAgentReport(statePath)
+			reported = reported && !earlier(report)
+			activity := s.terminalActivity(key)
+			if reported || activity.State != "working" {
+				break
+			}
+			if since >= agentLoadLimit {
+				s.logger.Warn("agent reported nothing since it started; typing anyway", "session_id", sessionID, "thread", threadID, "after", since.Round(time.Second), "last_report", report.state)
+				break
+			}
+		}
 		if err := waitFor(ctx, followUpPoll); err != nil {
 			return errors.New("the agent took too long to start")
 		}
@@ -421,12 +442,11 @@ func (s *Server) wakeAndSend(ctx context.Context, sessionID, threadID, message s
 	case "not-started":
 		return errors.New("the agent stopped; open the workspace to see why")
 	}
-	statePath := agentStatePath(target.session.WorkspacePath, target.kind)
 	before, reported := readAgentReport(statePath)
 	if _, err := s.sendToAgent(ctx, target, message, ""); err != nil {
 		return err
 	}
-	if !reported || before.state != "idle" {
+	if !reported || (before.state != "idle" && !earlier(before)) {
 		// A busy agent gets it after its current step, and one that doesn't
 		// report its state can't be checked.
 		return nil
@@ -443,7 +463,7 @@ var pickUpTime = 30 * time.Second
 func confirmPickedUp(ctx context.Context, statePath string, before agentReport) error {
 	deadline := time.Now().Add(pickUpTime)
 	for {
-		if now, ok := readAgentReport(statePath); ok && (now.state != "idle" || !now.at.Equal(before.at)) {
+		if now, ok := readAgentReport(statePath); ok && (now.state != before.state || !now.at.Equal(before.at)) {
 			return nil
 		}
 		if !time.Now().Before(deadline) {
@@ -463,6 +483,9 @@ var errDeliveryUnconfirmed = errors.New("Anvil typed it, but the agent didn't st
 
 // agentLoadTime is how long a just started agent gets before it is typed to.
 var agentLoadTime = 20 * time.Second
+
+// agentLoadLimit is how long one that reports nothing is waited for.
+var agentLoadLimit = 45 * time.Second
 
 func waitFor(ctx context.Context, wait time.Duration) error {
 	select {

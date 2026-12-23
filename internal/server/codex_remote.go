@@ -322,7 +322,7 @@ func (s *Server) restartCodex(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
-	_, _ = s.codexRunner()(ctx, "exec", sandboxNameFor(session), "--", "sh", "-c", "tmux -L anvil kill-session -t "+terminalShellQuote(kind)+" 2>/dev/null; true")
+	_, _ = s.codexRunner()(ctx, "exec", sandboxNameFor(session), "--", "sh", "-c", "tmux -L anvil kill-session -t "+tmuxSession(kind)+" 2>/dev/null; true")
 	s.terminalsMu.Lock()
 	process := s.terminals[key]
 	delete(s.terminals, key)

@@ -141,7 +141,7 @@ func TestRestartCodexEndsTmuxSessionAndTerminal(t *testing.T) {
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("%d: %s", w.Code, w.Body.String())
 	}
-	if joined := strings.Join(gotArgs, " "); !strings.Contains(joined, "exec anvil-work") || !strings.Contains(joined, "kill-session -t 'agent-fix-ui'") {
+	if joined := strings.Join(gotArgs, " "); !strings.Contains(joined, "exec anvil-work") || !strings.Contains(joined, "kill-session -t '=agent-fix-ui'") {
 		t.Fatalf("args = %q", joined)
 	}
 }

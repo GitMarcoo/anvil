@@ -19,7 +19,7 @@ export type ReviewRound = {
 export type ReviewLoop = {
   id: string; repoId: string; repo: string; pullRequest: number; pullRequestUrl: string; title?: string; headBranch: string; baseBranch?: string; headSha?: string;
   status: string; outcome?: string; note?: string; maxRounds: number; rounds: ReviewRound[]; questions?: string[]; createdAt: string; updatedAt: string;
-  runningTask?: string; runningStep?: "review" | "fix" | "author"; fromFork?: boolean; closed?: boolean;
+  runningTask?: string; runningStep?: "review" | "fix" | "author"; fromFork?: boolean; closed?: boolean; closedAs?: "merged" | "closed";
   followUp?: { action: string; status: "sending" | "sent" | "fixing" | "done" | "failed"; error?: string; session?: string; thread?: string; created?: boolean; review?: string; at: string };
   // latest is the pull request's newest review, needsYou one that left
   // something nobody dealt with, and agent who made the pull request.

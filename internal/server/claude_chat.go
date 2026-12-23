@@ -213,7 +213,7 @@ func (s *Server) agentChatHandler(w http.ResponseWriter, r *http.Request) {
 	if reported {
 		response.State, response.WaitingFor = report.state, report.reason
 		if report.state == "waiting" {
-			screen, err := s.codexRunner()(ctx, "exec", sandboxNameFor(target.session), "--", "sh", "-c", "tmux -L anvil capture-pane -p -J -t "+terminalShellQuote(target.kind)+" 2>/dev/null; true")
+			screen, err := s.codexRunner()(ctx, "exec", sandboxNameFor(target.session), "--", "sh", "-c", "tmux -L anvil capture-pane -p -J -t "+tmuxPane(target.kind)+" 2>/dev/null; true")
 			text := string(screen)
 			if err != nil || strings.TrimSpace(stripSBXTerminalNoise(text)) == "" {
 				// No tmux in the sandbox: read the end of the agent's output instead.
@@ -699,7 +699,7 @@ func (s *Server) sendToAgent(ctx context.Context, target *chatTarget, text, key 
 		return http.StatusOK, nil
 	}
 	tmux := "tmux -L anvil "
-	pane := terminalShellQuote(target.kind)
+	pane := tmuxPane(target.kind)
 	var script string
 	switch {
 	case key != "":

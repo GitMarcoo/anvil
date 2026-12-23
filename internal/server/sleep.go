@@ -183,6 +183,7 @@ func (s *Server) sleepIdleSessions(ctx context.Context, now time.Time) {
 
 func (s *Server) putToSleep(ctx context.Context, session *Session) {
 	logger := s.logger.With("session_id", session.ID)
+	s.reopenUnreadNotes(session)
 	s.closeSessionTerminals(session.ID)
 	stopCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()

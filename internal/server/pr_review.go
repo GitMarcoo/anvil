@@ -65,9 +65,11 @@ type ReviewLoop struct {
 	// FromFork means Anvil cannot push to the head branch.
 	FromFork bool `json:"fromFork,omitempty"`
 	// Closed is set once the pull request is no longer open.
-	Closed  bool   `json:"closed,omitempty"`
-	Status  string `json:"status"` // running, approved, open-findings, stopped, failed, interrupted
-	Outcome string `json:"outcome,omitempty"`
+	Closed bool `json:"closed,omitempty"`
+	// ClosedAs is merged or closed, once Anvil has asked the git host.
+	ClosedAs string `json:"closedAs,omitempty"`
+	Status   string `json:"status"` // running, approved, open-findings, stopped, failed, interrupted
+	Outcome  string `json:"outcome,omitempty"`
 	// Note explains a difference from the usual review (a fork, unreadable
 	// settings).
 	Note      string        `json:"note,omitempty"`
@@ -253,12 +255,15 @@ type reviewManager struct {
 	running map[string]string // "repoID#number" → loop id
 	// polled is the head commit and draft state the poller last acted on.
 	polled map[string]string
-	store  ReviewStore
+	// lookupFailed is when asking whether a closed pull request was merged
+	// last failed, by loop id.
+	lookupFailed map[string]time.Time
+	store        ReviewStore
 }
 
 func (s *Server) reviews() *reviewManager {
 	s.reviewsOnce.Do(func() {
-		s.reviewState = &reviewManager{repos: map[string]*ReviewRepo{}, loops: map[string]*ReviewLoop{}, running: map[string]string{}, polled: map[string]string{}}
+		s.reviewState = &reviewManager{repos: map[string]*ReviewRepo{}, loops: map[string]*ReviewLoop{}, running: map[string]string{}, polled: map[string]string{}, lookupFailed: map[string]time.Time{}}
 	})
 	return s.reviewState
 }

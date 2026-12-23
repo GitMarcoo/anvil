@@ -15,9 +15,25 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
   took everything Anvil typed as an answer to it. Anvil now starts it so that
   it doesn't ask, and any other startup question shows the agent as waiting
   for you instead of idle; nothing is typed into it.
+- **Notes and review messages arrive sooner.** An agent that just started and
+  was already working, for example because you were typing to it, got them only
+  after three minutes. Now they are sent about 20 seconds after its start.
+- **Notes a stopped agent didn't get to are open again.** An agent that is
+  stopped forgets messages still in its queue; its notes now go back to Open
+  and say why, instead of staying marked as given.
+- **Messages for Main no longer reach another agent.** In sandboxes with tmux,
+  a message, screen read or restart meant for Main could go to an extra session
+  while Main wasn't running.
 
 ### Added
 
+- **Stop from the Studio.** An agent's panel has **Stop agent**, which ends only
+  that agent, and **Stop workspace**. Files and conversations are kept. Over
+  the API: `POST /sessions/<id>/agent/stop`.
+- **Merged and closed pull requests have their own tab** on the Reviews page,
+  marked Merged or Closed.
+- **Famous names in the Studio.** Agents are now called Albert Einstein, Eren
+  Yeager and the like. Everyone gets a new name once.
 - **Notes everywhere.** The note button floats in the bottom-right corner, and
   a preview opened in its own tab has one too, which also gives all waiting
   notes to the workspace's agent at once. A note counts as given only once an

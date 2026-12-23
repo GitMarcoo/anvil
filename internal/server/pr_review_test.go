@@ -53,6 +53,7 @@ type testPull struct {
 	URL     string `json:"html_url"`
 	Title   string `json:"title"`
 	State   string `json:"state"`
+	Merged  bool   `json:"merged"`
 	Draft   bool   `json:"draft"`
 	HeadRef struct {
 		Ref  string `json:"ref"`

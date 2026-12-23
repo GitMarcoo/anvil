@@ -97,7 +97,7 @@ func (s *Server) agentLinkHandler(w http.ResponseWriter, r *http.Request) {
 	if session.Status == "running" {
 		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 		defer cancel()
-		output, err := s.codexRunner()(ctx, "exec", sandboxNameFor(session), "--", "sh", "-c", "tmux -L anvil capture-pane -p -J -S -5000 -t "+terminalShellQuote(kind)+" 2>/dev/null; true")
+		output, err := s.codexRunner()(ctx, "exec", sandboxNameFor(session), "--", "sh", "-c", "tmux -L anvil capture-pane -p -J -S -5000 -t "+tmuxPane(kind)+" 2>/dev/null; true")
 		if err == nil {
 			link.URL = lastClaudeSessionURL(string(output))
 		}

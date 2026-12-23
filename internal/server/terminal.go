@@ -276,6 +276,8 @@ func (s *Server) ensureTerminalProcess(session *Session, id string, shell bool, 
 			kind = threadAgentKind(thread.ID)
 		}
 		statePath = agentStatePath(session.WorkspacePath, kind)
+		// Says something about the previous connection only.
+		_ = safefs.RemoveAll(session.WorkspacePath, filepath.Join(".git", "anvil-terminal", filepath.Base(attachedPath("", kind))))
 	}
 	// Read before starting: the start script removes an earlier agent's
 	// report only once it runs in the sandbox.
@@ -356,6 +358,8 @@ func writeTerminalFiles(workspacePath string, kind string, startCommand string) 
 		if setup, err = writeAgentStateFiles(workspacePath, kind); err != nil {
 			return "", "", err
 		}
+		// The agent takes over this script's process (see stopAgentScript).
+		setup += "echo $$ >" + terminalShellQuote(agentPIDPath(workspacePath, kind)) + "\n"
 	}
 	script := setup + "cd " + terminalShellQuote(workspacePath) + " || exit 1\n" + startCommand + "\n"
 	if err := safefs.WriteGitFile(scriptPath, []byte(script), 0o644); err != nil {
@@ -378,11 +382,36 @@ func terminalLaunchCommand(kind string, scriptPath string, confPath string) stri
 	pidFile := terminalShellQuote("/tmp/anvil-terminal-" + kind + ".pid")
 	return `case "${TERM:-}" in ""|dumb) TERM=xterm-256color;; esac; export TERM COLORTERM=truecolor; ` +
 		`if command -v tmux >/dev/null 2>&1; then ` +
+		`if tmux -L anvil has-session -t ` + tmuxSession(kind) + ` 2>/dev/null; then : >` + terminalShellQuote(attachedPath(filepath.Dir(scriptPath), kind)) + `; fi; ` +
 		`tmux -L anvil -f ` + terminalShellQuote(confPath) + ` new-session -A -s ` + kind + ` "sh ` + script + `" && exit 0; ` +
 		`fi; ` +
 		`if [ -f ` + pidFile + ` ]; then anvil_old_pid=$(cat ` + pidFile + `); [ -n "$anvil_old_pid" ] && kill "$anvil_old_pid" 2>/dev/null; fi; ` +
 		`echo $$ > ` + pidFile + `; exec sh ` + script
 }
+
+// attachedPath is the file the launch command leaves when it connects to an
+// agent that was already running instead of starting one.
+func attachedPath(dir, kind string) string { return filepath.Join(dir, kind+".attached") }
+
+// earlierReport is the time of the report an earlier agent left, or zero when
+// there was none or this terminal connected to the agent that wrote it.
+func (p *terminalProcess) earlierReport() time.Time {
+	if p.leftoverAt.IsZero() {
+		return time.Time{}
+	}
+	kind := strings.TrimSuffix(filepath.Base(p.statePath), ".state")
+	if _, err := safefs.ReadGitFile(attachedPath(filepath.Dir(p.statePath), kind), 16); err == nil {
+		return time.Time{}
+	}
+	return p.leftoverAt
+}
+
+// tmuxSession and tmuxPane name exactly that terminal. Without the "=", tmux
+// takes a session that only starts with the name, so "agent" would reach
+// "agent-fix-ui" while Main isn't running.
+func tmuxSession(kind string) string { return terminalShellQuote("=" + kind) }
+
+func tmuxPane(kind string) string { return terminalShellQuote("=" + kind + ":") }
 
 // claudeChoice is the model and effort a Claude Code agent starts with.
 type claudeChoice struct{ model, effort string }

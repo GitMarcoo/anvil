@@ -109,6 +109,9 @@ type StudioActions = {
   onOpen: (workspace: StudioWorkspace, threadId?: string) => void;
   onWake: (workspace: StudioWorkspace) => Promise<void>;
   onStartAgent: (workspace: StudioWorkspace, threadId?: string) => Promise<void>;
+  // onStopAgent ends one agent, onStopWorkspace the whole sandbox.
+  onStopAgent: (workspace: StudioWorkspace, threadId?: string) => Promise<void>;
+  onStopWorkspace: (workspace: StudioWorkspace) => Promise<void>;
   // onOpenRuns shows scheduled and one-off runs on the Schedules page.
   onOpenRuns: () => void;
   // onOpenReview opens a pull request review's page on one of its runs.
@@ -170,11 +173,12 @@ function runNote(run: StudioRun) {
   return run.result === "no_changes" ? "Finished without changing anything, so there is no pull request." : run.branch ? `Finished and pushed ${run.branch}.` : "Finished.";
 }
 
-function AgentPanel({ agent, person, progress, onClose, width, onWidth, expanded, onExpand, displayName, repoName, canWake, onOpen, onWake, onStartAgent, onOpenRuns, onOpenReview, renderAgent }: StudioActions & PanelSize & { agent: StudioAgent; person: string; progress: Progress; onClose: () => void }) {
+function AgentPanel({ agent, person, progress, onClose, width, onWidth, expanded, onExpand, displayName, repoName, canWake, onOpen, onWake, onStartAgent, onStopAgent, onStopWorkspace, onOpenRuns, onOpenReview, renderAgent }: StudioActions & PanelSize & { agent: StudioAgent; person: string; progress: Progress; onClose: () => void }) {
   const { workspace, mood } = agent;
   const xp = xpOf(progress), level = levelFor(xp);
   const count = (items: string[]) => `${items.length} pull request${items.length === 1 ? "" : "s"}`;
   const [busy, setBusy] = useState(false);
+  const [stopping, setStopping] = useState<"" | "agent" | "workspace">("");
   const [error, setError] = useState("");
   // Watching is the default, because replying resizes the agent's terminal.
   const [replying, setReplying] = useState(false);
@@ -186,7 +190,7 @@ function AgentPanel({ agent, person, progress, onClose, width, onWidth, expanded
   }
   const explanation: Record<Mood, string> = {
     working: "", idle: agent.reported ? "Done, and ready for its next instruction." : agent.watchable ? "Nothing on its screen for 90 seconds, so it is probably done. This agent doesn't report its state to Anvil: look at its screen to be sure." : "",
-    off: "This agent hasn't been started yet.", starting: "The sandbox is starting.",
+    off: "This agent isn't running. Starting it continues its conversation, if it has one.", starting: "The sandbox is starting.",
     sleeping: "The sandbox is off. Files, branch and history are kept.", "needs-you": agent.waitingFor ? waitingExplanation[agent.waitingFor] || waitingExplanation.question : workspace.error || "The sandbox stopped with an error."
   };
   const facts: [string, ReactNode][] = [["Agent", kindLabels[agent.kind] || agent.kind], agent.run ? ["Started by", agent.run.reviewStep ? `Review of pull request #${agent.run.reviewPullRequest}` : agent.run.scheduleId ? `Schedule “${agent.name}”` : "A one-off run"] : ["Workspace", displayName(workspace)]];
@@ -230,6 +234,15 @@ function AgentPanel({ agent, person, progress, onClose, width, onWidth, expanded
       {running && !chatting && <button type="button" className={replying ? "" : "primary"} onClick={() => setReplying(!replying)}>{replying ? "Back to watching" : agent.waitingFor ? "Answer here" : "Reply here"}</button>}
       <button type="button" onClick={() => onOpen(workspace, agent.threadId)}>{mood === "sleeping" && workspace.sleepReason === "idle" ? "Wake and open" : "Open workspace"}</button>
       {agent.pullRequestUrl && <a href={agent.pullRequestUrl} target="_blank" rel="noreferrer">Pull request ↗</a>}
+      {running && agent.watchable && <button type="button" className="stop" disabled={busy} title="Ends this agent only. Its conversation and files are kept." onClick={() => {
+        if (mood === "working" && !window.confirm(`${person} is working. Stop anyway? What it wrote so far is kept.`)) return;
+        setStopping("agent"); void run(() => onStopAgent(workspace, agent.threadId)).finally(() => setStopping(""));
+      }}>{stopping === "agent" ? "Stopping…" : "Stop agent"}</button>}
+      {workspace.status === "running" && <button type="button" className="stop" disabled={busy} title="Stops the sandbox with all its agents. Files, branch and history are kept." onClick={() => {
+        const others = agentsOf(workspace).filter((other) => other.key !== agent.key && (other.mood === "working" || other.mood === "idle" || other.waitingFor)).length;
+        if (!window.confirm(`Stop the workspace ${displayName(workspace)}?${others ? ` ${others} other agent${others === 1 ? "" : "s"} in it stop${others === 1 ? "s" : ""} too.` : ""} Files, branch and history are kept.`)) return;
+        setStopping("workspace"); void run(() => onStopWorkspace(workspace)).finally(() => setStopping(""));
+      }}>{stopping === "workspace" ? "Stopping…" : "Stop workspace"}</button>}
     </footer>}
     <details className="studio-details" key={running || conversation ? "screen" : "facts"} open={!running && !conversation}>
       <summary>Task and details</summary>

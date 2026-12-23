@@ -88,6 +88,7 @@ func (s *Server) stopSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "session is not running")
 		return
 	}
+	s.reopenUnreadNotes(session)
 	s.closeSessionTerminals(id)
 	if err := s.stopper(r.Context(), session, s.logger.With("session_id", id)); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

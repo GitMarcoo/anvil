@@ -207,7 +207,7 @@ func TestAgentInputPastesTheMessageAndPressesEnter(t *testing.T) {
 		t.Fatalf("%d: %s", w.Code, w.Body.String())
 	}
 	encoded := base64.StdEncoding.EncodeToString([]byte(message))
-	for _, part := range []string{"has-session -t 'agent'", "printf '%s' '" + encoded + "' | base64 -d", "paste-buffer -p -d -b anvil-chat -t 'agent'", "send-keys -t 'agent' Enter"} {
+	for _, part := range []string{"has-session -t '=agent:'", "printf '%s' '" + encoded + "' | base64 -d", "paste-buffer -p -d -b anvil-chat -t '=agent:'", "send-keys -t '=agent:' Enter"} {
 		if !strings.Contains(script, part) {
 			t.Errorf("script lacks %q: %s", part, script)
 		}
@@ -227,10 +227,10 @@ func TestAgentInputKeys(t *testing.T) {
 		s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/sessions/work/agent/input", strings.NewReader(body)))
 		return w
 	}
-	if w := send(`{"key":"2"}`); w.Code != http.StatusOK || !strings.HasSuffix(script, "send-keys -t 'agent' 2") {
+	if w := send(`{"key":"2"}`); w.Code != http.StatusOK || !strings.HasSuffix(script, "send-keys -t '=agent:' 2") {
 		t.Fatalf("%d %s: %s", w.Code, w.Body.String(), script)
 	}
-	if w := send(`{"key":"escape"}`); w.Code != http.StatusOK || !strings.HasSuffix(script, "send-keys -t 'agent' Escape") {
+	if w := send(`{"key":"escape"}`); w.Code != http.StatusOK || !strings.HasSuffix(script, "send-keys -t '=agent:' Escape") {
 		t.Fatalf("%d: %s", w.Code, script)
 	}
 	if w := send(`{"key":"C-c; rm -rf /"}`); w.Code != http.StatusBadRequest {

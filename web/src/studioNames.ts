@@ -2,14 +2,32 @@ import { useEffect, useMemo, useRef } from "react";
 import { hash } from "./StudioArt";
 import type { StudioAgent } from "./studioAgents";
 
-// Everyone in the Studio has a first name, so five workspaces don't hold five
-// people called "Main". What they are (Main, a session, a schedule, a reviewer)
-// stays next to it. Names are only used in the Studio.
-const names = `Ada Alba Alma Amos Anouk Anton Arlo Asa Astrid Aya Bea Benno Bess Birk Bo Bram Briar Bruno Cleo Cato Celia Cosmo Cyra Dag Dara Dante Dilan Dora Ebba Edda Eli Elio Elke Ember Emil Enzo Esme Ezra
-  Faye Felix Fenna Fern Finn Flora Freya Gaia Gus Greta Hana Hugo Hedda Hope Ida Idris Iggy Ilse Imani Ines Ingo Iris Isla Ivo Ivy Jace Jada Jonas Jools Joss Juno Kai Kaia Kasper Kira Kit Klaas Koa Lars Lena Leo Levi Lia Linus Lotte Lou Luca Luna Mabel Mads Maeve Mara Mats Maya Mika Mila Milo Mina Moss Nadia Nell Nico Nina Noor Nora Odin Olga Oona Orla Oskar Otis Otto Pax Penn Petra Pia Pim Pip Polly
-  Quinn Rafa Ravi Remy Rhea Rico Rio Roos Rosa Ruby Rufus Rune Sage Sami Sanne Saskia Silas Sol Stella Suki Sven Tara Tess Theo Thea Tilda Timo Tove Uma Uri Vera Vida Vigo Wanda Wes Willa Wren Xeno Yara Yuki Yves Zane Zara Zeno Ziggy Zoe`.split(/\s+/);
+// Everyone in the Studio is someone famous, from history or anime, so five
+// workspaces don't hold five people called "Main". What they are (Main, a
+// session, a schedule, a reviewer) stays next to it. Names are only used in
+// the Studio.
+const names = `Albert Einstein, Eren Yeager, Mikasa Ackerman, Marie Curie, Levi Ackerman, Isaac Newton, Armin Arlert, Hange Zoë,
+  Ada Lovelace, Naruto Uzumaki, Alan Turing, Sasuke Uchiha, Sakura Haruno, Grace Hopper, Kakashi Hatake, Nikola Tesla,
+  Itachi Uchiha, Jiraiya, Galileo Galilei, Rock Lee, Charles Darwin, Goku, Vegeta, Leonardo da Vinci, Gohan,
+  Vincent van Gogh, Piccolo, Bulma, Rembrandt, Krillin, Frida Kahlo, Monkey D. Luffy, Roronoa Zoro, Pablo Picasso, Nami,
+  Salvador Dalí, Usopp, Sanji, Johannes Vermeer, Tony Chopper, Claude Monet, Nico Robin, Franky, Bob Ross, Light Yagami,
+  Mozart, L Lawliet, Ryuk, Beethoven, Edward Elric, Bach, Alphonse Elric, Roy Mustang, Chopin, Winry Rockbell,
+  Elvis Presley, Tanjiro Kamado, Nezuko Kamado, Freddie Mercury, Zenitsu Agatsuma, David Bowie, Inosuke Hashibira,
+  Gojo Satoru, Jimi Hendrix, Yuji Itadori, Louis Armstrong, Megumi Fushiguro, Nobara Kugisaki, Ella Fitzgerald,
+  Nanami Kento, Cleopatra, Izuku Midoriya, All Might, Julius Caesar, Katsuki Bakugo, Napoleon, Shoto Todoroki,
+  Ochaco Uraraka, Joan of Arc, Saitama, Socrates, Genos, Gon Freecss, Plato, Killua Zoldyck, Aristotle, Kurapika, Leorio,
+  Archimedes, Hisoka, Pythagoras, Ichigo Kurosaki, Rukia Kuchiki, Hypatia, Kisuke Urahara, Confucius, Spike Spiegel,
+  Faye Valentine, Spinoza, Jet Black, Descartes, Lelouch, C.C., Shakespeare, Shinji Ikari, Jane Austen, Rei Ayanami,
+  Asuka Langley, Mark Twain, Sailor Moon, Oscar Wilde, Totoro, Chihiro, Agatha Christie, Howl, Edgar Allan Poe, Kiki,
+  Ponyo, Jules Verne, Ash Ketchum, Mary Shelley, Pikachu, Misty, J.R.R. Tolkien, Brock, Charlie Chaplin, Jotaro Kujo,
+  Joseph Joestar, Audrey Hepburn, Dio Brando, Bruce Lee, Frieren, Fern, Marilyn Monroe, Himmel, Houdini, Anya Forger,
+  Loid Forger, Amelia Earhart, Yor Forger, Neil Armstrong, Bond Forger, Mob, Yuri Gagarin, Reigen Arataka, Marco Polo,
+  Denji, Power, Carl Sagan, Makima, Stephen Hawking, Inuyasha, Kagome, Richard Feynman, Astro Boy, Rosalind Franklin,
+  Doraemon, Vash the Stampede, Katherine Johnson, Senku Ishigami, Hedy Lamarr, Shoyo Hinata, Tobio Kageyama, Johan Cruijff,
+  Violet Evergarden, Muhammad Ali, Holo, Pelé`.split(/,\s+/);
 
-const storageKey = "anvil.studio.names";
+// Another key than the first names had, so everyone gets a new one once.
+const storageKey = "anvil.studio.famous-names", oldStorageKey = "anvil.studio.names";
 // How many people who left are remembered, so their name isn't given away.
 const remembered = 80;
 
@@ -52,7 +70,7 @@ export function usePeopleNames(agents: Pick<StudioAgent, "key">[]): Record<strin
     return people.current;
   }, [signature]);
   useEffect(() => {
-    if (signature) try { window.localStorage.setItem(storageKey, JSON.stringify(named)); } catch { /* storage blocked: remembered until reload */ }
+    if (signature) try { window.localStorage.setItem(storageKey, JSON.stringify(named)); window.localStorage.removeItem(oldStorageKey); } catch { /* storage blocked: remembered until reload */ }
   }, [named]);
   return named;
 }

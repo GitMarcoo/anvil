@@ -79,6 +79,7 @@ export function PullRequestReviews({ repositories, repoName, pageVisible, worksp
   const [notice, setNotice] = useState("");
   const [expandedPull, setExpandedPull] = useState("");
   const [showAll, setShowAll] = useState(false);
+  const [tab, setTab] = useState<"open" | "closed">("open");
   // ?review= opens a review's page and &run= one of its agents' sessions;
   // links in the pull request comment use them.
   const [selected, setSelected] = useState(() => new URLSearchParams(window.location.search).get("review") || "");
@@ -146,7 +147,11 @@ export function PullRequestReviews({ repositories, repoName, pageVisible, worksp
     }} />;
   if (selected && !loaded) return <div className="empty-card loading-card"><span className="loader small" /> Loading the review…</div>;
 
-  const pulls = groupByPull(loops);
+  const allPulls = groupByPull(loops);
+  // A review still running keeps its pull request with the open ones.
+  const isClosed = (loop: ReviewLoop) => !!loop.closed && loop.status !== "running";
+  const closedPulls = allPulls.filter((pull) => isClosed(pull.latest)), openPulls = allPulls.filter((pull) => !isClosed(pull.latest));
+  const pulls = tab === "closed" ? closedPulls : openPulls;
   // reviewRow is two short lines; the review's page has the rest.
   function reviewRow(loop: ReviewLoop, isEarlier: boolean, more?: React.ReactNode) {
     const last = loop.rounds[loop.rounds.length - 1], left = openFindings(loop).length, questions = loop.questions?.length || 0;
@@ -172,6 +177,7 @@ export function PullRequestReviews({ repositories, repoName, pageVisible, worksp
       <div className="task-card-actions">
         {more}
         {loop.needsYou ? <span className="pr-review-needs-you">Needs you</span>
+          : isClosed(loop) ? <span className={`task-status ${loop.closedAs || "closed"}`}>{loop.closedAs === "merged" ? "Merged" : "Closed"}</span>
           : <span className={`task-status ${loop.status === "approved" ? "completed" : loop.status === "running" ? "running" : "failed"}`}>{statusLabels[loop.status] || loop.status}</span>}
       </div>
     </article>;
@@ -237,9 +243,13 @@ export function PullRequestReviews({ repositories, repoName, pageVisible, worksp
         ))}
       </ul>}
 
-      <div className="tasks-heading"><h2>Recent reviews</h2><span>{pulls.length} {pulls.length === 1 ? "pull request" : "pull requests"}</span></div>
+      <div className="tasks-heading"><h2>Reviews</h2>
+        <div className="notes-tabs pr-review-tabs" role="tablist">
+          {([["open", "Open", openPulls.length], ["closed", "Merged & closed", closedPulls.length]] as const).map(([key, label, count]) => <button key={key} type="button" role="tab" aria-selected={tab === key} className={tab === key ? "active" : ""} onClick={() => { setTab(key); setShowAll(false); setExpandedPull(""); }}>{label} <span>{count}</span></button>)}
+        </div></div>
       {!loaded ? <div className="empty-card loading-card"><span className="loader small" /> Loading reviews…</div>
         : loops.length === 0 ? <div className="empty-card">No reviews yet. They start when a pull request is opened in a repository above, or with Review now.</div>
+        : pulls.length === 0 ? <div className="empty-card">{tab === "open" ? "No open pull requests with a review. Merged and closed ones are in the other tab." : "No merged or closed pull requests yet."}</div>
         : <div className="task-list pr-review-loops">
           {(showAll ? pulls : pulls.slice(0, shownPulls)).map(({ key, latest, earlier }) => {
             const expanded = expandedPull === key;

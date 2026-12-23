@@ -79,6 +79,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /sessions/{id}/codex/login", s.startCodexLogin)
 	mux.HandleFunc("POST /sessions/{id}/codex/restart", s.restartCodex)
 	mux.HandleFunc("POST /sessions/{id}/agent/start", s.startAgentHandler)
+	mux.HandleFunc("POST /sessions/{id}/agent/stop", s.stopAgentHandler)
 	mux.HandleFunc("GET /sessions/{id}/agent/link", s.agentLinkHandler)
 	mux.HandleFunc("GET /sessions/{id}/agent/chat", s.agentChatHandler)
 	mux.HandleFunc("POST /sessions/{id}/agent/input", s.agentInputHandler)

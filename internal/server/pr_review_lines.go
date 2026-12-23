@@ -112,7 +112,7 @@ func (s *Server) saveResolved(loop *ReviewLoop) {
 	m.mu.Lock()
 	if stored := m.loops[loop.ID]; stored != nil {
 		// A person may have followed up on it meanwhile.
-		loop.FollowUp, loop.Closed = stored.FollowUp, stored.Closed
+		loop.FollowUp, loop.Closed, loop.ClosedAs = stored.FollowUp, stored.Closed, stored.ClosedAs
 	}
 	saved := cloneReviewLoop(loop)
 	m.loops[loop.ID] = saved
