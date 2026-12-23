@@ -44,10 +44,12 @@ export const builtInCommands: SlashCommand[] = [
 ];
 
 // matchingCommands returns the commands for what is typed so far ("/" and the
-// start of a name), names starting with it first, then names containing it.
+// start of a name): the exact name first, then names starting with it, then
+// names containing it.
 export function matchingCommands(commands: SlashCommand[], typed: string): SlashCommand[] {
   const query = typed.replace(/^\//, "").toLowerCase();
-  const starts = commands.filter((command) => command.name.toLowerCase().startsWith(query));
+  const exact = (command: SlashCommand) => Number(command.name.toLowerCase() === query);
+  const starts = commands.filter((command) => command.name.toLowerCase().startsWith(query)).sort((a, b) => exact(b) - exact(a));
   const contains = commands.filter((command) => !command.name.toLowerCase().startsWith(query) && (command.name.toLowerCase().includes(query) || (query.length > 2 && (command.description || "").toLowerCase().includes(query))));
   return [...starts, ...contains].slice(0, 50);
 }

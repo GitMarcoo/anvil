@@ -64,6 +64,8 @@ type Server struct {
 	reviewPoll             time.Duration
 	events                 eventHub
 	agentMessageLog        agentMessageLog
+	agentLocks             keyedLocks
+	sleeping               sync.Map // workspaces being put to sleep; see wakeSession
 	workspaceTemplateStore WorkspaceTemplateStore
 	secrets                SecretManager
 	auth                   *authState

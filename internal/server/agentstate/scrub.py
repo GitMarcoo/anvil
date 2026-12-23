@@ -22,16 +22,29 @@ PATTERNS = [
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")),
     ("age-key", re.compile(r"\bAGE-SECRET-KEY-1[0-9A-Z]{50,}")),
 ]
-# user:password@ in URLs. The scheme and host stay.
-URL_LOGIN = re.compile(r"\b([a-z][a-z0-9+.-]*://)(?!\[REDACTED)[^\s/:@]+:[^\s/@]+@")
-# Authorization headers and similar.
-BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{16,}")
-# password=..., "api_key": "...", TOKEN: ... The name stays, the value goes.
-ASSIGNED = re.compile(
-    r"(?i)([\"']?[A-Za-z0-9_.-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|apikey"
-    r"|private[_-]?key|access[_-]?key|credential)[A-Za-z0-9_.-]*[\"']?[ \t]*[:=][ \t]*)"
-    r"([\"']?)([^\s\"',;(){}\[\]<>]{8,})\2"
+# user:password@ in URLs, or a token alone (16 or more characters with a digit;
+# git@ and other names stay). The scheme and host stay.
+URL_LOGIN = re.compile(
+    r"\b([a-z][a-z0-9+.-]*://)(?!\[REDACTED)"
+    r"(?:[^\s/:@]*:[^\s/@]+|(?=[^\s/:@]*[0-9])[^\s/:@]{16,}:?)@"
 )
+# Authorization headers and similar.
+BEARER = re.compile(
+    r"(?i)\b(bearer|basic|authorization[\"'\\]*\s*[:=]\s*[\"'\\]*token)\s+[A-Za-z0-9._~+/=-]{16,}"
+)
+# password=..., "api_key": "...", TOKEN: ... The name stays, the value goes. A
+# quoted value runs to its closing quote; in JSON inside a string the quotes are
+# escaped themselves (\"), and the same number of backslashes closes it.
+NAME = (
+    r"(?i)((?:\\*[\"'])?(?<![A-Za-z0-9_.-])(?:[A-Za-z0-9_.-]*(?:password|passwd|passphrase|secret|token"
+    r"|api[_-]?key|apikey|private[_-]?key|access[_-]?key|credential)[A-Za-z0-9_.-]*"
+    r"|[A-Za-z0-9_.-]*[_.-]pass)(?:\\*[\"'])?[ \t]*[:=][ \t]*)"
+)
+QUOTED = re.compile(
+    NAME + r"(?P<open>(?P<slashes>\\*)(?P<quote>[\"']))"
+    r"(?P<value>(?:(?!(?P=slashes)(?P=quote))(?:\\.|[^\\\r\n])){8,}?)(?P=slashes)(?P=quote)"
+)
+ASSIGNED = re.compile(NAME + r"(?P<value>[^\s\"',;(){}\[\]<>\\]{8,})")
 # Long random-looking strings: upper and lower case and digits, 40+ characters.
 RANDOM = re.compile(
     r"(?<![A-Za-z0-9+_=-])(?=[A-Za-z0-9+_=-]*[A-Z])(?=[A-Za-z0-9+_=-]*[a-z])"
@@ -68,9 +81,14 @@ def scrub(text, counts=None):
         text = pattern.sub(lambda m, kind=kind: mark(kind), text)
     text = URL_LOGIN.sub(lambda m: mark("url-login", m.group(1)) + "@", text)
     text = BEARER.sub(lambda m: mark("auth-header", m.group(1) + " "), text)
+    text = QUOTED.sub(
+        lambda m: mark("assigned-secret", m.group(1) + m["open"]) + m["open"]
+        if looks_secret(m["value"]) else m.group(0),
+        text,
+    )
     text = ASSIGNED.sub(
-        lambda m: mark("assigned-secret", m.group(1) + m.group(2)) + m.group(2)
-        if looks_secret(m.group(3)) else m.group(0),
+        lambda m: mark("assigned-secret", m.group(1))
+        if looks_secret(m["value"]) else m.group(0),
         text,
     )
     text = RANDOM.sub(

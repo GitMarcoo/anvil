@@ -99,7 +99,7 @@ func (s *Server) pollReviewRepo(ctx context.Context, repo *ReviewRepo) {
 	storeChanged()
 	defer s.learnClosedAs(ctx, repo)
 	for _, pull := range pulls {
-		action := s.pollAction(repo.ID, pull, polledFrom)
+		action := s.pollAction(repo, pull, polledFrom)
 		if action == "" {
 			continue
 		}
@@ -195,12 +195,12 @@ func (s *Server) openPullRequests(ctx context.Context, repo *ReviewRepo) ([]forg
 // Anvil has not reviewed, synchronized for a new push, or "" for nothing to
 // do. A pull request it skipped (a draft, on_push off) is tried again only
 // once it changes.
-func (s *Server) pollAction(repoID string, pull forge.PullRequestInfo, polledFrom int64) string {
+func (s *Server) pollAction(repo *ReviewRepo, pull forge.PullRequestInfo, polledFrom int64) string {
 	m := s.reviews()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	key := reviewKey(repoID, pull.Number)
-	if _, running := m.running[key]; running {
+	key := reviewKey(repo.ID, pull.Number)
+	if _, running := m.running[pullKey(repo.Repo, pull.Number)]; running {
 		return ""
 	}
 	seen := fmt.Sprintf("%s draft=%t", pull.HeadSHA, pull.Draft)
@@ -210,7 +210,7 @@ func (s *Server) pollAction(repoID string, pull forge.PullRequestInfo, polledFro
 	m.polled[key] = seen
 	var latest *ReviewLoop
 	for _, loop := range m.loops {
-		if loop.RepoID == repoID && loop.PullRequest == pull.Number && (latest == nil || loop.CreatedAt.After(latest.CreatedAt)) {
+		if loop.RepoID == repo.ID && loop.PullRequest == pull.Number && (latest == nil || loop.CreatedAt.After(latest.CreatedAt)) {
 			latest = loop
 		}
 	}
@@ -223,14 +223,8 @@ func (s *Server) pollAction(repoID string, pull forge.PullRequestInfo, polledFro
 	if pull.HeadSHA == "" || pull.HeadSHA == latest.HeadSHA {
 		return ""
 	}
-	for _, loop := range m.loops {
-		if loop.RepoID == repoID && loop.PullRequest == pull.Number {
-			for _, pushed := range loop.Pushed {
-				if pushed == pull.HeadSHA {
-					return "" // the loop's own fix
-				}
-			}
-		}
+	if m.pushedLocked(repo.Repo, pull.Number, pull.HeadSHA) {
+		return "" // a loop's own fix
 	}
 	return "synchronized"
 }

@@ -9,6 +9,9 @@ import { around, describeElement, recentErrors, screenshot, type Box } from "./n
 type Session = { id: string; title?: string; mode?: string; agent?: string; repo?: string };
 type Note = { id: string; sessionId?: string; status: string };
 
+// sendLimit is how many notes the server takes at once (noteSendLimit).
+const sendLimit = 50;
+
 const match = /^\/preview\/([^/]+)\/(\d+)(\/|$)/.exec(location.pathname);
 
 async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -90,18 +93,19 @@ function start(sessionId: string, port: number) {
   async function refresh() {
     try {
       const result = await api<{ notes: Note[] }>("/notes");
-      open = result.notes.filter((note) => note.sessionId === sessionId && note.status === "open").map((note) => note.id);
+      open = result.notes.filter((note) => note.sessionId === sessionId && note.status === "open").map((note) => note.id).reverse(); // oldest first
     } catch { open = []; }
     give.hidden = !open.length || !canSend();
-    give.textContent = `Give ${open.length} note${open.length === 1 ? "" : "s"} to ${agentName()}`;
+    give.textContent = `Give ${open.length > sendLimit ? `the first ${sendLimit} of ` : ""}${open.length} note${open.length === 1 ? "" : "s"} to ${agentName()}`;
   }
   api<Session>(`/sessions/${encodeURIComponent(sessionId)}`).then((found) => { session = found; void refresh(); }).catch(() => undefined);
 
   give.addEventListener("click", async () => {
     give.disabled = true;
     try {
-      await api("/notes/send", { method: "POST", body: JSON.stringify({ ids: open, session: sessionId }) });
-      toast(`Giving ${open.length} note${open.length === 1 ? "" : "s"} to ${agentName()}. If it is busy, it gets them after its current step.`);
+      const batch = open.slice(0, sendLimit), left = open.length - batch.length;
+      await api("/notes/send", { method: "POST", body: JSON.stringify({ ids: batch, session: sessionId }) });
+      toast(`Giving ${batch.length} note${batch.length === 1 ? "" : "s"} to ${agentName()}${left ? `; ${left} left to give after that` : ""}. If it is busy, it gets them after its current step.`);
     } catch (error) { toast(`Not given: ${error instanceof Error ? error.message : error}`); }
     give.disabled = false;
     void refresh();

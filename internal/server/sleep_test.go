@@ -81,3 +81,34 @@ func TestSleepDisabledAndActivityRoutes(t *testing.T) {
 		t.Fatalf("24 hours accepted: %d", rec.Code)
 	}
 }
+
+// A message that comes while a workspace is about to sleep keeps it awake; one
+// that comes while it stops waits, and then wakes it.
+func TestWakingAWorkspaceThatIsGoingToSleep(t *testing.T) {
+	t.Setenv("ANVIL_IDLE_TIMEOUT", "30m")
+	srv := NewWithSessions(nil, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	stopping, release := make(chan struct{}), make(chan struct{})
+	srv.SetSessionStopper(func(context.Context, *Session, *slog.Logger) error {
+		close(stopping)
+		<-release
+		return nil
+	})
+	srv.setSession(&Session{ID: "w1", Status: "running", Mode: "terminal", Sandbox: &Sandbox{Name: "anvil-w1"}})
+	srv.activity().started = time.Now().Add(-time.Hour)
+	stale := srv.sessionSnapshot("w1")
+
+	srv.touchSession("w1") // between the check and the stop
+	srv.putToSleep(t.Context(), stale, true)
+	if srv.sessionSnapshot("w1").Status != "running" {
+		t.Fatal("slept although it was just used")
+	}
+
+	go srv.putToSleep(context.Background(), stale, false)
+	<-stopping
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := srv.wakeSession(ctx, "w1"); err == nil {
+		t.Fatal("took a workspace that is stopping for a running one")
+	}
+	close(release)
+}

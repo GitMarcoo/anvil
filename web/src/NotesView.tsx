@@ -30,6 +30,9 @@ function relative(value: string) {
   return `${Math.round(seconds / 86400)} d ago`;
 }
 
+// sendLimit is how many notes the server takes at once (noteSendLimit).
+const sendLimit = 50;
+
 const tabs = [["open", "Open"], ["sent", "Given to an agent"], ["done", "Done"]] as const;
 
 export function NotesView({ workspaces, repositories, repoName, pageVisible, onOpenWorkspace, onChanged }: {
@@ -89,17 +92,22 @@ export function NotesView({ workspaces, repositories, repoName, pageVisible, onO
 
   async function act(work: () => Promise<void>) {
     setBusy(true); setError("");
-    try { await work(); await load(); } catch (actionError) { setError(actionError instanceof Error ? actionError.message : String(actionError)); } finally { setBusy(false); }
+    try { await work(); await load(); return true; } catch (actionError) { setError(actionError instanceof Error ? actionError.message : String(actionError)); return false; } finally { setBusy(false); }
   }
   const update = (id: string, body: object) => act(async () => { await request(`/notes/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) }); });
+  // The text stays open for another try when it could not be saved.
+  async function saveEdit(note: Note, text: string) {
+    if (text === note.comment || await update(note.id, { comment: text })) setEditing((current) => current?.id === note.id && current.text === text ? null : current);
+  }
   function send() {
+    const batch = [...picked].slice(0, sendLimit), left = picked.size - batch.length;
     const [kind, ...rest] = destination.split(":");
-    const body = kind === "r" ? { ids: [...picked], repo: rest.join(":"), instruction } : { ids: [...picked], session: rest[0], thread: rest[1] || undefined, instruction };
+    const body = kind === "r" ? { ids: batch, repo: rest.join(":"), instruction } : { ids: batch, session: rest[0], thread: rest[1] || undefined, instruction };
     const label = choices.find((choice) => choice.value === destination)?.label || "the agent";
     void act(async () => {
       const result = await request<{ session: string; thread?: string }>("/notes/send", { method: "POST", body: JSON.stringify(body) });
-      setNotice({ text: `Giving ${picked.size} note${picked.size === 1 ? "" : "s"} to ${label.replace(/ \(wakes it\)$/, "")}.`, session: result.session, thread: result.thread });
-      setPicked(new Set()); setInstruction("");
+      setNotice({ text: `Giving ${batch.length} note${batch.length === 1 ? "" : "s"} to ${label.replace(/ \(wakes it\)$/, "")}.${left ? ` The other ${left} are still picked; give them next.` : ""}`, session: result.session, thread: result.thread });
+      setPicked(new Set([...picked].slice(sendLimit))); if (!left) setInstruction("");
     });
   }
   const workspaceTitle = (id?: string) => workspaces.find((workspace) => workspace.id === id)?.title;
@@ -117,7 +125,7 @@ export function NotesView({ workspaces, repositories, repoName, pageVisible, onO
     </div>
 
     {tab === "open" && picked.size > 0 && <form className="notes-send" onSubmit={(event) => { event.preventDefault(); send(); }}>
-      <strong>Give {picked.size} note{picked.size === 1 ? "" : "s"} to</strong>
+      <strong>Give {picked.size > sendLimit ? `the first ${sendLimit} of ` : ""}{picked.size} note{picked.size === 1 ? "" : "s"} to</strong>
       <select aria-label="Agent" value={destination} onChange={(event) => setDestination(event.target.value)}>{choices.map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}</select>
       <input value={instruction} onChange={(event) => setInstruction(event.target.value)} placeholder="Anything to add (optional)" aria-label="Anything to add" />
       <button className="action-button" type="submit" disabled={busy || !destination}>{busy ? "Sending…" : "Give to agent"}</button>
@@ -133,7 +141,7 @@ export function NotesView({ workspaces, repositories, repoName, pageVisible, onO
           {note.screenshot ? <a className="note-thumb" href={`/notes/${encodeURIComponent(note.id)}/screenshot`} target="_blank" rel="noreferrer" title="Open the screenshot"><img src={`/notes/${encodeURIComponent(note.id)}/screenshot`} alt="" loading="lazy" /></a> : <span className="note-thumb empty" aria-hidden="true">✎</span>}
           <div className="note-body">
             {editing?.id === note.id ? <textarea autoFocus rows={2} value={editing.text} aria-label="Note" onChange={(event) => setEditing({ id: note.id, text: event.target.value })}
-              onBlur={() => { if (editing.text !== note.comment) void update(note.id, { comment: editing.text }); setEditing(null); }}
+              onBlur={() => void saveEdit(note, editing.text)}
               onKeyDown={(event) => { if (event.key === "Escape") setEditing(null); if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) (event.target as HTMLTextAreaElement).blur(); }} />
               : <button type="button" className="note-comment" title="Edit" onClick={() => setEditing({ id: note.id, text: note.comment })}>{note.comment || <em>No comment; add one</em>}</button>}
             <small>

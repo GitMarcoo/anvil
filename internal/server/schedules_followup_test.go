@@ -80,3 +80,32 @@ func TestScheduleFollowsUpOnOpenPullRequest(t *testing.T) {
 		t.Fatalf("closed pull request should start fresh: %+v", cfg)
 	}
 }
+
+// A schedule on a pull request goes on with it at every run.
+func TestScheduleOnAPullRequestRunsAgain(t *testing.T) {
+	forgejo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/repos/me/app":
+			fmt.Fprint(w, `{"default_branch":"main"}`)
+		case "/api/v1/repos/me/app/pulls/7":
+			fmt.Fprint(w, `{"number":7,"title":"Login","state":"open","html_url":"https://git.example.com/me/app/pulls/7","head":{"ref":"feature/login","sha":"abc","repo":{"full_name":"me/app"}},"base":{"ref":"main","repo":{"full_name":"me/app"}}}`)
+		case "/api/v1/repos/me/app/commits/abc/status":
+			fmt.Fprint(w, `{}`)
+		default:
+			fmt.Fprint(w, `[]`)
+		}
+	}))
+	defer forgejo.Close()
+	t.Setenv("ANVIL_FORGEJO_URL", forgejo.URL)
+	t.Setenv("ANVIL_FORGEJO_TOKEN", "token")
+	runs := make(chan config.RunConfig, 1)
+	srv := New(func(_ context.Context, cfg config.RunConfig, _ *slog.Logger) error { runs <- cfg; return nil }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	srv.tasks["prev"] = &Task{ID: "prev", Status: "completed", TaskDetails: TaskDetails{Branch: "feature/login", PullRequestURL: "https://git.example.com/me/app/pulls/7"}}
+	srv.schedules["s1"] = &Schedule{ID: "s1", Enabled: true, Cron: "@daily", LastTaskID: "prev", Task: CreateTaskRequest{RepositoryURL: "https://git.example.com/me/app.git", Task: "Keep it current", PullRequest: 7, CreatePR: true, Timeout: "5m"}}
+	if _, err := srv.runSchedule("s1", time.Now(), true); err != nil {
+		t.Fatal(err)
+	}
+	if cfg := <-runs; cfg.ContinueBranch != "feature/login" || cfg.AllowPushBranch != "feature/login" {
+		t.Fatalf("run = %+v", cfg)
+	}
+}

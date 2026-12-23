@@ -573,6 +573,79 @@ func TestBrain2CollectorScrubsBeforeCutting(t *testing.T) {
 	}
 }
 
+// A key that crosses the end of the title is removed before the title is cut.
+func TestBrain2TitleIsScrubbedBeforeItIsCut(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("no python3")
+	}
+	line, _ := json.Marshal(map[string]any{"type": "user", "uuid": "u1", "sessionId": "s1", "cwd": "/w", "timestamp": "2026-12-22T10:00:00Z",
+		"message": map[string]any{"role": "user", "content": strings.Repeat("x", 60) + " sk-ant-api03-" + strings.Repeat("Ab1", 20)}})
+	path := filepath.Join(t.TempDir(), "s1.jsonl")
+	if err := os.WriteFile(path, append(line, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	output, err := exec.Command("python3", "-B", filepath.Join("agentstate", "brain2-collect.py"), "--source", "anvil", "--print", path).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(output, []byte("sk-ant")) || !bytes.Contains(output, []byte("REDACTED")) {
+		t.Fatalf("output = %s", output)
+	}
+}
+
+func TestScrubRemovesCommonSecrets(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("no python3")
+	}
+	scrub := func(texts []string) []string {
+		input, _ := json.Marshal(texts)
+		command := exec.Command("python3", "-B", "-c", "import json,sys; sys.path.insert(0,'agentstate'); import scrub; json.dump([scrub.scrub(t) for t in json.load(sys.stdin)], sys.stdout)")
+		command.Stdin = bytes.NewReader(input)
+		output, err := command.Output()
+		var out []string
+		if err != nil || json.Unmarshal(output, &out) != nil {
+			t.Fatalf("%v: %s", err, output)
+		}
+		return out
+	}
+	hex := strings.Repeat("0123456789abcdef", 3)[:40]
+	secrets := map[string]string{ // text → what must be gone
+		"Authorization: token " + hex:               hex,
+		`-H "Authorization: token ` + hex + `"`:     hex,
+		`{"Authorization": "token ` + hex + `"}`:    hex,
+		"git clone https://" + hex + "@host.test/x": hex,
+		"https://" + hex + ":@host.test/x":          hex,
+		"https://user:pw@host.test/x":               "pw@",
+		`password: "Xy9;kLm2pQr8zz"`:                "kLm2",
+		`password = 'it has (odd) "chars"'`:         "odd",
+		`{\"password\": \"hunter2hunter2\"}`:        "hunter2",
+		`{\\\"api_key\\\": \\\"hunter2hunter2\\\"}`: "hunter2",
+		`{"password": "a\"b;hunter2hunter2"}`:       "hunter2",
+		"DB_PASS=hunter2hunter2":                    "hunter2",
+		`SMTP_PASS="hunter2 hunter2"`:               "hunter2",
+		"GITEA_TOKEN=abc12345678":                   "abc12345678",
+	}
+	texts := []string{}
+	for text := range secrets {
+		texts = append(texts, text)
+	}
+	for i, got := range scrub(texts) {
+		if strings.Contains(got, secrets[texts[i]]) || !strings.Contains(got, "REDACTED") {
+			t.Errorf("%s\n became %s", texts[i], got)
+		}
+	}
+	same := []string{"ssh://git@git.example.test/o/r.git", "https://example.test/a@b", "https://git@example.test/x", "bypass=something1", "--- PASS: TestSomething1 (0.00s)", `token = os.environ["TOKEN_1"]`, "the token expires in 5 minutes", `password: ""`}
+	for i, got := range scrub(same) {
+		if got != same[i] {
+			t.Errorf("%s\n became %s", same[i], got)
+		}
+	}
+	// The rest of the text stays.
+	if got := scrub([]string{`{"password": "hunter2hunter2", "user": "me"}`})[0]; got != `{"password": "[REDACTED:assigned-secret]", "user": "me"}` {
+		t.Errorf("got %s", got)
+	}
+}
+
 // A send that finishes after the settings changed counts only for the
 // Brain2 it went to.
 func TestBrain2SentIsPerBrain2(t *testing.T) {

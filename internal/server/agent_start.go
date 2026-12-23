@@ -179,5 +179,5 @@ func stopAgentScript(workspacePath, kind, dir string) string {
 		`for q in $all; do kill "$q" 2>/dev/null; done; ` +
 		`for i in 1 2 3 4 5 6 7 8 9 10; do left || break; sleep 0.5; done; ` +
 		`for q in $all; do kill -9 "$q" 2>/dev/null; done; ` +
-		`if [ "$(head -c 10 "$f" 2>/dev/null | tr -cd 0-9)" = "$old" ]; then rm -f "$f"; fi; true`
+		`if [ "$(head -c 10 "$f" 2>/dev/null | tr -cd 0-9)" = "$old" ]; then rm -f "$f" ` + terminalShellQuote(agentStatePath(workspacePath, kind)) + `; fi; true`
 }

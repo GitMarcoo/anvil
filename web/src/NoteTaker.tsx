@@ -32,6 +32,7 @@ export function NoteTaker({ target, onClose, onSaved }: { target: NoteTarget; on
   const [shooting, setShooting] = useState(false);
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState("");
+  const saving = useRef(false);
   // Set once the note is kept, so trying to send it again doesn't make another.
   const [kept, setKept] = useState<SavedNote | null>(null);
   const [error, setError] = useState(doc && win ? "" : "The preview isn't loaded yet.");
@@ -55,7 +56,9 @@ export function NoteTaker({ target, onClose, onSaved }: { target: NoteTarget; on
   }, [picked]);
 
   async function save(send: boolean) {
-    if (!capture) return;
+    // Ctrl+Enter comes here too, whatever the buttons' state.
+    if (!capture || shooting || saving.current) return;
+    saving.current = true;
     setBusy(send ? "send" : "save"); setError("");
     try {
       let note = kept;
@@ -69,7 +72,7 @@ export function NoteTaker({ target, onClose, onSaved }: { target: NoteTarget; on
         await post("/notes/send", { ids: [note.id], session: target.sessionId, thread: target.thread });
         onSaved(`Noted and given to ${target.agentName}.`);
       } else onSaved("Noted. It waits on the Notes page until you give it to an agent.");
-    } catch (saveError) { setError(saveError instanceof Error ? saveError.message : String(saveError)); setBusy(""); }
+    } catch (saveError) { setError(saveError instanceof Error ? saveError.message : String(saveError)); setBusy(""); } finally { saving.current = false; }
   }
 
   if (!picked) return doc && win ? <NotePicker doc={doc} frame={target.kind === "preview" ? target.frame : null} onPick={setPicked} onCancel={onClose} />

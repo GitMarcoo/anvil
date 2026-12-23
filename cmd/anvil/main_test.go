@@ -64,6 +64,20 @@ func TestSessionTemplateDefaultsToAgent(t *testing.T) {
 	}
 }
 
+// Publishing can't send the server's token to an address of the request's own.
+func TestPublishSessionKeepsTheServersTokenAtItsHost(t *testing.T) {
+	var asked bool
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked = true }))
+	defer elsewhere.Close()
+	t.Setenv("ANVIL_FORGEJO_URL", "https://git.example.test")
+	t.Setenv("ANVIL_FORGEJO_TOKEN", "server-token")
+	session := &server.Session{ID: "session-1", RepositoryURL: "https://git.example.test/o/r.git", WorkspacePath: t.TempDir()}
+	_, err := publishSession(context.Background(), session, server.PublishSessionRequest{CreatePR: true, ForgejoURL: elsewhere.URL}, slog.Default())
+	if err == nil || !strings.Contains(err.Error(), "token is required") || asked {
+		t.Fatalf("err = %v, asked = %v", err, asked)
+	}
+}
+
 func TestSessionPublishDescriptionIncludesAgentReport(t *testing.T) {
 	repositoryPath := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(repositoryPath, ".git"), 0o755); err != nil {

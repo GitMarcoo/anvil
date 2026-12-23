@@ -168,6 +168,6 @@ func TestSleepReopensUnreadNotes(t *testing.T) {
 	note := q.give("n", "waiting", now.Add(-5*time.Minute))
 	q.write(queueLine(now.Add(-5*time.Minute), "enqueue", notesMessage([]*Note{note}, nil, "")))
 	q.stopper = func(context.Context, *Session, *slog.Logger) error { return nil }
-	q.putToSleep(t.Context(), q.sessionSnapshot("w1"))
+	q.putToSleep(t.Context(), q.sessionSnapshot("w1"), false)
 	q.want("open", "n")
 }

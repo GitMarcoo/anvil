@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { questionOnScreen } from "./askedQuestion";
+import { isSending, onQueueChange, queuedMessage, readQueue, sendQueued, writeQueue, type QueuedMessage } from "./chatQueue";
 import { SmithingMark } from "./SmithingMark";
 import { builtInCommands, matchingCommands, mergeCommands, slashQuery, type SlashCommand } from "./slashCommands";
 
@@ -119,15 +121,11 @@ export function ClaudeChat({ sessionId, thread, autoStart = true, onShowTerminal
   // Messages written while Claude works wait here and go together when it is
   // done, as Claude Code queues them. "Send now" sends one at once.
   const queueKey = `anvil-claude-queue:${sessionId}:${thread || ""}`;
-  const [queued, setQueued] = useState<string[]>(() => {
-    try { return JSON.parse(sessionStorage.getItem(queueKey) || "[]") as string[]; } catch { return []; }
-  });
+  const [queued, setQueued] = useState<QueuedMessage[]>(() => readQueue(queueKey));
   const flushing = useRef(false);
   const [flushes, setFlushes] = useState(0);
-  // Set when sending the queue failed: it waits for you, as the message may
-  // have arrived although no answer came.
-  const [queuePaused, setQueuePaused] = useState(false);
-  // questionStep is how many of an AskUserQuestion call's questions were answered here.
+  // questionStep is how many of an AskUserQuestion call's questions were
+  // answered here, for when the screen can't be read.
   const [questionStep, setQuestionStep] = useState({ id: "", step: 0 });
   // The prompt that was just answered stays hidden until the screen changes.
   const [answered, setAnswered] = useState("");
@@ -261,30 +259,26 @@ export function ClaudeChat({ sessionId, thread, autoStart = true, onShowTerminal
     }
     return undefined;
   }, [items, read?.state, read?.waitingFor]);
-  const step = asking && questionStep.id === asking.id ? questionStep.step : 0;
+  const step = !asking?.questions ? 0 : read?.screen ? questionOnScreen(asking.questions, read.screen, read.options || []) : questionStep.id === asking.id ? questionStep.step : 0;
   const question = asking?.questions?.[step];
-  const waiting = read?.state === "waiting" && (!!question || (!!read.screen && read.screen !== answered));
+  const waiting = read?.state === "waiting" && (read.screen ? read.screen !== answered : !!question);
+  useEffect(() => { if (read && read.state !== "waiting") setAnswered(""); }, [read]);
 
-  useEffect(() => {
-    try {
-      if (queued.length) sessionStorage.setItem(queueKey, JSON.stringify(queued));
-      else sessionStorage.removeItem(queueKey);
-    } catch { /* storage full or off */ }
-  }, [queued, queueKey]);
+  useEffect(() => writeQueue(queueKey, queued), [queued, queueKey]);
+  // Also hears of a send that a chat opened before this one started.
+  useEffect(() => onQueueChange(queueKey, setQueued), [queueKey]);
 
   // Once Claude is done, the queued messages go as one, as in Claude Code.
+  // One whose send failed waits for the person.
   useEffect(() => {
-    if (read?.state !== "idle" || queued.length === 0 || queuePaused || sending || flushing.current) return;
+    const batch = queued.filter((message) => !message.tried);
+    if (read?.state !== "idle" || batch.length === 0 || sending || flushing.current || queued.some(isSending)) return;
     flushing.current = true;
-    const batch = queued;
-    void send({ text: batch.join("\n\n") }).then((sent) => {
-      if (sent) setQueued((current) => current.slice(batch.length));
-      else setQueuePaused(true);
+    void sendQueued(queueKey, batch, (text) => send({ text })).then(() => {
       // Wait for the next read, which shows Claude working on them.
       window.setTimeout(() => { flushing.current = false; setFlushes((count) => count + 1); }, 4000);
     });
-  }, [read?.state, queued, sending, queuePaused, flushes]);
-  useEffect(() => { if (queued.length === 0 || read?.state === "working") setQueuePaused(false); }, [read?.state, queued]);
+  }, [read?.state, queued, sending, flushes]);
 
   async function send(body: { text?: string; key?: string }) {
     setSending(true);
@@ -308,18 +302,16 @@ export function ClaudeChat({ sessionId, thread, autoStart = true, onShowTerminal
     const text = draft.trim();
     if (!text || sending) return;
     if (working && !waiting && !now) {
-      setQueued((current) => [...current, text]);
+      setQueued((current) => [...current, queuedMessage(text)]);
       setDraft("");
       return;
     }
     if (await send({ text })) setDraft("");
   }
 
-  async function sendQueuedNow(index: number) {
-    const text = queued[index];
-    if (text === undefined || !await send({ text })) return;
-    setQueued((current) => current.filter((_, other) => other !== index));
-    setQueuePaused(false);
+  async function sendQueuedNow(message: QueuedMessage) {
+    if (isSending(message)) return;
+    await sendQueued(queueKey, [message], (text) => send({ text }));
   }
 
   async function answer(key: string) {
@@ -328,7 +320,14 @@ export function ClaudeChat({ sessionId, thread, autoStart = true, onShowTerminal
 
   async function choose(key: string) {
     if (!asking) return;
-    if (await send({ key }) && !question?.multiSelect) setQuestionStep({ id: asking.id, step: step + 1 });
+    if (await send({ key }) && !question?.multiSelect) nextQuestion();
+  }
+
+  // Hides the answered question until the screen shows what comes after it.
+  function nextQuestion() {
+    if (!asking) return;
+    setAnswered(read?.screen || "");
+    setQuestionStep({ id: asking.id, step: step + 1 });
   }
 
   function newChat() {
@@ -336,7 +335,7 @@ export function ClaudeChat({ sessionId, thread, autoStart = true, onShowTerminal
     void send({ text: "/clear" });
   }
 
-  const status = waiting ? "Needs you" : working ? "Working" : read?.state === "idle" ? "Ready" : loaded && !error ? "Connected" : error ? "Can't reach the agent" : "Connecting…";
+  const status = waiting ? "Needs you" : working ? "Working" : read?.state === "idle" ? "Ready" : read?.state === "not-started" && !error ? "Not running" : loaded && !error ? "Connected" : error ? "Can't reach the agent" : "Connecting…";
 
   return (
     <div className="opencode-chat claude-chat">
@@ -372,7 +371,7 @@ export function ClaudeChat({ sessionId, thread, autoStart = true, onShowTerminal
             </button>)}
           </div>
           <div className="oc-permission-actions">
-            {question.multiSelect && <button type="button" className="allow-once" disabled={sending} onClick={() => void send({ key: "enter" }).then((sent) => sent && setQuestionStep({ id: asking.id, step: step + 1 }))}>Done</button>}
+            {question.multiSelect && <button type="button" className="allow-once" disabled={sending} onClick={() => void send({ key: "enter" }).then((sent) => { if (sent) nextQuestion(); })}>Done</button>}
             <button type="button" disabled={sending} onClick={() => void answer("escape")}>Cancel (Esc)</button>
             {onShowTerminal && <button type="button" onClick={onShowTerminal}>Answer in the terminal</button>}
           </div>
@@ -391,11 +390,11 @@ export function ClaudeChat({ sessionId, thread, autoStart = true, onShowTerminal
 
       <form className="oc-composer" onSubmit={(event) => void submit(event)}>
         {queued.length > 0 && <ul className="claude-queue" aria-label="Queued messages">
-          {queued.map((text, index) => <li key={index}>
-            <span className="claude-queue-label">{queuePaused ? "Not sent" : "Sends when Claude is done"}</span>
-            <p>{text}</p>
-            <button type="button" disabled={sending} onClick={() => void sendQueuedNow(index)}>Send now</button>
-            <button type="button" aria-label="Remove queued message" onClick={() => setQueued((current) => current.filter((_, other) => other !== index))}>×</button>
+          {queued.map((message) => <li key={message.id}>
+            <span className="claude-queue-label">{isSending(message) ? "Sending…" : message.tried ? "May not have arrived; look above before sending it again" : "Sends when Claude is done"}</span>
+            <p>{message.text}</p>
+            <button type="button" disabled={sending} onClick={() => void sendQueuedNow(message)}>Send now</button>
+            <button type="button" aria-label="Remove queued message" disabled={isSending(message)} onClick={() => setQueued((current) => current.filter((other) => other.id !== message.id))}>×</button>
           </li>)}
         </ul>}
         {menuOpen && <div className="claude-slash-menu" role="listbox" id="claude-slash-menu" aria-label="Slash commands">

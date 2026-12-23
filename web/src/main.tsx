@@ -332,6 +332,14 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
     if (requested && views.includes(requested)) return requested;
     return installedApp() && !params.get("session") ? "start" : "workspace";
   });
+  // A link to a review or view counts until something else is opened; a reload
+  // after that should not go back to it.
+  useEffect(() => {
+    const next = new URL(window.location.href);
+    if (view !== "reviews") { next.searchParams.delete("review"); next.searchParams.delete("run"); }
+    if (next.searchParams.get("view") !== view) next.searchParams.delete("view");
+    if (next.href !== window.location.href) window.history.replaceState(window.history.state, "", next);
+  }, [view]);
   const [workspaceLayout, setWorkspaceLayout] = useState<WorkspaceLayout>(() => {
     try { return window.localStorage.getItem("anvil.workspaceLayout") === "split" ? "split" : "tabs"; } catch { return "tabs"; }
   });

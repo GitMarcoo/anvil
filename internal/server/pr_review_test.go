@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"anvil/internal/config"
+	"anvil/internal/forge"
 )
 
 func TestParseReviewConfig(t *testing.T) {
@@ -80,7 +81,10 @@ type fakeForgejo struct {
 	// resolved are the line comments' new texts, by index in lines.
 	resolved map[int]string
 	config   string
-	pull     testPull
+	// configStatus and editStatus make reading the settings, or editing the
+	// summary comment, fail.
+	configStatus, editStatus int
+	pull                     testPull
 	// escapes counts the escape keys typed to the author's agent.
 	escapes int
 }
@@ -100,6 +104,10 @@ func (f *fakeForgejo) handler(t *testing.T) http.Handler {
 		case r.Method == http.MethodGet && strings.Contains(path, "/contents/.anvil/review.yml"):
 			if r.URL.Query().Get("ref") != "main" {
 				t.Errorf("settings read from %q, want the base branch", r.URL.Query().Get("ref"))
+			}
+			if f.configStatus != 0 {
+				http.Error(w, `{"message":"no"}`, f.configStatus)
+				return
 			}
 			if f.config == "" {
 				http.Error(w, `{"message":"not found"}`, http.StatusNotFound)
@@ -146,6 +154,10 @@ func (f *fakeForgejo) handler(t *testing.T) http.Handler {
 			f.resolved[int(path[len(path)-1]-'0')] = body["body"]
 			_ = json.NewEncoder(w).Encode(map[string]int64{"id": 1})
 		case r.Method == http.MethodPatch && strings.Contains(path, "/issues/comments/"):
+			if f.editStatus != 0 {
+				http.Error(w, `{"message":"no"}`, f.editStatus)
+				return
+			}
 			var body map[string]string
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			f.comments[1] = body["body"]
@@ -400,4 +412,80 @@ func TestReviewReusesTheLatestComment(t *testing.T) {
 		t.Fatalf("loop = %+v, %v; want the newest comment, 8", loop, err)
 	}
 	waitForLoop(t, s, func(l *ReviewLoop) bool { return l.ID == loop.ID && l.Status == "approved" })
+}
+
+// Settings that can't be read may turn reviews off: nothing starts by itself.
+func TestReviewWaitsForUnreadableSettings(t *testing.T) {
+	fake := &fakeForgejo{comments: map[int64]string{}, configStatus: http.StatusBadGateway}
+	s, _ := reviewTestServer(t, fake, []string{`{"verdict":"approve","summary":"ok","findings":[]}`}, true)
+	repo := s.reviews().repos["repo1"]
+	if _, status, err := s.startReviewLoop(t.Context(), repo, 7, "opened", nil); err == nil || status != http.StatusBadGateway {
+		t.Fatalf("automatic start: %d %v", status, err)
+	}
+	// By hand it still works, and says so.
+	loop, _, err := s.startReviewLoop(t.Context(), repo, 7, "", nil)
+	if err != nil || !strings.Contains(loop.Note, "using the defaults") {
+		t.Fatalf("by hand: %+v %v", loop, err)
+	}
+	waitIdle(t, s)
+}
+
+// Two registrations of one repository share the running review and its pushes.
+func TestReviewsAcrossRegistrations(t *testing.T) {
+	fake := &fakeForgejo{comments: map[int64]string{}}
+	s, _ := reviewTestServer(t, fake, []string{`{"verdict":"approve","summary":"ok","findings":[]}`}, true)
+	m := s.reviews()
+	other := &ReviewRepo{ID: "repo2", OwnerID: "u2", Repo: "ssh://git@git.example.test:2222/O/r", Polled: true}
+	m.repos["repo2"] = other
+	first := "https://git.example.test/o/r.git"
+	m.running[pullKey(first, 7)] = "x"
+	if s.pollAction(other, forge.PullRequestInfo{Number: 7, HeadSHA: "a"}, 0) != "" || !s.reviewPushedBy(other.Repo, 7, "a") {
+		t.Fatal("started next to the other registration's review")
+	}
+	if _, status, err := s.startReviewLoop(t.Context(), m.repos["repo1"], 7, "opened", nil); status != http.StatusConflict {
+		t.Fatalf("second review: %d %v", status, err)
+	}
+	delete(m.running, pullKey(first, 7))
+	m.loops["mine"] = &ReviewLoop{ID: "mine", RepoID: "repo2", Repo: other.Repo, PullRequest: 7, HeadSHA: "a", CreatedAt: time.Now()}
+	m.loops["theirs"] = &ReviewLoop{ID: "theirs", RepoID: "repo1", Repo: first, PullRequest: 7, HeadSHA: "a", Pushed: []string{"fix"}, CreatedAt: time.Now()}
+	if action := s.pollAction(other, forge.PullRequestInfo{Number: 7, HeadSHA: "fix"}, 0); action != "" {
+		t.Fatalf("the other registration's fix counted as %q", action)
+	}
+	if action := s.pollAction(other, forge.PullRequestInfo{Number: 7, HeadSHA: "new"}, 0); action != "synchronized" {
+		t.Fatalf("a person's push counted as %q", action)
+	}
+	// The same repository by its other address is refused.
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/pr-reviews/repos", strings.NewReader(`{"repo":"git@git.example.test:o/r.git"}`)))
+	if w.Code != http.StatusConflict {
+		t.Fatalf("registered twice: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// Nothing is fixed on a pull request that was merged during the review.
+func TestReviewStopsWhenThePullRequestIsClosed(t *testing.T) {
+	fake := &fakeForgejo{comments: map[int64]string{}}
+	s, runs := reviewTestServer(t, fake, nil, true)
+	fake.pull.State = "closed"
+	loop := &ReviewLoop{ID: "l", RepoID: "repo1", Repo: "https://git.example.test/o/r.git", PullRequest: 7, HeadBranch: "feature/login", Rounds: []ReviewRound{{Number: 1}}}
+	status := ""
+	if s.fixReviewRound(loop, defaultReviewConfig(), nil, func(got, _ string) { status = got }) || status != "stopped" || len(*runs) != 0 {
+		t.Fatalf("status %q, %d runs", status, len(*runs))
+	}
+}
+
+// A comment is only replaced when it is gone.
+func TestReviewCommentIsNotDuplicated(t *testing.T) {
+	fake := &fakeForgejo{comments: map[int64]string{1: "old"}, editStatus: http.StatusBadGateway}
+	s, _ := reviewTestServer(t, fake, nil, true)
+	loop := &ReviewLoop{ID: "l", RepoID: "repo1", Repo: "https://git.example.test/o/r.git", PullRequest: 7, CommentID: 1, Status: "running"}
+	s.postReviewComment(t.Context(), loop)
+	if _, count := fake.comment(); count != 1 || loop.CommentID != 1 {
+		t.Fatalf("%d comments after a failed edit", count)
+	}
+	fake.editStatus = http.StatusNotFound
+	s.postReviewComment(t.Context(), loop)
+	if _, count := fake.comment(); count != 2 || loop.CommentID != 2 {
+		t.Fatalf("%d comments after the old one was deleted", count)
+	}
 }

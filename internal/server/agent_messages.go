@@ -31,7 +31,8 @@ type AgentMessage struct {
 	ID        string `json:"id"`
 	SessionID string `json:"sessionId"`
 	Thread    string `json:"thread,omitempty"`
-	// Status is sending, sent, replied or failed.
+	// Status is sending, sent, replied, unconfirmed (typed, but the agent
+	// didn't start on it in time; it may still) or failed.
 	Status    string    `json:"status"`
 	Error     string    `json:"error,omitempty"`
 	Reply     string    `json:"reply,omitempty"`
@@ -67,6 +68,9 @@ func (l *agentMessageLog) finish(id string, err error) {
 	message.Status = "sent"
 	if err != nil {
 		message.Status, message.Error = "failed", err.Error()
+		if errors.Is(err, errDeliveryUnconfirmed) {
+			message.Status = "unconfirmed"
+		}
 	}
 }
 

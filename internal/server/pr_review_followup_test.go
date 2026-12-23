@@ -164,6 +164,30 @@ func TestReviewAgentForPrefersWhoOpenedThePullRequest(t *testing.T) {
 	}
 }
 
+// A branch's name says nothing about a fork's pull request, or one from a
+// branch everybody has checked out.
+func TestReviewAgentForNeedsMoreThanASharedBranch(t *testing.T) {
+	s := New(nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	const repo, pull = "https://git.example.test/o/r.git", "https://git.example.test/o/r/pulls/7"
+	s.sessions["w1"] = &Session{ID: "w1", Status: "running", Mode: "terminal", Agent: "claude", RepositoryURL: repo, PublishBranch: "work", Threads: []Thread{{ID: "t1", Branch: "main"}}}
+	loops := []*ReviewLoop{
+		{Repo: repo, PullRequestURL: pull, HeadBranch: "work", FromFork: true},
+		{Repo: repo, PullRequestURL: pull, HeadBranch: "work", SharedBranch: true},
+		{Repo: repo, PullRequestURL: pull, HeadBranch: "main"},
+	}
+	for _, loop := range loops {
+		if got := s.reviewAgentFor(loop); got != nil {
+			t.Errorf("%+v matched %+v", loop, got)
+		}
+	}
+	s.sessions["w1"].addPullRequest(pull)
+	for _, loop := range loops {
+		if got := s.reviewAgentFor(loop); got == nil || got.Thread != "" {
+			t.Errorf("%+v: the workspace that opened it: %+v", loop, got)
+		}
+	}
+}
+
 func TestReviewFollowUpGoesToTheAgent(t *testing.T) {
 	fake := &fakeForgejo{comments: map[int64]string{}}
 	s, _ := reviewTestServer(t, fake, []string{minorReview}, true)

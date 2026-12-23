@@ -177,13 +177,34 @@ func (s *Server) sleepIdleSessions(ctx context.Context, now time.Time) {
 		if at.IsZero() || now.Before(at) || s.hasAttachedTerminal(session.ID) {
 			continue
 		}
-		s.putToSleep(ctx, session)
+		s.putToSleep(ctx, session, true)
 	}
 }
 
-func (s *Server) putToSleep(ctx context.Context, session *Session) {
+// putToSleep stops a session's sandbox; with idle only if nothing used it
+// since. Whoever wakes it meanwhile waits until that is over.
+func (s *Server) putToSleep(ctx context.Context, session *Session, idle bool) {
 	logger := s.logger.With("session_id", session.ID)
+	done := make(chan struct{})
+	if _, already := s.sleeping.LoadOrStore(session.ID, done); already {
+		return
+	}
+	defer func() {
+		s.sleeping.Delete(session.ID)
+		close(done)
+	}()
 	s.reopenUnreadNotes(session)
+	if idle {
+		// That can take a while. A message counts as use before it looks
+		// whether the workspace is going to sleep, so none is missed.
+		current := s.sessionSnapshot(session.ID)
+		if current == nil {
+			return
+		}
+		if at := s.sleepsAt(current); at.IsZero() || time.Now().Before(at) || s.hasAttachedTerminal(session.ID) {
+			return
+		}
+	}
 	s.closeSessionTerminals(session.ID)
 	stopCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
@@ -252,6 +273,6 @@ func (s *Server) sleepNow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "session is not running")
 		return
 	}
-	s.putToSleep(r.Context(), session)
+	s.putToSleep(r.Context(), session, false)
 	writeJSON(w, http.StatusOK, s.sessionSnapshot(session.ID))
 }

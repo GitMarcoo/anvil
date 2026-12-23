@@ -176,7 +176,9 @@ def envelope(path, project, private):
         "retention": "full",
         "external_processing": "deny" if private else "allow",
         "metadata": {
-            "title": scrub(title or (first.splitlines()[0][:80] if first else "Untitled session"), counts),
+            "title": scrub(title, counts) if title
+            # Scrubbed before it is cut, or part of a secret could stay.
+            else scrub(first.splitlines()[0], counts)[:80] if first else "Untitled session",
             "app": {"name": "claude-code", "version": meta.get("version")},
             "models": sorted(models),
             "cwd": meta.get("cwd"),

@@ -61,6 +61,7 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
   something else under **Settings → Claude Code** or on the workspace or task.
 - **Messages written while Claude works are queued**, as in Claude Code: they
   go together when it is done. Ctrl+Enter or "Send now" sends one at once.
+  One that may not have arrived is not sent again by itself.
 - **The Studio's panel opens beside the office** instead of over it. On narrow
   windows and phones it covers the lower half until you expand it.
 - **Full-access tokens say so.** Creating an access token without scopes shows a
@@ -89,8 +90,18 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
 - **Codex sign-in says why it failed** when Codex stops at once, for example
   because device codes are turned off.
 
+- **Messages to an agent are typed one at a time.** Two sent at once could end
+  up as one prompt.
+- **A stopped agent no longer shows as working**, and a message sent while its
+  workspace goes to sleep waits and wakes it again.
+- **A schedule on a pull request runs more than once** while that pull request
+  is open.
+
 ### Security
 
+- **The server's git token only goes to the server's own git host.** With
+  another address in the request or in `--forgejo-url`, `ANVIL_FORGEJO_TOKEN` was
+  sent there. Such a request now needs its own token.
 - **The API tab's request list is read without following links.** Code in a
   sandbox could swap `.anvil/api-requests.json` for a link just as Anvil read it,
   and so make Anvil read another file on the host.

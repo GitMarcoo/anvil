@@ -109,8 +109,8 @@ const openPullRequestsLimit = 50
 // returns the reviews that changed.
 func (m *reviewManager) markClosedLocked(repoID string, open []forge.PullRequestInfo) []*ReviewLoop {
 	var changed []*ReviewLoop
-	for key, loop := range m.latestLoopsLocked() {
-		if loop.RepoID != repoID || m.running[key] != "" {
+	for _, loop := range m.latestLoopsLocked() {
+		if loop.RepoID != repoID || m.running[pullKey(loop.Repo, loop.PullRequest)] != "" {
 			continue
 		}
 		listed := slices.ContainsFunc(open, func(pull forge.PullRequestInfo) bool { return pull.Number == loop.PullRequest })
@@ -179,7 +179,7 @@ func (s *Server) reviewFollowUpHandler(w http.ResponseWriter, r *http.Request) {
 	key := reviewKey(stored.RepoID, stored.PullRequest)
 	refuse := ""
 	switch {
-	case m.running[key] != "":
+	case m.running[pullKey(stored.Repo, stored.PullRequest)] != "":
 		refuse = "this pull request is being reviewed; follow up when that is done"
 	case m.latestLoopsLocked()[key] != stored:
 		refuse = "there is a newer review of this pull request; follow up on that one"
@@ -307,10 +307,15 @@ func (s *Server) followUpWorkspace(loop *ReviewLoop, message string) (*Session, 
 // reviewAgentFor finds the Claude Code agent that made the review's pull
 // request: the one that opened it, or whose branch it is (the one it has
 // checked out, or was made with). Sessions inside a workspace go before its
-// Main agent, and newer workspaces before older ones.
+// Main agent, and newer workspaces before older ones. The branch says nothing
+// when it is in a fork, or when it is the default or a protected one.
 func (s *Server) reviewAgentFor(loop *ReviewLoop) *reviewAgent {
 	host, path := repoLocation(loop.Repo)
 	path = strings.TrimSuffix(path, ".git")
+	onHead := func(branch string) bool { return onBranch(branch, loop.HeadBranch) }
+	if loop.FromFork || loop.SharedBranch || branchProtected(defaultGitPermissions(), "refs/heads/"+loop.HeadBranch) {
+		onHead = func(string) bool { return false }
+	}
 	var found *reviewAgent
 	var newest time.Time
 	exact := false
@@ -333,7 +338,7 @@ func (s *Server) reviewAgentFor(loop *ReviewLoop) *reviewAgent {
 				agent = session.Agent
 			}
 			opened := loop.PullRequestURL != "" && (thread.PullRequestURL == loop.PullRequestURL || slices.Contains(thread.PullRequestURLs, loop.PullRequestURL))
-			branch := onBranch(thread.Branch, loop.HeadBranch) || onBranch(checkedOutBranch(session.WorkspacePath, thread.Path), loop.HeadBranch)
+			branch := onHead(thread.Branch) || onHead(checkedOutBranch(session.WorkspacePath, thread.Path))
 			if (agent == "claude" || agent == "") && (opened || branch) {
 				consider(session, thread.ID, true)
 				matched = true
@@ -343,7 +348,7 @@ func (s *Server) reviewAgentFor(loop *ReviewLoop) *reviewAgent {
 			continue
 		}
 		opened := session.PullRequestURL == loop.PullRequestURL || slices.Contains(session.PullRequestURLs, loop.PullRequestURL)
-		if (opened && loop.PullRequestURL != "") || onBranch(session.PublishBranch, loop.HeadBranch) || onBranch(checkedOutBranch(session.WorkspacePath, ""), loop.HeadBranch) {
+		if (opened && loop.PullRequestURL != "") || onHead(session.PublishBranch) || onHead(checkedOutBranch(session.WorkspacePath, "")) {
 			consider(session, "", opened)
 		}
 	}
@@ -352,6 +357,16 @@ func (s *Server) reviewAgentFor(loop *ReviewLoop) *reviewAgent {
 
 // wakeSession starts a stopped workspace and waits until it runs.
 func (s *Server) wakeSession(ctx context.Context, sessionID string) (*Session, error) {
+	// Counts as use first, so a workspace that isn't stopping yet stays up;
+	// one that is, is started again once it has stopped.
+	s.touchSession(sessionID)
+	if stopping, ok := s.sleeping.Load(sessionID); ok {
+		select {
+		case <-stopping.(chan struct{}):
+		case <-ctx.Done():
+			return nil, errors.New("the workspace took too long to stop before it could start again")
+		}
+	}
 	session := s.sessionSnapshot(sessionID)
 	if session == nil {
 		return nil, errAgentSessionNotFound
@@ -390,6 +405,13 @@ func (s *Server) wakeAndSend(ctx context.Context, sessionID, threadID, message s
 	if target == nil {
 		return errors.New(problem)
 	}
+	// One message at a time, from starting the agent until it is picked up:
+	// what the agent reports next must be about this one.
+	unlock, err := s.agentLocks.lock(ctx, "message:"+sessionID+":"+target.kind)
+	if err != nil {
+		return errors.New("the agent is still being given earlier messages")
+	}
+	defer unlock()
 	key := terminalKey(sessionID, false)
 	if threadID != "" {
 		key = threadTerminalKey(sessionID, false, threadID)

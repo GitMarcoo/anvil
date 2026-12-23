@@ -85,7 +85,9 @@ connection protects.
 workspace's extra sessions) wakes the workspace if it sleeps, starts the agent
 and sends the text. It answers at once with a message id.
 `GET /sessions/{id}/agent/messages/{message}` says what became of it: `sending`,
-`sent`, `replied` or `failed` with the reason.
+`sent`, `replied`, `unconfirmed` or `failed` with the reason. `unconfirmed` means
+Anvil typed the message but the agent didn't start on it within 30 seconds. It
+may still do so, so look in its chat before sending it again.
 
 With `"reply": true` Anvil asks the agent to write its answer to a file and
 returns it as `reply`. An agent may never answer, so set your own time limit.

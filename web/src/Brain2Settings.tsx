@@ -13,6 +13,8 @@ const exampleURL = "https://brain2.example.com/ingest";
 
 function message(error: unknown) { return error instanceof Error ? error.message : String(error); }
 
+const leftOut = "Its sessions won't be sent.";
+
 function when(value: string) {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? "" : date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -40,8 +42,12 @@ export function Brain2Panel() {
     setBusy(true); setError("");
     try {
       const saved = await authRequest<Brain2>("/brain2", { method: "PUT", body: JSON.stringify(body) });
-      show(saved);
-      setNotice(typeof done === "string" ? done : done(saved)); setToken(""); setEditingToken(false); setRepo("");
+      setBrain2(saved);
+      // Only what was saved is reset; anything else typed stays.
+      if ("url" in body) setURL(saved.url);
+      if ("token" in body) { setToken(""); setEditingToken(false); }
+      if ("leaveOut" in body && typeof done === "string" && done === leftOut) setRepo("");
+      setNotice(typeof done === "string" ? done : done(saved));
     } catch (saveError) { setError(message(saveError)); } finally { setBusy(false); }
   }
 
@@ -85,7 +91,7 @@ export function Brain2Panel() {
         <code>{item}</code>
         <button type="button" disabled={busy} onClick={() => void save({ leaveOut: leaveOut.filter((other) => other !== item) }, "Its sessions are sent again.")}>Send again</button>
       </li>)}</ul>}
-      <form className="settings-secret-form" onSubmit={(event) => { event.preventDefault(); void save({ leaveOut: [...leaveOut, repo.trim()] }, "Its sessions won't be sent."); }}>
+      <form className="settings-secret-form" onSubmit={(event) => { event.preventDefault(); void save({ leaveOut: [...leaveOut, repo.trim()] }, leftOut); }}>
         <input list="brain2-repositories" value={repo} onChange={(event) => setRepo(event.target.value)} placeholder="https://git.example.com/owner/private-repo.git" aria-label="Repository to leave out" spellCheck={false} />
         <datalist id="brain2-repositories">{repositories.map((item) => <option key={item.cloneUrl} value={item.cloneUrl}>{item.fullName}</option>)}</datalist>
         <button type="submit" disabled={busy || !repo.trim()}>Leave out</button>

@@ -103,7 +103,17 @@ func (s *Server) submitTaskFor(req CreateTaskRequest, scheduleID string, ownerID
 			return nil, status, err
 		}
 	}
-	cfg, err := taskRunConfig(req)
+	configured := req
+	if ownerID != "" && strings.TrimSpace(req.ForgejoToken) == "" {
+		// Tasks use their owner's git host connection, for cloning and for
+		// opening the pull request. Members never use the server's token.
+		if access, ok := s.ownGitHost(context.Background(), ownerID, "", req.RepositoryURL); ok {
+			configured.ForgeProvider, configured.ForgejoURL, configured.ForgejoToken = access.Provider, access.BaseURL, access.Token
+		} else if req.CreatePR && s.mustUseOwnGit(context.Background(), ownerID) {
+			return nil, http.StatusForbidden, errNoOwnForgejo
+		}
+	}
+	cfg, err := taskRunConfig(configured)
 	if err != nil {
 		return nil, http.StatusBadRequest, err
 	}
@@ -117,15 +127,6 @@ func (s *Server) submitTaskFor(req CreateTaskRequest, scheduleID string, ownerID
 	if s.mustUseOwnGit(context.Background(), ownerID) {
 		if connection, err := s.gitConnectionFor(context.Background(), ownerID, "", cfg.RepositoryURL); err != nil || connection == nil {
 			return nil, http.StatusForbidden, fmt.Errorf("the task's owner has no git host connection for this repository; connect it under Settings → Keys & connections")
-		}
-	}
-	if ownerID != "" && strings.TrimSpace(req.ForgejoToken) == "" {
-		// Tasks use their owner's git host connection, for cloning and for
-		// opening the pull request. Members never use the server's token.
-		if access, ok := s.ownGitHost(context.Background(), ownerID, "", cfg.RepositoryURL); ok {
-			cfg.ForgeProvider, cfg.ForgejoURL, cfg.ForgejoToken = access.Provider, access.BaseURL, access.Token
-		} else if cfg.CreatePR && s.mustUseOwnGit(context.Background(), ownerID) {
-			return nil, http.StatusForbidden, errNoOwnForgejo
 		}
 	}
 	id, err := taskpkg.NewID()

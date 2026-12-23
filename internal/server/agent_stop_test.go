@@ -259,6 +259,21 @@ func TestStopAgentScriptSparesANewAgent(t *testing.T) {
 	}
 }
 
+// A stopped agent's last report goes with it, so it doesn't look like working.
+func TestStopAgentScriptRemovesTheState(t *testing.T) {
+	_, workspace := stopTestServer(t)
+	state := agentStatePath(workspace, "agent")
+	_ = os.MkdirAll(filepath.Dir(state), 0o755)
+	_ = os.WriteFile(state, []byte("working\n"), 0o644)
+	_ = os.WriteFile(agentPIDPath(workspace, "agent"), []byte("999999"), 0o644)
+	if out, err := exec.Command("sh", "-c", stopAgentScript(workspace, "agent", workspace)).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if _, reported := readAgentReport(state); reported {
+		t.Fatal("the stopped agent still reports working")
+	}
+}
+
 // Connecting to a running agent leaves a marker; starting one doesn't.
 func TestLaunchCommandMarksARunningAgent(t *testing.T) {
 	if _, err := exec.LookPath("tmux"); err != nil {

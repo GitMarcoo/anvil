@@ -125,8 +125,10 @@ func (s *Server) prepareScheduledRun(ctx context.Context, schedule *Schedule, re
 	if mode == FollowUpSkip {
 		return req, "", true
 	}
-	req.ContinueBranch = lastTask.Branch
-	req.PullRequestURL = lastTask.PullRequestURL
+	if req.PullRequest == 0 {
+		req.ContinueBranch = lastTask.Branch
+		req.PullRequestURL = lastTask.PullRequestURL
+	} // else onPullRequest fills them in from the pull request it names
 	req.CreatePR = true
 	req.Task = followUpPrompt(req.Task, state, lastTask.Branch)
 	return req, lastTask.ID, false

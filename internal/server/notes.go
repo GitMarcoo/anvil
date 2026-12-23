@@ -269,27 +269,35 @@ func (s *Server) createNote(w http.ResponseWriter, r *http.Request) {
 			note.Errors = append(note.Errors, line)
 		}
 	}
+	var screenshot []byte
 	if req.Screenshot != "" {
 		data, err := decodePNGDataURL(req.Screenshot)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		screenshot = data
+	}
+	if !s.trimNotes(note.OwnerID) {
+		writeError(w, http.StatusConflict, "you have too many notes that aren't done; mark some as done or delete them first")
+		return
+	}
+	if screenshot != nil {
 		state := s.notesState()
 		path := state.screenshotPath(note.ID)
-		if path == "" || os.MkdirAll(state.dir, 0o700) != nil || os.WriteFile(path, data, 0o600) != nil {
+		if path == "" || os.MkdirAll(state.dir, 0o700) != nil || os.WriteFile(path, screenshot, 0o600) != nil {
 			s.logger.Warn("save note screenshot", "note_id", note.ID)
 			writeError(w, http.StatusInternalServerError, "Anvil could not keep the screenshot")
 			return
 		}
 		note.Screenshot = true
 	}
-	s.trimNotes(note.OwnerID)
 	writeJSON(w, http.StatusCreated, publicNote(s.saveNote(note)))
 }
 
-// trimNotes drops an owner's oldest done notes past notesKeptLimit.
-func (s *Server) trimNotes(owner string) {
+// trimNotes drops an owner's oldest done notes past notesKeptLimit, and
+// reports whether there is room for another: twice that many are the most.
+func (s *Server) trimNotes(owner string) bool {
 	state := s.notesState()
 	state.mu.Lock()
 	mine := []*Note{}
@@ -302,16 +310,18 @@ func (s *Server) trimNotes(owner string) {
 	drop := []string{}
 	if len(mine) >= notesKeptLimit {
 		sort.Slice(mine, func(i, j int) bool { return mine[i].CreatedAt.Before(mine[j].CreatedAt) })
-		for _, note := range mine[:len(mine)-notesKeptLimit+1] {
-			if note.Status == "done" {
+		for _, note := range mine {
+			if note.Status == "done" && len(mine)-len(drop) >= notesKeptLimit {
 				drop = append(drop, note.ID)
 			}
 		}
 	}
+	room := len(mine)-len(drop) < 2*notesKeptLimit
 	state.mu.Unlock()
 	for _, id := range drop {
 		s.removeNote(id, "done")
 	}
+	return room
 }
 
 func decodePNGDataURL(raw string) ([]byte, error) {

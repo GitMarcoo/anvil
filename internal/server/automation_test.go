@@ -511,3 +511,31 @@ func TestAgentStatesOfGoneAgentsAreForgotten(t *testing.T) {
 		t.Fatalf("states = %+v", hub.agentStates)
 	}
 }
+
+// A task can't send the server's token to an address of its own.
+func TestTaskCannotSendTheServersTokenElsewhere(t *testing.T) {
+	t.Setenv("ANVIL_FORGEJO_URL", "https://git.example.test")
+	t.Setenv("ANVIL_FORGEJO_TOKEN", "server-token")
+	runs := make(chan config.RunConfig, 1)
+	s := New(func(_ context.Context, cfg config.RunConfig, _ *slog.Logger) error { runs <- cfg; return nil }, nil)
+	w := request(t, s, http.MethodPost, "/tasks", `{"repo":"https://git.example.test/o/r.git","task":"x","createPR":true,"forgejoURL":"https://evil.example.test"}`)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	w = request(t, s, http.MethodPost, "/tasks", `{"repo":"https://git.example.test/o/r.git","task":"x","forgejoURL":"https://evil.example.test"}`)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	if cfg := <-runs; cfg.ForgejoToken != "" {
+		t.Fatal("the run got the server's token for another address")
+	}
+}
+
+func TestUnconfirmedMessageIsNotFailed(t *testing.T) {
+	var log agentMessageLog
+	log.add(AgentMessage{ID: "a", CreatedAt: time.Now()})
+	log.finish("a", errDeliveryUnconfirmed)
+	if message, _ := log.get("a"); message.Status != "unconfirmed" || message.Error == "" {
+		t.Fatalf("message = %+v", message)
+	}
+}

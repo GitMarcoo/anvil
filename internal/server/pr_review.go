@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -64,6 +65,9 @@ type ReviewLoop struct {
 	HeadSHA        string `json:"headSha,omitempty"`
 	// FromFork means Anvil cannot push to the head branch.
 	FromFork bool `json:"fromFork,omitempty"`
+	// SharedBranch means the head branch is the default one or protected, so
+	// having it checked out doesn't make an agent the pull request's.
+	SharedBranch bool `json:"sharedBranch,omitempty"`
 	// Closed is set once the pull request is no longer open.
 	Closed bool `json:"closed,omitempty"`
 	// ClosedAs is merged or closed, once Anvil has asked the git host.
@@ -251,10 +255,14 @@ func (c reviewConfig) fixes(f ReviewFinding) bool {
 
 // reviewManager holds the review repositories and loops.
 type reviewManager struct {
-	mu      sync.Mutex
-	repos   map[string]*ReviewRepo
-	loops   map[string]*ReviewLoop
-	running map[string]string // "repoID#number" → loop id
+	mu    sync.Mutex
+	repos map[string]*ReviewRepo
+	loops map[string]*ReviewLoop
+	// running is the loop working on a pull request, by pullKey: a repository
+	// can be registered more than once.
+	running map[string]string
+	// adding are the registrations being made, by owner and repoKey.
+	adding map[string]bool
 	// polled is the head commit and draft state the poller last acted on.
 	polled map[string]string
 	// lookupFailed is when asking whether a closed pull request was merged
@@ -265,7 +273,7 @@ type reviewManager struct {
 
 func (s *Server) reviews() *reviewManager {
 	s.reviewsOnce.Do(func() {
-		s.reviewState = &reviewManager{repos: map[string]*ReviewRepo{}, loops: map[string]*ReviewLoop{}, running: map[string]string{}, polled: map[string]string{}, lookupFailed: map[string]time.Time{}}
+		s.reviewState = &reviewManager{repos: map[string]*ReviewRepo{}, loops: map[string]*ReviewLoop{}, running: map[string]string{}, adding: map[string]bool{}, polled: map[string]string{}, lookupFailed: map[string]time.Time{}}
 	})
 	return s.reviewState
 }
@@ -369,14 +377,23 @@ func (s *Server) addReviewRepo(w http.ResponseWriter, r *http.Request) {
 	owner := ownerOf(r)
 	m := s.reviews()
 	m.mu.Lock()
+	adding := owner + "\x00" + repoKey(repoURL)
+	exists := m.adding[adding]
 	for _, existing := range m.repos {
-		if existing.Repo == repoURL && existing.OwnerID == owner {
-			m.mu.Unlock()
-			writeError(w, http.StatusConflict, "this repository already gets reviews")
-			return
-		}
+		exists = exists || (existing.OwnerID == owner && repoKey(existing.Repo) == repoKey(repoURL))
 	}
+	if exists {
+		m.mu.Unlock()
+		writeError(w, http.StatusConflict, "this repository already gets reviews")
+		return
+	}
+	m.adding[adding] = true
 	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		delete(m.adding, adding)
+		m.mu.Unlock()
+	}()
 	host, repo, err := s.gitHost(r.Context(), owner, "", repoURL)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -534,7 +551,7 @@ func (s *Server) reviewWebhook(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"ignored": event.Action})
 		return
 	}
-	if event.Action == "synchronized" && s.reviewPushedBy(repo.ID, event.Number, event.HeadSHA) {
+	if event.Action == "synchronized" && s.reviewPushedBy(repo.Repo, event.Number, event.HeadSHA) {
 		writeJSON(w, http.StatusOK, map[string]string{"ignored": "a push of the review loop"})
 		return
 	}
@@ -550,23 +567,44 @@ func (s *Server) reviewWebhook(w http.ResponseWriter, r *http.Request) {
 
 // reviewPushedBy reports whether sha was pushed by a review loop of the pull
 // request, or one is running for it (its own push is on the way).
-func (s *Server) reviewPushedBy(repoID string, number int64, sha string) bool {
+func (s *Server) reviewPushedBy(repoURL string, number int64, sha string) bool {
 	m := s.reviews()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, running := m.running[reviewKey(repoID, number)]; running {
+	if _, running := m.running[pullKey(repoURL, number)]; running {
 		return true
 	}
+	return m.pushedLocked(repoURL, number, sha)
+}
+
+// pushedLocked reports whether a review loop pushed sha to the pull request,
+// also one of another registration of the repository.
+func (m *reviewManager) pushedLocked(repoURL string, number int64, sha string) bool {
+	if sha == "" {
+		return false
+	}
+	key := pullKey(repoURL, number)
 	for _, loop := range m.loops {
-		if loop.RepoID == repoID && loop.PullRequest == number {
-			for _, pushed := range loop.Pushed {
-				if sha != "" && pushed == sha {
-					return true
-				}
-			}
+		if loop.PullRequest == number && slices.Contains(loop.Pushed, sha) && pullKey(loop.Repo, number) == key {
+			return true
 		}
 	}
 	return false
+}
+
+// repoKey is the same for every address of a repository (https, ssh, with or
+// without .git).
+func repoKey(repoURL string) string {
+	host, path := repoLocation(repoURL)
+	if host == "" {
+		return repoURL
+	}
+	return host + "/" + strings.ToLower(strings.TrimSuffix(path, ".git"))
+}
+
+// pullKey is a pull request, whichever registration it is seen through.
+func pullKey(repoURL string, number int64) string {
+	return repoKey(repoURL) + "#" + strconv.FormatInt(number, 10)
 }
 
 func reviewKey(repoID string, number int64) string {
@@ -593,6 +631,10 @@ func (s *Server) startReviewLoop(ctx context.Context, repo *ReviewRepo, number i
 		return nil, http.StatusConflict, errors.New("the pull request is not open")
 	}
 	cfg, cfgErr := s.reviewConfigFor(ctx, host, forgeRepo, pull.BaseBranch)
+	if !manual && errors.Is(cfgErr, errReviewConfigRead) {
+		// It may turn reviews off, so don't guess. The poller tries again.
+		return nil, http.StatusBadGateway, cfgErr
+	}
 	if !manual && !cfg.enabled() {
 		return nil, http.StatusConflict, errors.New("reviews are turned off in " + reviewConfigPath)
 	}
@@ -619,8 +661,11 @@ func (s *Server) startReviewLoop(ctx context.Context, repo *ReviewRepo, number i
 		loop.Answers, loop.Remarks = chosen.Answers, chosen.Remarks
 		loop.Rounds = []ReviewRound{{Number: 1, Chosen: true, Summary: "Picked by a person from the previous review.", Findings: chosen.Findings}}
 	}
+	if !pull.FromFork {
+		loop.SharedBranch = s.sharedBranch(ctx, host, forgeRepo, repo, pull.HeadBranch)
+	}
 	m := s.reviews()
-	key := reviewKey(repo.ID, number)
+	key := pullKey(repo.Repo, number)
 	m.mu.Lock()
 	if _, running := m.running[key]; running {
 		m.mu.Unlock()
@@ -633,7 +678,7 @@ func (s *Server) startReviewLoop(ctx context.Context, repo *ReviewRepo, number i
 			loop.CommentID, commented = previous.CommentID, previous.CreatedAt
 		}
 	}
-	if previous := m.latestLoopsLocked()[key]; previous != nil {
+	if previous := m.latestLoopsLocked()[reviewKey(repo.ID, number)]; previous != nil {
 		loop.carryOver(previous)
 	}
 	m.running[key] = loop.ID
@@ -665,9 +710,30 @@ func (s *Server) reviewConfigFor(ctx context.Context, host forge.Host, repo forg
 		return defaultReviewConfig(), nil
 	}
 	if err != nil {
-		return defaultReviewConfig(), err
+		return defaultReviewConfig(), fmt.Errorf("%w: %w", errReviewConfigRead, err)
 	}
 	return parseReviewConfig(data)
+}
+
+// errReviewConfigRead means the settings could not be read, for example
+// because the git host didn't answer. A missing file is not an error.
+var errReviewConfigRead = errors.New("the git host did not return " + reviewConfigPath)
+
+// sharedBranch reports whether branch is the default one or protected: an
+// agent that has it checked out needn't have anything to do with a pull
+// request from it. When the host can't say, it counts as shared.
+func (s *Server) sharedBranch(ctx context.Context, host forge.Host, forgeRepo forge.Repository, repo *ReviewRepo, branch string) bool {
+	defaultBranch, err := host.DefaultBranch(ctx, forgeRepo)
+	if err != nil || branch == defaultBranch {
+		return true
+	}
+	permissions := defaultGitPermissions()
+	if connection, err := s.gitConnectionFor(ctx, repo.OwnerID, "", repo.Repo); err != nil {
+		return true
+	} else if connection != nil {
+		permissions = normalizePermissions(connection.Permissions)
+	}
+	return branchProtected(permissions, "refs/heads/"+branch)
 }
 
 // reviewFile is what the agents write to .git/ANVIL_REVIEW.json.
@@ -721,7 +787,7 @@ func (s *Server) runReviewLoop(loop *ReviewLoop, cfg reviewConfig) {
 	m := s.reviews()
 	defer func() {
 		m.mu.Lock()
-		delete(m.running, reviewKey(loop.RepoID, loop.PullRequest))
+		delete(m.running, pullKey(loop.Repo, loop.PullRequest))
 		m.mu.Unlock()
 	}()
 	finish := func(status, outcome string) {
@@ -736,6 +802,9 @@ func (s *Server) runReviewLoop(loop *ReviewLoop, cfg reviewConfig) {
 				return
 			}
 			continue
+		}
+		if round > 1 && s.reviewEnded(loop, finish) {
+			return
 		}
 		current := ReviewRound{Number: round, Findings: []ReviewFinding{}}
 		review, taskID, err := s.runReviewTask(loop, cfg, s.reviewerPrompt(loop, cfg), cfg.Reviewer, false, nil)
@@ -796,6 +865,9 @@ func (s *Server) runReviewLoop(loop *ReviewLoop, cfg reviewConfig) {
 func (s *Server) fixReviewRound(loop *ReviewLoop, cfg reviewConfig, toFix []ReviewFinding, finish func(status, outcome string)) bool {
 	last := &loop.Rounds[len(loop.Rounds)-1]
 	round := last.Number
+	if s.reviewEnded(loop, finish) {
+		return false
+	}
 	if refused, err := s.reviewPushRefused(loop); err != nil {
 		finish("failed", fmt.Sprintf("Round %d's findings were not fixed: could not check whether Anvil may push to the branch: %s", round, err))
 		return false
@@ -821,6 +893,21 @@ func (s *Server) fixReviewRound(loop *ReviewLoop, cfg reviewConfig, toFix []Revi
 	loop.Pushed = append(loop.Pushed, task.Commit)
 	s.saveReviewLoop(loop)
 	s.postReviewComment(context.Background(), loop)
+	return true
+}
+
+// reviewEnded finishes the loop when the pull request was closed or merged
+// meanwhile. When the host doesn't answer, the loop goes on.
+func (s *Server) reviewEnded(loop *ReviewLoop, finish func(status, outcome string)) bool {
+	pull, err := s.reviewPullRequest(loop)
+	if err != nil {
+		s.logger.Info("read the reviewed pull request", "loop_id", loop.ID, "error", err)
+		return false
+	}
+	if pull.State == "open" {
+		return false
+	}
+	finish("stopped", "The pull request was closed or merged during the review.")
 	return true
 }
 
@@ -1151,6 +1238,10 @@ func (s *Server) postReviewComment(ctx context.Context, loop *ReviewLoop) {
 	body := s.reviewCommentBody(loop)
 	if loop.CommentID != 0 {
 		if err := host.EditComment(ctx, repo, loop.PullRequest, true, loop.CommentID, body); err == nil {
+			return
+		} else if !errors.Is(err, forge.ErrNotFound) {
+			// It is probably still there; the next update tries again.
+			s.logger.Warn("update review comment", "loop_id", loop.ID, "error", err)
 			return
 		}
 	}

@@ -210,6 +210,10 @@ func (s *Server) agentChatHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		process.mu.Unlock()
 	}
+	if process := s.chatProcess(target); (process != nil && process.hasExited()) || (process == nil && !reported && agentStartedAt(target.session.WorkspacePath, target.kind).IsZero()) {
+		// What it reported last says nothing about an agent that is gone.
+		response.State, reported = "not-started", false
+	}
 	if reported {
 		response.State, response.WaitingFor = report.state, report.reason
 		if report.state == "waiting" {
@@ -253,6 +257,8 @@ func transcriptReadResponse(output []byte, file string, offset, before int64, di
 	if start > 0 && (earlier || response.File != file || start != offset) {
 		if cut := bytes.IndexByte(body, '\n'); cut >= 0 {
 			body, start = body[cut+1:], start+int64(cut)+1
+		} else if earlier {
+			body = nil // inside one long line; the next read goes on before it
 		} else {
 			body, start = nil, start+int64(len(body))
 		}
@@ -267,7 +273,7 @@ func transcriptReadResponse(output []byte, file string, offset, before int64, di
 		return response
 	}
 	response.Reset = response.File != file || start != offset
-	consumed := bytes.LastIndexByte(body, '\n') + 1
+	consumed := wholeLines(body)
 	response.Offset = start + int64(consumed)
 	response.More = response.Offset < size
 	response.Items = parseClaudeTranscript(body[:consumed], dir)
@@ -685,6 +691,12 @@ func (s *Server) agentInputHandler(w http.ResponseWriter, r *http.Request) {
 // sendToAgent types a message, or presses a key when key is set, in an
 // agent's terminal. On an error it returns the HTTP status for it.
 func (s *Server) sendToAgent(ctx context.Context, target *chatTarget, text, key string) (int, error) {
+	// One at a time: two messages typed together would become one prompt.
+	unlock, err := s.agentLocks.lock(ctx, "type:"+target.session.ID+":"+target.kind)
+	if err != nil {
+		return http.StatusBadGateway, errors.New("could not reach the agent: something else is being typed to it")
+	}
+	defer unlock()
 	// The terminal Anvil started the agent in takes input at once, with or
 	// without tmux in the sandbox; sbx exec is slower and needs tmux.
 	if process := s.chatProcess(target); process != nil && !process.hasExited() {
@@ -708,8 +720,10 @@ func (s *Server) sendToAgent(ctx context.Context, target *chatTarget, text, key 
 		// A bracketed paste keeps line breaks in the message instead of sending
 		// each line on its own; Enter then sends it.
 		encoded := base64.StdEncoding.EncodeToString([]byte(strings.TrimRight(text, "\n")))
-		script = "printf '%s' " + terminalShellQuote(encoded) + " | base64 -d | " + tmux + "load-buffer -b anvil-chat - && " +
-			tmux + "paste-buffer -p -d -b anvil-chat -t " + pane + " && sleep 0.3 && " + tmux + "send-keys -t " + pane + " Enter"
+		// A buffer per agent, as agents of one sandbox share the tmux server.
+		buffer := terminalShellQuote("anvil-chat-" + target.kind)
+		script = "printf '%s' " + terminalShellQuote(encoded) + " | base64 -d | " + tmux + "load-buffer -b " + buffer + " - && " +
+			tmux + "paste-buffer -p -d -b " + buffer + " -t " + pane + " && sleep 0.3 && " + tmux + "send-keys -t " + pane + " Enter"
 	}
 	script = tmux + "has-session -t " + pane + " 2>/dev/null || { echo ANVIL-NO-AGENT; exit 0; }; " + script
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)

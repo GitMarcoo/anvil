@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -140,7 +141,7 @@ func LoadRunConfig(flags RunFlags) (RunConfig, error) {
 		CreatePR:           flags.CreatePR,
 		ForgeProvider:      firstNonEmpty(flags.ForgeProvider, os.Getenv("ANVIL_FORGE_PROVIDER"), DefaultForgeProvider),
 		ForgejoURL:         firstNonEmpty(flags.ForgejoURL, os.Getenv("ANVIL_FORGEJO_URL")),
-		ForgejoToken:       firstNonEmpty(flags.ForgejoToken, os.Getenv("ANVIL_FORGEJO_TOKEN")),
+		ForgejoToken:       firstNonEmpty(flags.ForgejoToken, environmentForgejoToken(flags.ForgejoURL)),
 		PRReviewers:        firstNonEmptySlice(flags.PRReviewers, splitList(os.Getenv("ANVIL_PR_REVIEWERS"))),
 		AuthorName:         firstNonEmpty(flags.AuthorName, os.Getenv("ANVIL_AUTHOR_NAME"), DefaultAuthorName),
 		AuthorEmail:        firstNonEmpty(flags.AuthorEmail, os.Getenv("ANVIL_AUTHOR_EMAIL"), DefaultAuthorEmail),
@@ -212,6 +213,29 @@ func LoadRunConfig(flags RunFlags) (RunConfig, error) {
 		}
 	}
 	return cfg, nil
+}
+
+// environmentForgejoToken is ANVIL_FORGEJO_TOKEN for requests to
+// ANVIL_FORGEJO_URL, which is also the default. Any other address needs a token
+// of its own: a request must not be able to send the server's token elsewhere.
+func environmentForgejoToken(address string) string {
+	if strings.TrimSpace(address) != "" && !sameAddress(address, os.Getenv("ANVIL_FORGEJO_URL")) {
+		return ""
+	}
+	return os.Getenv("ANVIL_FORGEJO_TOKEN")
+}
+
+func sameAddress(a, b string) bool {
+	first, err := url.Parse(strings.TrimSpace(a))
+	if err != nil {
+		return false
+	}
+	second, err := url.Parse(strings.TrimSpace(b))
+	if err != nil {
+		return false
+	}
+	return first.Host != "" && strings.EqualFold(first.Scheme, second.Scheme) && strings.EqualFold(first.Host, second.Host) &&
+		strings.TrimRight(first.Path, "/") == strings.TrimRight(second.Path, "/") && first.User == nil && first.RawQuery == "" && first.Fragment == ""
 }
 
 func gitSafeTaskID(id string) bool {

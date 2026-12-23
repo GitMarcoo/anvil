@@ -254,6 +254,36 @@ func TestNotesScreenshotsAndTrimming(t *testing.T) {
 	}
 }
 
+// Done notes make room wherever they are in the list; when none are done,
+// there is an end to it.
+func TestNotesLimitDropsDoneAndThenRefuses(t *testing.T) {
+	s, _, _ := notesServer(t)
+	limit := notesKeptLimit
+	notesKeptLimit = 2
+	defer func() { notesKeptLimit = limit }()
+	add := func(want int) string {
+		t.Helper()
+		w := call(t, s, http.MethodPost, "/notes", `{"comment":"note"}`)
+		if w.Code != want {
+			t.Fatalf("%d %s, want %d", w.Code, w.Body.String(), want)
+		}
+		var note Note
+		_ = json.Unmarshal(w.Body.Bytes(), &note)
+		time.Sleep(2 * time.Millisecond)
+		return note.ID
+	}
+	add(http.StatusCreated)
+	newer := add(http.StatusCreated)
+	call(t, s, http.MethodPatch, "/notes/"+newer, `{"status":"done"}`)
+	add(http.StatusCreated)
+	if storedNote(s, newer).ID != "" {
+		t.Fatal("the done note was kept because an older one is open")
+	}
+	add(http.StatusCreated)
+	add(http.StatusCreated)
+	add(http.StatusConflict)
+}
+
 // A note being sent can't be sent again, edited, deleted or marked done
 // until that is over, and nothing done meanwhile is lost.
 func TestNotesWhileSending(t *testing.T) {

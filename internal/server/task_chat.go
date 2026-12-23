@@ -108,6 +108,15 @@ func (s *Server) taskChatHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, response)
 }
 
+// wholeLines is how much of a read to use: up to its last newline. A full read
+// without one is inside a line too long to show, which is passed over.
+func wholeLines(data []byte) int {
+	if end := bytes.LastIndexByte(data, '\n') + 1; end > 0 || len(data) < chatReadLimit {
+		return end
+	}
+	return len(data)
+}
+
 // readStoredTranscript reads a kept conversation on from offset.
 func (s *Server) readStoredTranscript(id, file string, offset int64) (chatResponse, error) {
 	path := s.transcriptPath(id)
@@ -134,7 +143,7 @@ func (s *Server) readStoredTranscript(id, file string, offset int64) (chatRespon
 	consumed := len(data)
 	if offset+int64(consumed) < info.Size() {
 		// Only whole lines; the rest comes with the next read.
-		consumed = bytes.LastIndexByte(data, '\n') + 1
+		consumed = wholeLines(data)
 	}
 	response.Offset = offset + int64(consumed)
 	response.More = response.Offset < info.Size()

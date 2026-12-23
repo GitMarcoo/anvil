@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -207,7 +208,7 @@ func TestAgentInputPastesTheMessageAndPressesEnter(t *testing.T) {
 		t.Fatalf("%d: %s", w.Code, w.Body.String())
 	}
 	encoded := base64.StdEncoding.EncodeToString([]byte(message))
-	for _, part := range []string{"has-session -t '=agent:'", "printf '%s' '" + encoded + "' | base64 -d", "paste-buffer -p -d -b anvil-chat -t '=agent:'", "send-keys -t '=agent:' Enter"} {
+	for _, part := range []string{"has-session -t '=agent:'", "printf '%s' '" + encoded + "' | base64 -d", "paste-buffer -p -d -b 'anvil-chat-agent' -t '=agent:'", "send-keys -t '=agent:' Enter"} {
 		if !strings.Contains(script, part) {
 			t.Errorf("script lacks %q: %s", part, script)
 		}
@@ -389,5 +390,104 @@ func TestChatReadsTheEndFirstAndEarlierPartsOnRequest(t *testing.T) {
 	// Reading on from the end finds nothing new, and does not reset.
 	if again := read(first.File, first.Offset, 0); again.Reset || len(again.Items) != 0 {
 		t.Fatalf("reading on: %+v", again)
+	}
+}
+
+// Two messages to one agent are typed one after the other, never as one prompt.
+func TestAgentMessagesAreTypedOneAtATime(t *testing.T) {
+	s, _ := chatTestServer(t)
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	s.terminals = map[string]*terminalProcess{terminalKey("work", false): {pty: writer, clients: map[*terminalClient]struct{}{}, done: make(chan struct{})}}
+	chatPasteDelay = 20 * time.Millisecond
+	t.Cleanup(func() { chatPasteDelay = 300 * time.Millisecond })
+	handler := s.Handler()
+	var wait sync.WaitGroup
+	for range 5 {
+		wait.Go(func() {
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/sessions/work/agent/input", strings.NewReader(`{"text":"hello"}`)))
+			if w.Code != http.StatusOK {
+				t.Errorf("%d %s", w.Code, w.Body.String())
+			}
+		})
+	}
+	wait.Wait()
+	writer.Close()
+	typed, _ := io.ReadAll(reader)
+	if want := strings.Repeat("\x1b[200~hello\x1b[201~\r", 5); string(typed) != want {
+		t.Fatalf("typed %q", typed)
+	}
+}
+
+func TestKeyedLocksGiveUpWithTheirContext(t *testing.T) {
+	var locks keyedLocks
+	unlock, err := locks.lock(t.Context(), "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+	defer cancel()
+	if _, err := locks.lock(ctx, "a"); err == nil {
+		t.Fatal("locked twice")
+	}
+	other, err := locks.lock(t.Context(), "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other()
+	unlock()
+	if len(locks.locks) != 0 {
+		t.Fatalf("locks left: %v", locks.locks)
+	}
+}
+
+// The state of an agent that has exited is not its last report.
+func TestAgentChatSaysWhenTheAgentIsNotRunning(t *testing.T) {
+	s, workspace := chatTestServer(t)
+	if err := os.MkdirAll(filepath.Join(workspace, ".git", "anvil-terminal"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(agentStatePath(workspace, "agent"), []byte("working\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s.codexCommand = func(context.Context, ...string) ([]byte, error) { return nil, nil }
+	s.terminals = map[string]*terminalProcess{terminalKey("work", false): {exited: true, clients: map[*terminalClient]struct{}{}, done: make(chan struct{})}}
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/sessions/work/agent/chat", nil))
+	var response chatResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || response.State != "not-started" {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+}
+
+// A line longer than one read is passed over instead of read forever.
+func TestTranscriptReadsPassAnOverlongLine(t *testing.T) {
+	long := strings.Repeat("x", chatReadLimit)
+	header := "ANVIL-TRANSCRIPT 9999999 100 9999999 /h/.claude/projects/-w/a.jsonl\n"
+	response := transcriptReadResponse([]byte(header+long), "/h/.claude/projects/-w/a.jsonl", 100, 0, "/w")
+	if response.Offset != 100+int64(chatReadLimit) || !response.More || response.Reset {
+		t.Fatalf("offset %d more %v", response.Offset, response.More)
+	}
+	s := monitoringTestServer()
+	s.SetTranscriptDir(t.TempDir())
+	const id = "20261221-120000-abcd0123"
+	s.saveTaskTranscript(id, []byte(long+long+"\n"+testTranscript))
+	offset, items := int64(0), 0
+	for reads := 0; ; reads++ {
+		response, err := s.readStoredTranscript(id, storedTranscriptFile, offset)
+		if err != nil || reads > 5 {
+			t.Fatalf("read %d at %d: %v", reads, offset, err)
+		}
+		offset, items = response.Offset, items+len(response.Items)
+		if !response.More {
+			break
+		}
+	}
+	if items == 0 {
+		t.Fatal("nothing after the long line was shown")
 	}
 }

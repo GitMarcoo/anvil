@@ -369,13 +369,13 @@ func (s *Server) brain2Record(owner string, change func(*Brain2Settings)) *Brain
 	settings.UpdatedAt = time.Now().UTC()
 	copy := *settings
 	copy.LeaveOut, copy.Forgotten = slices.Clone(settings.LeaveOut), slices.Clone(settings.Forgotten)
-	store := b.store
-	b.mu.Unlock()
-	if store != nil {
-		if err := store.SaveBrain2Settings(context.Background(), &copy); err != nil {
+	// Saved under the lock, so the stored order is the order of the changes.
+	if b.store != nil {
+		if err := b.store.SaveBrain2Settings(context.Background(), &copy); err != nil {
 			s.logger.Warn("save brain2 settings", "error", err)
 		}
 	}
+	b.mu.Unlock()
 	return &copy
 }
 
