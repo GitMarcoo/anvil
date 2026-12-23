@@ -6,153 +6,93 @@ A release pull request into `public` adds a `## vX.Y.Z` section here. That
 section becomes the notes of the Forgejo and GitHub releases, and its version is
 the tag the merge gets. Changes not released yet go under `## Unreleased`.
 
-## Unreleased
-
-### Fixed
-
-- **Notes and review messages no longer get lost at startup.** Claude Code asked
-  "Make auto mode your default permission mode?" when an agent started, and
-  took everything Anvil typed as an answer to it. Anvil now starts it so that
-  it doesn't ask, and any other startup question shows the agent as waiting
-  for you instead of idle; nothing is typed into it.
-- **Notes and review messages arrive sooner.** An agent that just started and
-  was already working, for example because you were typing to it, got them only
-  after three minutes. Now they are sent about 20 seconds after its start.
-- **Notes a stopped agent didn't get to are open again.** An agent that is
-  stopped forgets messages still in its queue; its notes now go back to Open
-  and say why, instead of staying marked as given.
-- **Messages for Main no longer reach another agent.** In sandboxes with tmux,
-  a message, screen read or restart meant for Main could go to an extra session
-  while Main wasn't running.
+## v0.6.0
 
 ### Added
 
-- **Stop from the Studio.** An agent's panel has **Stop agent**, which ends only
-  that agent, and **Stop workspace**. Files and conversations are kept. Over
-  the API: `POST /sessions/<id>/agent/stop`.
-- **Merged and closed pull requests have their own tab** on the Reviews page,
-  marked Merged or Closed.
-- **Famous names in the Studio.** Agents are now called Albert Einstein, Eren
-  Yeager and the like. Everyone gets a new name once.
-- **Notes everywhere.** The note button floats in the bottom-right corner, and
-  a preview opened in its own tab has one too, which also gives all waiting
-  notes to the workspace's agent at once. A note counts as given only once an
-  idle agent starts on it.
-- **Subagents in the Studio.** An agent's running subagents sit beside its desk
-  as small workers with laptops; hover to see what each does.
-- **Default model for Claude Code.** Settings → Claude Code picks the model and
-  effort for your agents in workspaces and tasks; it starts as Opus 5.6 with
-  medium effort.
-
-- **Full-access tokens say so.** Creating an access token without scopes
-  shows a warning in Settings and returns one from `POST /me/tokens`.
-- **Notes.** Point at something in a preview or in Anvil, say what you noticed,
-  and Anvil keeps it with a screenshot, the element and the page's errors.
-  Give notes to a Claude Code agent one at a time or as a batch from the new
-  Notes page.
-- **Build your own automation on Anvil.** The API now has what a separate
-  program needs to run work on Anvil: one event stream for all your tasks and
-  workspaces, labels, a result file for tasks, tasks that work on an open pull
-  request, messages to a workspace's agent with a reply, and access tokens
-  limited to reading, tasks or workspaces. See `docs/automation.md`.
-
-- **Send sessions to Brain2.** Under Settings → Brain2, Anvil sends your
-  workspaces' and tasks' Claude Code sessions to Brain2, which keeps them as
-  notes in your vault. Secrets are removed in the sandbox, and the token stays
-  on the server. Repositories can be left out.
-
-- **Pull request reviews.** For a repository set up under Reviews, a reviewer agent reviews every new pull request. When it
-  finds something to fix, an implementer agent fixes it on the pull request's
-  branch and the reviewer looks again, for at most `max_rounds` rounds. Anvil
-  keeps one comment on the pull request with each round, what is still open and
-  what needs a person. Settings are in `.anvil/review.yml` on the base branch.
-- **GitLab and GitHub for pull requests.** Pull request reviews, pull requests
-  opened by tasks, schedules and workspaces, schedule follow-ups, pull request
-  states in the Studio, and the agents' `anvil` tools (merge requests, comments,
-  issues, merging) now work with GitLab and GitHub connections as well as
-  Forgejo and Gitea. GitLab tokens need the `api` scope for this.
-- **A page for each pull request review, with the agents' sessions.** Click a
-  review under Reviews to see each round: the
-  reviewer's summary, every finding by severity and whether it was fixed, the
-  fix and its commit, and what needs a person. **Reviewer session** and
-  **Fixer session** open that agent's conversation with its tool calls, live
-  while it works. The links in the pull request's comment open this page.
-  Claude Code task runs now keep their conversation (`GET /tasks/<id>/chat`).
-  In the Studio, reviewers and fixers work in a **Pull request reviews** room
-  (named like "Reviewer · #59"), and a Claude Code run's panel shows its
-  conversation, with **Open review** for review runs.
-- **Reviews in the sidebar, and no webhook needed.** Pull request reviews
-  moved out of Schedules to a **Reviews** page of their own. Anvil now also
-  checks each repository's open pull requests every minute and reviews the new
-  ones, so reviews start even when the git host can't reach Anvil's webhook
-  (a private address, a firewall, no admin rights); the webhook still makes
-  them start right away. Pull requests already open when a repository is set
-  up are left to **Review now**. The list shows when each repository was last
-  checked and whether it has a webhook.
-
-- **The reviewer and the agent that made the pull request work it out.** Each
-  round's findings and questions go to that agent, which fixes them or says why
-  not, and a new reviewer judges the result. You get what the agent can't
-  answer and what they still disagree on. `fix_by: implementer` in
-  `.anvil/review.yml` keeps using a separate fixer.
-- **Fixed review comments are resolved** when the next reviewer agrees. On
-  Forgejo and Gitea, whose API can't resolve comments, the comment says what
-  became of it instead.
-- **Shorter review list.** Recent reviews shows two lines per pull request,
-  those that need you first, with earlier reviews folded away.
-- **Reviews comment on the code.** Findings are posted on the lines they are
-  about, next to the summary comment.
-- **New commits start a new review**, with its own `max_rounds`, now that
-  `on_push` is on by default. Set `on_push: false` in `.anvil/review.yml` to
-  review only new pull requests. A new review knows what the previous one left
-  open, and what you answered or dismissed.
-- **Follow up on a review from its page.** Tick the findings that should be
-  fixed, answer the reviewer's questions, and send them to the agent that made
-  the pull request, or have the review's fixer do it at once. The sidebar shows
-  how many reviews need you, and a review's page has **Review again**. Findings
-  are now kept in full; only the pull request comment shortens them.
-- **Slash command suggestions in the Claude Code chat.** Typing `/` lists the
-  commands with what they do: Claude Code's built-in ones and the project's and
-  your own custom commands and skills, read from the sandbox. ↑↓ choose, Tab or
-  Enter fill in, Esc closes.
-- **Studio: a panel beside the office, and names for everyone.** Clicking an
-  agent no longer covers other desks: the office makes room for the panel, and
-  on narrow windows and phones the panel covers the lower half until you expand
-  it. Every agent has a first name that stays the same, with what it is (Main, a
-  session, a schedule) underneath. A repository's reviewer and fixer are the
-  same two people for every pull request, at one desk each; others sit in when
-  several are reviewed at once. Reviewers and fixers start again at level 1.
-
-### Fixed
-
-- **The Claude Code chat opens at the bottom right away.** It read the whole
-  conversation from the start, a piece at a time, so a long one scrolled
-  through its history for a while. It now reads the end first, and "Show
-  earlier messages" loads older parts when you want them.
-- **Claude Code continues its conversation after the workspace sleeps.**
-  Sleeping removes the sandbox, and Claude Code's conversations went with it,
-  so waking the workspace started a new one. They are now kept in the
-  workspace's `.git/anvil-claude` folder on the host, and ones still in a
-  running sandbox move there at its next start.
-- **Claude Code no longer warns about Anvil's settings at startup.** The hooks
-  Anvil adds included an `Interrupt` event Claude Code doesn't know, so it
-  stopped on a "Settings Warning" screen before it began.
-- **Dialogs Claude Code shows before it starts appear in the app.** A settings
-  warning, the folder trust question and the like now show the agent as
-  "Waiting to start", and the chat shows the dialog's choices to answer.
-- **The Claude Code chat works in sandboxes without tmux.** Messages and
-  answers go through the agent's own terminal, so Enter no longer silently
-  fails there, and prompts are read from its output. A message that could not
-  be sent now says so until you dismiss it, instead of the error vanishing at
-  the next refresh.
-- **Questions Claude asks show their choices in the chat.** AskUserQuestion's
-  options come from the conversation itself, with their descriptions, as
-  buttons to click.
+- **Pull request reviews.** For a repository set up on the new **Reviews** page,
+  a reviewer agent reviews every new pull request and every new push to it.
+  - The findings go to the agent that made the pull request, which fixes them or
+    says why not. A new reviewer then judges the result, for at most
+    `max_rounds` rounds. A separate fixer steps in when that agent can't answer,
+    or always with `fix_by: implementer`.
+  - Findings are comments on the lines they are about, and are resolved once
+    fixed. One summary comment lists each round, what is still open and what
+    needs a person.
+  - Each review has a page with its rounds, findings, fixes and the agents'
+    conversations. There you can answer questions, send findings to the agent,
+    have them fixed at once, or review again. The sidebar counts the reviews
+    that need you, and merged and closed pull requests have their own tab.
+  - Anvil checks for new pull requests every minute, so no webhook is needed;
+    with one, reviews start right away.
+  - Settings are in `.anvil/review.yml` on the base branch. Anvil never merges.
+- **GitLab and GitHub for pull requests.** Reviews, pull requests opened by
+  tasks, schedules and workspaces, schedule follow-ups, pull request states in
+  the Studio and the agents' `anvil` tools now work with GitLab and GitHub, as
+  well as Forgejo and Gitea. GitLab tokens need the `api` scope for this.
+- **Notes.** Point at something in a preview or in Anvil and say what you
+  noticed. Anvil keeps it with a screenshot, the element and the page's errors.
+  Give notes to a Claude Code agent one at a time or as a batch from the
+  **Notes** page. The note button is also in a preview opened in its own tab.
+- **Build your own automation on Anvil.** The API has one event stream for all
+  your tasks and workspaces, labels, a result file for tasks, tasks that work on
+  an open pull request, messages to a workspace's agent with a reply, and access
+  tokens limited to reading, tasks or workspaces. See `docs/automation.md`.
+- **Slash command suggestions in the Claude Code chat.** Typing `/` lists Claude
+  Code's built-in commands and your own and the project's commands and skills,
+  with what they do.
+- **Studio: names, subagents and a stop button.** Every agent has the name of
+  someone famous, from history or anime. An agent's running subagents sit beside
+  its desk as small workers; hover to see what each does. **Stop agent** ends
+  only that agent and **Stop workspace** the whole sandbox; files and
+  conversations are kept. Over the API: `POST /sessions/<id>/agent/stop`.
+- **Default model for Claude Code.** **Settings → Claude Code** picks the model
+  and effort for your agents in workspaces and tasks.
+- **Send sessions to Brain2.** Under **Settings → Brain2**, Anvil can send your
+  Claude Code sessions to Brain2, a separate service that keeps them as notes in
+  an Obsidian vault. It is off until you set an address and token. Secrets are
+  removed in the sandbox, the token stays on the server, and repositories can be
+  left out.
 
 ### Changed
 
+- **Claude Code starts with Opus 5.6 and medium effort** unless you pick
+  something else under **Settings → Claude Code** or on the workspace or task.
 - **Messages written while Claude works are queued**, as in Claude Code: they
   go together when it is done. Ctrl+Enter or "Send now" sends one at once.
+- **The Studio's panel opens beside the office** instead of over it. On narrow
+  windows and phones it covers the lower half until you expand it.
+- **Full-access tokens say so.** Creating an access token without scopes shows a
+  warning in Settings and returns one from `POST /me/tokens`.
+
+### Fixed
+
+- **Claude Code continues its conversation after the workspace sleeps.**
+  Sleeping removes the sandbox, and Claude Code's conversations went with it.
+  They are now kept in the workspace's `.git/anvil-claude` folder on the host.
+- **Questions Claude Code asks at startup no longer swallow messages.** It asked
+  "Make auto mode your default permission mode?" and took what Anvil typed as
+  the answer. Anvil starts it so that it doesn't ask. Any other startup question,
+  such as folder trust, shows the agent as waiting, with the choices in the chat.
+- **Claude Code no longer stops on a "Settings Warning" at startup.** Anvil's
+  hooks included an event Claude Code doesn't know.
+- **The Claude Code chat opens at the bottom right away**, also for long
+  conversations. "Show earlier messages" loads older parts.
+- **The Claude Code chat works in sandboxes without tmux**, and a message that
+  could not be sent says so until you dismiss it.
+- **Questions Claude asks show their choices in the chat**, with their
+  descriptions, as buttons to click.
+- **Messages for Main no longer reach another agent.** In sandboxes with tmux, a
+  message, screen read or restart meant for Main could go to an extra session
+  while Main wasn't running.
+- **Codex sign-in says why it failed** when Codex stops at once, for example
+  because device codes are turned off.
+
+### Security
+
+- **The API tab's request list is read without following links.** Code in a
+  sandbox could swap `.anvil/api-requests.json` for a link just as Anvil read it,
+  and so make Anvil read another file on the host.
 
 ## v0.5.0
 

@@ -26,10 +26,9 @@ import (
 // vault. Anvil sends each session of a workspace when its agent has been idle
 // for a while and before the sandbox stops, and each task when it ends.
 //
-// The token never enters a sandbox. brain2-collect.py (from the Brain2 repository,
-// collector) turns a transcript into a scrubbed envelope
-// inside the sandbox and writes it to the workspace's .git, which the server
-// shares; the server checks it and sends it.
+// The token never enters a sandbox. brain2-collect.py turns a transcript into a
+// scrubbed envelope inside the sandbox and writes it to the workspace's .git,
+// which the server shares; the server checks it and sends it.
 
 // Brain2Settings are one person's: where to send, and what not to.
 type Brain2Settings struct {

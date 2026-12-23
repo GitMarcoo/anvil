@@ -72,7 +72,7 @@ def project_key(folder):
 
 def summarize_input(name, data, counts=None):
     # Scrubbed before it is cut short, so a secret cut in half is still found.
-    # (Anvil's copy; the Brain2 repository scrubs after cutting.)
+    # (Anvil's copy; Brain2's own collector scrubs after cutting.)
     if not isinstance(data, dict):
         return scrub(str(data), counts)[:SUMMARY_CHARS]
     for field in ("command", "file_path", "notebook_path", "path", "pattern", "url", "query"):

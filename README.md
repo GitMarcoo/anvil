@@ -467,11 +467,11 @@ Under **Settings → Claude Code**, pick the model and effort your Claude Code a
 
 ## Brain2
 
-Anvil can send your Claude Code sessions to [Brain2](https://brain2.example.com), which keeps each one as a note in your Obsidian vault under `50 Sessions/<repository>/<date> <title> (<id>).md`. Turn it on under **Settings → Brain2** with the ingest address (`https://brain2.example.com/ingest`) and the token for the `anvil` source. It is per person: only your own workspaces and tasks are sent.
+Anvil can send your Claude Code sessions to Brain2, a separate service that keeps each one as a note in your Obsidian vault under `50 Sessions/<repository>/<date> <title> (<id>).md`. Turn it on under **Settings → Brain2** with your Brain2's ingest address (such as `https://brain2.example.com/ingest`) and the token for the `anvil` source. It is per person: only your own workspaces and tasks are sent.
 
 A workspace's session is sent when its Claude Code agent has been idle for three minutes, so a quick follow-up doesn't send it twice, and when the workspace stops, sleeps or is deleted. A task's session is sent when the task ends. Continuing a session updates the same note.
 
-The token never enters a sandbox. Anvil puts `brain2-collect.py` and `scrub.py` (from the Brain2 repository, `collector`) in the workspace's `.git/anvil-terminal/`. In the sandbox, the collector turns the transcript into an envelope with secrets removed and writes it to `.git`, which Anvil's server shares. The server checks it (a JSON object of at most 25 MB) and sends it to `<address>/v1/items`. The sandbox needs `python3` 3.9 or newer and `git`.
+The token never enters a sandbox. Anvil puts `brain2-collect.py` and `scrub.py` in the workspace's `.git/anvil-terminal/`. In the sandbox, the collector turns the transcript into an envelope with secrets removed and writes it to `.git`, which Anvil's server shares. The server checks it (a JSON object of at most 25 MB) and sends it to `<address>/v1/items`. The sandbox needs `python3` 3.9 or newer and `git`.
 
 When Brain2 can't be reached, the session is sent at the next trigger; stopping a workspace never waits for Brain2. A session removed in Brain2 on purpose (it answers 409) is never sent again. Start a conversation with `#no-brain2` to keep it out, or leave a whole repository out under **Settings → Brain2**.
 

@@ -9,7 +9,7 @@ type Delivery = { at: string; title?: string; status?: string; note?: string; er
 type Brain2 = { url: string; tokenSet: boolean; enabled: boolean; leaveOut: string[]; last?: Delivery; storageReady: boolean; storageError?: string };
 type RepositoryOption = { cloneUrl: string; fullName: string };
 
-const defaultURL = "https://brain2.example.com/ingest";
+const exampleURL = "https://brain2.example.com/ingest";
 
 function message(error: unknown) { return error instanceof Error ? error.message : String(error); }
 
@@ -29,7 +29,7 @@ export function Brain2Panel() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  function show(next: Brain2) { setBrain2(next); setURL(next.url || defaultURL); }
+  function show(next: Brain2) { setBrain2(next); setURL(next.url); }
   useEffect(() => {
     authRequest<Brain2>("/brain2").then(show).catch((loadError) => setError(message(loadError)));
     authRequest<{ repositories: RepositoryOption[] }>("/repositories").then((result) => setRepositories(result.repositories || [])).catch(() => undefined);
@@ -61,7 +61,7 @@ export function Brain2Panel() {
         {brain2?.enabled && <div className="settings-secret-actions"><button type="button" className="danger" disabled={busy} onClick={() => void save({ token: "" }, "Brain2 is off. The token is removed.")}>Turn off</button></div>}
       </div>
       <form className="settings-secret-form" onSubmit={(event) => { event.preventDefault(); void save({ url }, "Address saved."); }}>
-        <input value={url} onChange={(event) => setURL(event.target.value)} placeholder={defaultURL} aria-label="Brain2 ingest address" spellCheck={false} />
+        <input value={url} onChange={(event) => setURL(event.target.value)} placeholder={exampleURL} aria-label="Brain2 ingest address" spellCheck={false} />
         <button type="submit" disabled={busy || !urlChanged || !url.trim()}>Save</button>
       </form>
       <div className="settings-secret-main brain2-token">
