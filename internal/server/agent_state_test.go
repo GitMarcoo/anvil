@@ -2,10 +2,12 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -262,5 +264,109 @@ func TestClaudeHooksAreKnownEvents(t *testing.T) {
 		if !known[event] {
 			t.Errorf("Claude Code warns about the unknown hook event %q at startup", event)
 		}
+	}
+}
+
+// Claude Code's hooks keep the running subagents next to the agent's state;
+// the session list shows them while the agent works.
+func TestSubagentsAreShownWhileWorking(t *testing.T) {
+	workspace := t.TempDir()
+	if _, err := writeAgentStateFiles(workspace, "agent"); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(workspace, ".git", "anvil-terminal")
+	settings, err := os.ReadFile(filepath.Join(dir, "agent.claude.json"))
+	if err != nil || !strings.Contains(string(settings), `"Agent|Task"`) || !strings.Contains(string(settings), "subagents.sh") {
+		t.Fatalf("settings = %s, %v", settings, err)
+	}
+	file := subagentsDir(agentStatePath(workspace, "agent"))
+	hook := func(action, input string) {
+		t.Helper()
+		command := exec.Command("sh", filepath.Join(dir, "subagents.sh"), file, action)
+		command.Stdin = strings.NewReader(input)
+		if out, err := command.CombinedOutput(); err != nil || len(out) != 0 {
+			t.Fatalf("hook printed %q, %v", out, err)
+		}
+	}
+	hook("start", `{"tool_name":"Agent","tool_input":{"description":"Find the auth code","prompt":"Look for \"description\": here"},"tool_use_id":"toolu_1"}`)
+	hook("start", `{"tool_name":"Agent","tool_input":{"description":"Run the tests"},"tool_use_id":"toolu_2"}`)
+	hook("end", `{"tool_use_id":"toolu_1"}`)
+	state := agentStatePath(workspace, "agent")
+	if got := readSubagents(state); len(got) != 1 || got[0] != "Run the tests" {
+		t.Fatalf("subagents = %q", got)
+	}
+	s := New(nil, nil)
+	_ = os.WriteFile(state, []byte("working\n"), 0o644)
+	s.terminals = map[string]*terminalProcess{terminalKey("w", false): {statePath: state, lastOutput: time.Now(), clients: map[*terminalClient]struct{}{}, done: make(chan struct{})}}
+	if activity := s.terminalActivity(terminalKey("w", false)); activity.State != "working" || len(activity.Subagents) != 1 {
+		t.Fatalf("activity = %+v", activity)
+	}
+	hook("reset", `{}`)
+	if got := readSubagents(state); len(got) != 0 {
+		t.Fatalf("after Stop = %q", got)
+	}
+	// Whatever the sandbox writes there is cut down to short printable text,
+	// and a link out of the workspace isn't followed.
+	_ = os.MkdirAll(file, 0o755)
+	_ = os.WriteFile(filepath.Join(file, "toolu_9"), []byte(strings.Repeat("y", 300)+"\x1b[31m"), 0o644)
+	_ = os.WriteFile(filepath.Join(file, "not an id"), []byte("x"), 0o644)
+	secret := filepath.Join(t.TempDir(), "secret")
+	_ = os.WriteFile(secret, []byte("secret"), 0o644)
+	_ = os.Symlink(secret, filepath.Join(file, "toolu_link"))
+	if got := readSubagents(state); len(got) != 1 || len([]rune(got[0])) > 81 || strings.ContainsRune(got[0], 0x1b) {
+		t.Fatalf("subagents = %q", got)
+	}
+	_ = os.RemoveAll(file)
+	_ = os.Symlink(t.TempDir(), file)
+	if got := readSubagents(state); len(got) != 0 {
+		t.Fatalf("followed a linked folder: %q", got)
+	}
+}
+
+// Parallel subagents' hooks run at once; none of their entries is lost.
+func TestSubagentHooksTakeTurns(t *testing.T) {
+	workspace := t.TempDir()
+	if _, err := writeAgentStateFiles(workspace, "agent"); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(workspace, ".git", "anvil-terminal")
+	file := subagentsDir(agentStatePath(workspace, "agent"))
+	var wg sync.WaitGroup
+	for i := range 12 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			command := exec.Command("sh", filepath.Join(dir, "subagents.sh"), file, "start")
+			command.Stdin = strings.NewReader(fmt.Sprintf(`{"tool_input":{"description":"job %d"},"tool_use_id":"toolu_%d"}`, i, i))
+			_ = command.Run()
+		}()
+	}
+	wg.Wait()
+	if got := readSubagents(agentStatePath(workspace, "agent")); len(got) != maxSubagents {
+		t.Fatalf("%d subagents kept, want the last %d of 12", len(got), maxSubagents)
+	}
+	if entries, _ := os.ReadDir(file); len(entries) != 12 {
+		t.Fatalf("%d entries after 12 parallel starts", len(entries))
+	}
+}
+
+// With many entries, the newest by time are shown, whatever the folder order.
+func TestSubagentsShowTheNewest(t *testing.T) {
+	workspace := t.TempDir()
+	state := agentStatePath(workspace, "agent")
+	dir := subagentsDir(state)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for i := range 60 {
+		path := filepath.Join(dir, fmt.Sprintf("toolu_%02d", i))
+		_ = os.WriteFile(path, []byte(fmt.Sprintf("job %02d", i)), 0o644)
+		at := now.Add(time.Duration(i-60) * time.Minute)
+		_ = os.Chtimes(path, at, at)
+	}
+	got := readSubagents(state)
+	if len(got) != maxSubagents || got[0] != "job 52" || got[maxSubagents-1] != "job 59" {
+		t.Fatalf("subagents = %q", got)
 	}
 }

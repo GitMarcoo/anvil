@@ -235,6 +235,7 @@ function AgentPanel({ agent, person, progress, onClose, width, onWidth, expanded
       <summary>Task and details</summary>
       <div>
         {agent.task && <div className="studio-task"><h3>Task</h3><p>{agent.task}</p></div>}
+        {mood === "working" && !!agent.helpers?.length && <div className="studio-task"><h3>Helpers</h3><ul className="studio-helper-list">{agent.helpers.map((helper, i) => <li key={i}>{helper}</li>)}</ul></div>}
         <dl>{facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
         <div className="studio-level">
           <div><strong>Level {level.level} · {level.title}</strong><span>{xp} / {level.to} XP</span></div>
@@ -368,7 +369,7 @@ export function Studio({ workspaces, loaded, ledger, settled, visible, onNew, ..
           return <section key={workspace.id} className={`studio-room${dark ? " dark" : ""}`} aria-label={name} style={{ "--desks": Math.min(team.length, 4) } as CSSProperties}>
             <h2 title={name}>{workspace.isMain && <span role="img" aria-label="Pinned">★</span>}<span>{name}</span>{repo && repo !== name && !name.startsWith(`${repo} ·`) && <small>{repo}</small>}</h2>
             <div className="studio-desks">
-              {team.map((agent) => { const level = levelFor(xpOf(ledger[agent.key] || noProgress)).level; return <button key={agent.key} type="button" data-agent={agent.key} className={`studio-desk${selectedKey === agent.key ? " selected" : ""}`} aria-pressed={selectedKey === agent.key} aria-label={`${people[agent.key]}, ${agent.name}, ${kindLabels[agent.kind] || agent.kind}, level ${level}, ${statusText(agent)}`} title={agent.task ? `${agent.name}: ${agent.task}` : agent.name} onClick={() => setSelectedKey(selectedKey === agent.key ? "" : agent.key)}>
+              {team.map((agent) => { const level = levelFor(xpOf(ledger[agent.key] || noProgress)).level; return <button key={agent.key} type="button" data-agent={agent.key} className={`studio-desk${selectedKey === agent.key ? " selected" : ""}`} aria-pressed={selectedKey === agent.key} aria-label={`${people[agent.key]}, ${agent.name}, ${kindLabels[agent.kind] || agent.kind}, level ${level}, ${statusText(agent)}`} title={[agent.task ? `${agent.name}: ${agent.task}` : agent.name, ...(agent.mood === "working" ? (agent.helpers || []).map((helper) => `· ${helper}`) : [])].join("\n")} onClick={() => setSelectedKey(selectedKey === agent.key ? "" : agent.key)}>
                 <Cubicle agent={agent} wall={walls[hash(workspace.id) % walls.length]} away={!!outings[agent.key]} merged={!!agent.pullRequestUrl && !!ledger[agent.key]?.merged.includes(agent.pullRequestUrl)} />
                 {agent.mood === "needs-you" && <span className="studio-bubble" aria-hidden="true">!</span>}
                 <strong>{people[agent.key]}</strong>

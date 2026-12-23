@@ -30,8 +30,8 @@ func reviewAuthorIn(t *testing.T, s *Server, fake *fakeForgejo, replies ...func(
 	setState("idle")
 	s.sessions["work"] = &Session{ID: "work", Status: "running", Mode: "terminal", Agent: "claude", RepositoryURL: "https://git.example.test/o/r.git", PullRequestURL: fake.pull.URL, WorkspacePath: dir, Sandbox: &Sandbox{Name: "anvil-work"}}
 	s.terminals = map[string]*terminalProcess{terminalKey("work", false): {pty: writer, statePath: statePath, clients: map[*terminalClient]struct{}{}, done: make(chan struct{})}}
-	delay, quiet := chatPasteDelay, authorQuietTime
-	chatPasteDelay, authorQuietTime = 0, 300*time.Millisecond
+	delay, quiet, pickUp := chatPasteDelay, authorQuietTime, pickUpTime
+	chatPasteDelay, authorQuietTime, pickUpTime = 0, 300*time.Millisecond, 300*time.Millisecond
 	var mu sync.Mutex
 	got := []string{}
 	done := make(chan struct{})
@@ -61,6 +61,8 @@ func reviewAuthorIn(t *testing.T, s *Server, fake *fakeForgejo, replies ...func(
 			turn := len(got) - 1
 			mu.Unlock()
 			pending = ""
+			// It starts on the message, as Claude Code's hooks report.
+			_ = os.WriteFile(statePath, []byte("working\n"), 0o644)
 			if turn < len(replies) {
 				_ = os.WriteFile(match[1], []byte(replies[turn]()), 0o644)
 			}
@@ -71,7 +73,7 @@ func reviewAuthorIn(t *testing.T, s *Server, fake *fakeForgejo, replies ...func(
 		writer.Close()
 		<-done
 		reader.Close()
-		chatPasteDelay, authorQuietTime = delay, quiet
+		chatPasteDelay, authorQuietTime, pickUpTime = delay, quiet, pickUp
 	})
 	return func() []string { mu.Lock(); defer mu.Unlock(); return append([]string(nil), got...) }, setState
 }

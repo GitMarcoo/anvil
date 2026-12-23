@@ -173,12 +173,8 @@ func TestReviewFollowUpGoesToTheAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.sessions["work"] = &Session{ID: "work", Status: "running", Mode: "terminal", Agent: "claude", RepositoryURL: loop.Repo, PullRequestURL: loop.PullRequestURL, WorkspacePath: dir, Sandbox: &Sandbox{Name: "anvil-work"}}
-	reader, writer, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer reader.Close()
 	state := agentStatePath(dir, "agent")
+	writer, agent := newFakeAgent(t, state)
 	s.terminals = map[string]*terminalProcess{terminalKey("work", false): {pty: writer, statePath: state, clients: map[*terminalClient]struct{}{}, done: make(chan struct{})}}
 	chatPasteDelay = 0
 	t.Cleanup(func() { chatPasteDelay = 300 * time.Millisecond })
@@ -204,8 +200,7 @@ func TestReviewFollowUpGoesToTheAgent(t *testing.T) {
 	if got := waitFollowUp(t, s, loop.ID); got.Status != "sent" || got.Session != "work" || got.Created || needingYou(t, s) != 0 {
 		t.Fatalf("follow-up = %+v", got)
 	}
-	writer.Close()
-	typed, _ := io.ReadAll(reader)
+	typed := agent.text(writer)
 	for _, want := range []string{"pull request #7", "[hidden] minor a.ts:3: hides a run Suggestion: show it", "Decision: No", "`feature/login`"} {
 		if !strings.Contains(string(typed), want) {
 			t.Errorf("message lacks %q: %s", want, typed)

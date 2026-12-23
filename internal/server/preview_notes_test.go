@@ -7,7 +7,7 @@ import (
 
 func TestPreviewErrorRecorder(t *testing.T) {
 	page := withPreviewErrorRecorder([]byte(`<!doctype html><html><HEAD lang="en"><title>x</title></head><body></body></html>`))
-	if !strings.Contains(string(page), `<HEAD lang="en"><script data-anvil-notes>`) {
+	if !strings.Contains(string(page), `<HEAD lang="en"><script data-anvil-notes>`) || !strings.Contains(string(page), `src="/ui/preview-notes.js"`) {
 		t.Fatalf("page = %s", page)
 	}
 	if again := withPreviewErrorRecorder(page); string(again) != string(page) {

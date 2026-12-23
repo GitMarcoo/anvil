@@ -10,6 +10,16 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
 
 ### Added
 
+- **Notes everywhere.** The note button floats in the bottom-right corner, and
+  a preview opened in its own tab has one too, which also gives all waiting
+  notes to the workspace's agent at once. A note counts as given only once an
+  idle agent starts on it.
+- **Subagents in the Studio.** An agent's running subagents sit beside its desk
+  as small workers with laptops; hover to see what each does.
+- **Default model for Claude Code.** Settings → Claude Code picks the model and
+  effort for your agents in workspaces and tasks; it starts as Opus 5.6 with
+  medium effort.
+
 - **Full-access tokens say so.** Creating an access token without scopes
   shows a warning in Settings and returns one from `POST /me/tokens`.
 - **Notes.** Point at something in a preview or in Anvil, say what you noticed,

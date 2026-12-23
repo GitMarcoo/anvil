@@ -6,8 +6,10 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"anvil/internal/safefs"
 )
@@ -34,6 +36,73 @@ type agentReport struct {
 
 func agentStatePath(workspacePath, kind string) string {
 	return filepath.Join(workspacePath, ".git", "anvil-terminal", kind+".state")
+}
+
+// maxSubagents is how many of an agent's subagents are shown, and
+// maxSubagentEntries how many entries of their folder are looked at.
+const (
+	maxSubagents       = 8
+	maxSubagentEntries = 200
+)
+
+// subagentsDir is where an agent's hooks keep its running subagents
+// (subagents.sh): a file per subagent, holding its description.
+func subagentsDir(statePath string) string {
+	return strings.TrimSuffix(statePath, ".state") + ".subagents"
+}
+
+var subagentID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
+
+// readSubagents returns what an agent's subagents are doing, the newest last.
+// The sandbox can put anything there, so only short printable descriptions of
+// regular files come through, and only so many are looked at.
+func readSubagents(statePath string) []string {
+	if statePath == "" {
+		return nil
+	}
+	dir := subagentsDir(statePath)
+	base, err := safefs.Workspace(dir)
+	if err != nil {
+		return nil
+	}
+	// The sandbox decides how big the folder is, so only so much is read.
+	entries, err := safefs.ReadDir(base, dir, maxSubagentEntries)
+	if err != nil {
+		return nil
+	}
+	type helper struct {
+		name string
+		at   time.Time
+	}
+	found := []helper{}
+	for _, entry := range entries {
+		if !subagentID.MatchString(entry.Name()) || !entry.Type().IsRegular() {
+			continue
+		}
+		if info, err := entry.Info(); err == nil {
+			found = append(found, helper{entry.Name(), info.ModTime()})
+		}
+	}
+	// The newest by time, read only those.
+	sort.Slice(found, func(i, j int) bool { return found[i].at.Before(found[j].at) })
+	out := []string{}
+	for _, item := range found[max(0, len(found)-maxSubagents):] {
+		data, err := safefs.ReadGitFile(filepath.Join(dir, item.name), 512)
+		if err != nil {
+			continue
+		}
+		what := strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) {
+				return -1
+			}
+			return r
+		}, string(data))
+		if what = strings.TrimSpace(oneLine(what, 80)); what == "" {
+			what = "Subagent"
+		}
+		out = append(out, what)
+	}
+	return out
 }
 
 // readAgentReport reads an agent's report. The sandbox can put anything at
@@ -126,7 +195,7 @@ func (p *terminalProcess) noteInput(data string) {
 // report and tells the start commands below where everything is.
 func writeAgentStateFiles(workspacePath, kind string) (string, error) {
 	dir := filepath.Join(workspacePath, ".git", "anvil-terminal")
-	for _, name := range []string{"state.sh", "transcript.sh", "codex.pl", "opencode.js", brain2Collector, "scrub.py"} {
+	for _, name := range []string{"state.sh", "subagents.sh", "transcript.sh", "codex.pl", "opencode.js", brain2Collector, "scrub.py"} {
 		data, err := agentStateFiles.ReadFile("agentstate/" + name)
 		if err != nil {
 			return "", err
@@ -173,17 +242,25 @@ func claudeStateSettings(dir, state, transcript string) map[string]any {
 		}
 		return []any{entry}
 	}
+	// Subagents (the Agent tool, Task in older versions) are kept next to the
+	// state, for the Studio. A background one ends when it has started.
+	subagents := subagentsDir(state)
+	helpers := func(action string) map[string]any {
+		return map[string]any{"matcher": "Agent|Task", "hooks": []any{command("subagents.sh", terminalShellQuote(subagents), action)}}
+	}
+	reset := command("subagents.sh", terminalShellQuote(subagents), "reset")
+	withHelpers := func(entries []any, action string) []any { return append(entries, helpers(action)) }
 	return map[string]any{"hooks": map[string]any{
 		// Not "compact", which happens in the middle of work. The conversation's
 		// file changes when Claude Code starts, resumes or clears it; a prompt
 		// also records it, for versions that report no start.
-		"SessionStart":       hook("startup|resume|clear", "idle", record),
+		"SessionStart":       hook("startup|resume|clear", "idle", record, reset),
 		"UserPromptSubmit":   hook("", "working", record),
-		"PreToolUse":         hook("AskUserQuestion|ExitPlanMode", "waiting question"),
+		"PreToolUse":         withHelpers(hook("AskUserQuestion|ExitPlanMode", "waiting question"), "start"),
 		"Notification":       hook("permission_prompt|elicitation_dialog|elicitation_url_dialog", "waiting permission"),
-		"PostToolUse":        hook("", "working"),
-		"PostToolUseFailure": hook("", "working"),
-		"Stop":               hook("", "idle"),
+		"PostToolUse":        withHelpers(hook("", "working"), "end"),
+		"PostToolUseFailure": withHelpers(hook("", "working"), "end"),
+		"Stop":               hook("", "idle", reset),
 		"StopFailure":        hook("", "waiting error"),
 	}}
 }

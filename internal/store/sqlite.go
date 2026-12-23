@@ -147,7 +147,7 @@ func (s *SQLite) migrate(ctx context.Context) error {
 	)`); err != nil {
 		return fmt.Errorf("migrate schedules: %w", err)
 	}
-	for _, table := range []string{"review_repos", "review_loops", "brain2_settings", "notes"} {
+	for _, table := range []string{"review_repos", "review_loops", "brain2_settings", "notes", "user_preferences"} {
 		if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+table+` (
 			id TEXT PRIMARY KEY,
 			item_json TEXT NOT NULL,
@@ -548,6 +548,14 @@ func (s *SQLite) LoadBrain2Settings(ctx context.Context) ([]*server.Brain2Settin
 
 func (s *SQLite) SaveBrain2Settings(ctx context.Context, settings *server.Brain2Settings) error {
 	return s.saveJSONRow(ctx, "brain2_settings", "owner:"+settings.OwnerID, settings.CreatedAt, settings)
+}
+
+func (s *SQLite) LoadUserPreferences(ctx context.Context) ([]*server.UserPreferences, error) {
+	return loadJSONRows[server.UserPreferences](ctx, s, "user_preferences")
+}
+
+func (s *SQLite) SaveUserPreferences(ctx context.Context, preferences *server.UserPreferences) error {
+	return s.saveJSONRow(ctx, "user_preferences", "owner:"+preferences.OwnerID, preferences.CreatedAt, preferences)
 }
 
 func (s *SQLite) LoadNotes(ctx context.Context) ([]*server.Note, error) {

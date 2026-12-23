@@ -603,7 +603,8 @@ func (s *Server) deliverNotes(sessionID, threadID string, notes []*Note, instruc
 		}
 		return s.wakeAndSend(ctx, sessionID, threadID, notesMessage(notes, screenshots, instruction))
 	}()
-	if err != nil && created {
+	// Unconfirmed may still arrive late, so it never says to send again.
+	if err != nil && created && !errors.Is(err, errDeliveryUnconfirmed) {
 		err = fmt.Errorf("%w. The new workspace stays; give the notes to it to try again", err)
 	}
 	at := time.Now().UTC()

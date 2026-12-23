@@ -1380,7 +1380,6 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
           {sidebarSessions.length === 0 && <p className="sidebar-empty">{!sessionsLoaded ? "Loading workspaces…" : normalizedSessionSearch ? "No workspace matches." : "No workspaces yet."}</p>}
         </nav>
 
-        <button className="sidebar-note" type="button" onClick={() => setNoteTarget({ kind: "anvil" })} title="Point at something in Anvil and note it"><span aria-hidden="true">✎</span> Note on this page</button>
         {updateAvailable && <button className="sidebar-update" type="button" onClick={() => openView("settings")}><span aria-hidden="true">↑</span> Anvil {updateAvailable} is available</button>}
 
         <div className="sidebar-capacity">
@@ -1815,6 +1814,7 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" /></svg>Settings
         </button>
       </nav>
+      {!noteTarget && <button className="note-fab" type="button" data-note-ui onClick={() => setNoteTarget({ kind: "anvil" })} title="Point at something in Anvil and note it" aria-label="Note something on this page"><span aria-hidden="true">✎</span><span className="note-fab-label">Note</span></button>}
       {noteTarget && <NoteTaker target={noteTarget} onClose={() => setNoteTarget(null)} onSaved={(message) => { setNoteTarget(null); setNoteNotice(message); setOpenNotes((count) => count + 1); }} />}
       {noteNotice && <div className="note-toast" role="status" data-note-ui>{noteNotice} <button type="button" className="link-button" onClick={() => { setNoteNotice(""); openView("notes"); }}>Notes</button><button type="button" className="note-toast-close" aria-label="Dismiss" onClick={() => setNoteNotice("")}>×</button></div>}
     </main>

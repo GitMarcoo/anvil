@@ -57,6 +57,8 @@ type Server struct {
 	reviewState            *reviewManager
 	brain2Once             sync.Once
 	notesOnce              sync.Once
+	preferencesOnce        sync.Once
+	preferenceState        *preferenceState
 	notes                  *noteState
 	brain2State            *brain2State
 	reviewPoll             time.Duration
@@ -222,6 +224,8 @@ type Session struct {
 	KeepAwakeUntil time.Time `json:"keepAwakeUntil,omitempty"`
 	// Computed for responses.
 	LastActivityAt time.Time `json:"lastActivityAt,omitempty"`
+	// AgentSubagents are what the Main agent's subagents are doing, while it works.
+	AgentSubagents []string `json:"agentSubagents,omitempty"`
 	// AgentState is the Main agent terminal's state; see agentActivity.
 	AgentState         string `json:"agentState,omitempty"`
 	AgentWaitingFor    string `json:"agentWaitingFor,omitempty"`
