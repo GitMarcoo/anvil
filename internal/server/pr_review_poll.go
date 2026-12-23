@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"sort"
 	"time"
 
 	"anvil/internal/forge"
@@ -92,6 +93,7 @@ func (s *Server) pollReviewRepo(ctx context.Context, repo *ReviewRepo) {
 	}
 	polledFrom := current.PolledFrom
 	m.mu.Unlock()
+	defer s.learnClosedAs(ctx, repo)
 	for _, pull := range pulls {
 		action := s.pollAction(repo.ID, pull, polledFrom)
 		if action == "" {
@@ -106,6 +108,56 @@ func (s *Server) pollReviewRepo(ctx context.Context, repo *ReviewRepo) {
 				m.mu.Unlock()
 			}
 		}
+	}
+}
+
+// closedLookups is how many closed pull requests are looked up per check, so
+// a long list from before Anvil kept this doesn't hold it up.
+const closedLookups = 10
+
+// learnClosedAs finds out whether closed pull requests were merged, which the
+// list of open ones doesn't tell.
+func (s *Server) learnClosedAs(ctx context.Context, repo *ReviewRepo) {
+	m := s.reviews()
+	m.mu.Lock()
+	unknown := []*ReviewLoop{}
+	for _, loop := range m.latestLoopsLocked() {
+		if loop.RepoID == repo.ID && loop.Closed && loop.ClosedAs == "" {
+			unknown = append(unknown, cloneReviewLoop(loop))
+		}
+	}
+	m.mu.Unlock()
+	if len(unknown) == 0 {
+		return
+	}
+	sort.Slice(unknown, func(i, j int) bool { return unknown[i].CreatedAt.After(unknown[j].CreatedAt) })
+	host, forgeRepo, err := s.gitHost(ctx, repo.OwnerID, "", repo.Repo)
+	if err != nil {
+		return
+	}
+	for _, loop := range unknown[:min(len(unknown), closedLookups)] {
+		pull, err := host.PullRequest(ctx, forgeRepo, loop.PullRequest)
+		if err != nil {
+			s.logger.Debug("look up closed pull request", "repo", repo.Repo, "pull_request", loop.PullRequest, "error", err)
+			continue
+		}
+		if pull.State == "open" {
+			continue // reopened; the next check sees it
+		}
+		as := "closed"
+		if pull.State == "merged" {
+			as = "merged"
+		}
+		m.mu.Lock()
+		stored := m.loops[loop.ID]
+		if stored == nil || !stored.Closed {
+			m.mu.Unlock()
+			continue
+		}
+		stored.ClosedAs = as
+		saved := cloneReviewLoop(stored)
+		m.mu.Unlock()
+		s.storeReviewLoop(saved)
 	}
 }
 

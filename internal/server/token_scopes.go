@@ -43,7 +43,7 @@ var (
 		ScopeSessions: slices.Concat(scopeSessionReads, []string{
 			"POST /sessions", "POST /sessions/{id}/restart", "POST /sessions/{id}/stop", "POST /sessions/{id}/sleep",
 			"POST /sessions/{id}/keep-awake", "POST /sessions/{id}/publish",
-			"POST /sessions/{id}/agent/start", "POST /sessions/{id}/agent/input", "POST /sessions/{id}/agent/messages",
+			"POST /sessions/{id}/agent/start", "POST /sessions/{id}/agent/stop", "POST /sessions/{id}/agent/input", "POST /sessions/{id}/agent/messages",
 			"POST /sessions/{id}/threads", "POST /sessions/{id}/threads/{thread}/publish",
 		}),
 	}

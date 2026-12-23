@@ -382,3 +382,30 @@ func TestMessagesWaitForAJustStartedAgent(t *testing.T) {
 		t.Fatal("not typed")
 	}
 }
+
+// The person can already be talking to an agent that just started: it reports
+// "working", so it has loaded, and what is sent now is queued after that.
+func TestMessagesDontWaitForAnAgentThatReportsWorking(t *testing.T) {
+	s, _, _ := notesServer(t)
+	load, limit := agentLoadTime, agentLoadLimit
+	agentLoadTime, agentLoadLimit = 200*time.Millisecond, time.Minute
+	defer func() { agentLoadTime, agentLoadLimit = load, limit }()
+	workspace := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(workspace, ".git", "anvil-terminal"), 0o755)
+	s.sessions["w1"] = &Session{ID: "w1", Status: "running", Mode: "terminal", Agent: "claude", WorkspacePath: workspace, Sandbox: &Sandbox{Name: "anvil-w1"}}
+	state := agentStatePath(workspace, "agent")
+	writer, agent := newFakeAgent(t, state)
+	_ = os.WriteFile(state, []byte("working\n"), 0o644)
+	started := time.Now()
+	s.terminals = map[string]*terminalProcess{terminalKey("w1", false): {pty: writer, statePath: state, clients: map[*terminalClient]struct{}{}, done: make(chan struct{}), startedAt: started}}
+	chatPasteDelay = 0
+	t.Cleanup(func() { chatPasteDelay = 300 * time.Millisecond })
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := s.wakeAndSend(ctx, "w1", "", "hello"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(agent.text(writer), "hello") {
+		t.Fatal("not typed")
+	}
+}

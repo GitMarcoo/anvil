@@ -83,3 +83,30 @@ func TestReviewPollingSkipsTheLoopsOwnPushes(t *testing.T) {
 		t.Fatal("the loop's own fix should not start another review")
 	}
 }
+
+// The list of open pull requests doesn't say what became of the others.
+func TestReviewPollingLearnsWhatWasMerged(t *testing.T) {
+	fake := &fakeForgejo{comments: map[int64]string{}}
+	s, _ := reviewTestServer(t, fake, []string{`{"verdict":"approve","summary":"Fine.","findings":[]}`}, true)
+	webhook(t, s, "opened", "head1")
+	loop := waitForLoop(t, s, func(l *ReviewLoop) bool { return l.Status != "running" })
+	m := s.reviews()
+	m.mu.Lock()
+	m.loops[loop.ID].Closed = true
+	m.mu.Unlock()
+	look := func() string {
+		s.learnClosedAs(context.Background(), m.repos["repo1"])
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.loops[loop.ID].ClosedAs
+	}
+	if got := look(); got != "" {
+		t.Fatalf("still open on the host, but closedAs = %q", got)
+	}
+	fake.mu.Lock()
+	fake.pull.State, fake.pull.Merged = "closed", true
+	fake.mu.Unlock()
+	if got := look(); got != "merged" {
+		t.Fatalf("closedAs = %q, want merged", got)
+	}
+}

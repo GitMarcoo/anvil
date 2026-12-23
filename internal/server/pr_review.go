@@ -65,9 +65,11 @@ type ReviewLoop struct {
 	// FromFork means Anvil cannot push to the head branch.
 	FromFork bool `json:"fromFork,omitempty"`
 	// Closed is set once the pull request is no longer open.
-	Closed  bool   `json:"closed,omitempty"`
-	Status  string `json:"status"` // running, approved, open-findings, stopped, failed, interrupted
-	Outcome string `json:"outcome,omitempty"`
+	Closed bool `json:"closed,omitempty"`
+	// ClosedAs is merged or closed, once Anvil has asked the git host.
+	ClosedAs string `json:"closedAs,omitempty"`
+	Status   string `json:"status"` // running, approved, open-findings, stopped, failed, interrupted
+	Outcome  string `json:"outcome,omitempty"`
 	// Note explains a difference from the usual review (a fork, unreadable
 	// settings).
 	Note      string        `json:"note,omitempty"`

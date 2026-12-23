@@ -1507,6 +1507,8 @@ function App({ user, onSignOut }: { user: User | null; onSignOut: () => Promise<
             onOpen={(workspace, thread) => openFromStart(workspace.id, thread)}
             onWake={(workspace) => restartSession(workspace.id)}
             onStartAgent={async (workspace, thread) => { await request(`/sessions/${encodeURIComponent(workspace.id)}/agent/start`, { method: "POST", body: JSON.stringify({ thread }) }); await refresh(); }}
+            onStopAgent={async (workspace, thread) => { await request(`/sessions/${encodeURIComponent(workspace.id)}/agent/stop`, { method: "POST", body: JSON.stringify({ thread }), signal: AbortSignal.timeout(90 * 1000) }); await refresh(); }}
+            onStopWorkspace={async (workspace) => { await request(`/sessions/${encodeURIComponent(workspace.id)}/stop`, { method: "POST", signal: AbortSignal.timeout(2 * 60 * 1000) }); await refresh(); }}
             renderAgent={(workspace, thread, kind) => kind === "claude"
               ? <ClaudeChat key={`${workspace.id}-chat-${thread || ""}`} sessionId={workspace.id} thread={thread} autoStart={false} />
               : workspace.mode === "opencode-web" && !thread

@@ -1,10 +1,13 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Starting an agent without a browser: the Anvil app (and the API) can start a
@@ -73,4 +76,95 @@ func (s *Server) startAgentHandler(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, http.StatusAccepted, map[string]string{"status": "started"})
 	}
+}
+
+// stopAgentHandler is POST /sessions/{id}/agent/stop, with an optional
+// {"thread": "<session id>"} body. It ends that agent and nothing else: the
+// sandbox, the other agents, the files and the conversation stay, and starting
+// it again continues where it was.
+func (s *Server) stopAgentHandler(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Thread string `json:"thread"`
+	}
+	if r.ContentLength != 0 {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid json")
+			return
+		}
+	}
+	err := s.stopAgent(r.Context(), r.PathValue("id"), strings.TrimSpace(req.Thread))
+	switch {
+	case errors.Is(err, errAgentSessionNotFound):
+		writeError(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, errAgentNotRunning), errors.Is(err, errAgentNoTerminal):
+		writeError(w, http.StatusConflict, err.Error())
+	case err != nil:
+		writeError(w, http.StatusBadGateway, err.Error())
+	default:
+		writeJSON(w, http.StatusOK, map[string]string{"status": "stopped"})
+	}
+}
+
+func (s *Server) stopAgent(ctx context.Context, id, thread string) error {
+	session := s.sessionSnapshot(id)
+	if session == nil || session.Status == "deleted" {
+		return errAgentSessionNotFound
+	}
+	if session.Status != "running" || session.Sandbox == nil || session.WorkspacePath == "" {
+		return errAgentNotRunning
+	}
+	key, kind, dir, agent := terminalKey(id, false), "agent", session.WorkspacePath, session.Agent
+	if thread != "" {
+		if validThreadID(thread) != nil {
+			return errAgentSessionNotFound
+		}
+		_, found := s.findThread(id, thread)
+		if found == nil {
+			return errAgentSessionNotFound
+		}
+		key, kind, dir = threadTerminalKey(id, false, thread), threadAgentKind(thread), found.Path
+		if found.Agent != "" {
+			agent = found.Agent
+		}
+	} else if session.Mode != "terminal" {
+		return errAgentNoTerminal
+	}
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	_, err := s.codexRunner()(ctx, "exec", sandboxNameFor(session), "--", "sh", "-c", stopAgentScript(session.WorkspacePath, kind, dir))
+	if err != nil {
+		return errors.New("could not stop the agent in its sandbox: " + err.Error())
+	}
+	s.terminalsMu.Lock()
+	process := s.terminals[key]
+	delete(s.terminals, key)
+	s.terminalsMu.Unlock()
+	if process != nil {
+		process.kill()
+	}
+	if (agent == "claude" || agent == "") && s.brain2Target(session.OwnerID, session.RepositoryURL) != nil {
+		go s.brain2Send(context.Background(), session, kind)
+	}
+	return nil
+}
+
+func agentPIDPath(workspacePath, kind string) string {
+	return filepath.Join(workspacePath, ".git", "anvil-terminal", kind+".pid")
+}
+
+// stopAgentScript ends an agent in its sandbox. Closing Anvil's terminal is
+// not enough: without tmux the agent runs on when only the connection to it
+// goes. The start script leaves its process id, which the agent takes over; it
+// only counts while that process works in the agent's folder, as the file can
+// be from before the sandbox restarted. Claude Code agents from before that
+// file are found by their settings file.
+func stopAgentScript(workspacePath, kind, dir string) string {
+	// [.] keeps the pattern from matching this script itself.
+	settings := filepath.Join(workspacePath, ".git", "anvil-terminal", kind) + "[.]claude"
+	return `tmux -L anvil kill-session -t ` + terminalShellQuote(kind) + ` 2>/dev/null; ` +
+		`f=` + terminalShellQuote(agentPIDPath(workspacePath, kind)) + `; p=$(head -c 10 "$f" 2>/dev/null | tr -cd 0-9); d=$(cd ` + terminalShellQuote(dir) + ` 2>/dev/null && pwd -P); ` +
+		`alive() { [ -n "$p" ] && [ "$p" -gt 1 ] && [ "$(readlink "/proc/$p/cwd" 2>/dev/null)" = "$d" ]; }; ` +
+		`alive && kill "$p" 2>/dev/null; pkill -f -- ` + terminalShellQuote(settings) + ` 2>/dev/null; ` +
+		`for i in 1 2 3 4 5 6 7 8 9 10; do alive || pgrep -f -- ` + terminalShellQuote(settings) + ` >/dev/null 2>&1 || break; sleep 0.5; done; ` +
+		`alive && kill -9 "$p" 2>/dev/null; pkill -9 -f -- ` + terminalShellQuote(settings) + ` 2>/dev/null; rm -f "$f"; true`
 }

@@ -356,6 +356,8 @@ func writeTerminalFiles(workspacePath string, kind string, startCommand string) 
 		if setup, err = writeAgentStateFiles(workspacePath, kind); err != nil {
 			return "", "", err
 		}
+		// The agent takes over this script's process (see stopAgentScript).
+		setup += "echo $$ >" + terminalShellQuote(agentPIDPath(workspacePath, kind)) + "\n"
 	}
 	script := setup + "cd " + terminalShellQuote(workspacePath) + " || exit 1\n" + startCommand + "\n"
 	if err := safefs.WriteGitFile(scriptPath, []byte(script), 0o644); err != nil {
