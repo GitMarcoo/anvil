@@ -17,8 +17,9 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
     `max_rounds` rounds. A separate fixer steps in when that agent can't answer,
     or always with `fix_by: implementer`.
   - Findings are comments on the lines they are about, and are resolved once
-    fixed. One summary comment lists each round, what is still open and what
-    needs a person.
+    fixed; on Forgejo and Gitea, whose API can't do that, the comment says what
+    became of it instead. One summary comment lists each round, what is still
+    open and what needs a person.
   - Each review has a page with its rounds, findings, fixes and the agents'
     conversations. There you can answer questions, send findings to the agent,
     have them fixed at once, or review again. The sidebar counts the reviews

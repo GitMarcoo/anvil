@@ -36,11 +36,12 @@ export function Brain2Panel() {
   }, []);
   useEffect(() => { if (!notice) return; const timer = window.setTimeout(() => setNotice(""), 6000); return () => window.clearTimeout(timer); }, [notice]);
 
-  async function save(body: Record<string, unknown>, done: string) {
+  async function save(body: Record<string, unknown>, done: string | ((saved: Brain2) => string)) {
     setBusy(true); setError("");
     try {
-      show(await authRequest<Brain2>("/brain2", { method: "PUT", body: JSON.stringify(body) }));
-      setNotice(done); setToken(""); setEditingToken(false); setRepo("");
+      const saved = await authRequest<Brain2>("/brain2", { method: "PUT", body: JSON.stringify(body) });
+      show(saved);
+      setNotice(typeof done === "string" ? done : done(saved)); setToken(""); setEditingToken(false); setRepo("");
     } catch (saveError) { setError(message(saveError)); } finally { setBusy(false); }
   }
 
@@ -57,10 +58,10 @@ export function Brain2Panel() {
     <div className="settings-secret">
       <div className="settings-secret-main">
         <span className={`status-dot ${brain2?.enabled ? "running" : ""}`} />
-        <div><strong>{!brain2 ? "Checking…" : brain2.enabled ? "On" : "Off"}</strong><small>{!brain2 ? "" : brain2.enabled ? brain2.url : !brain2.url ? "Set the address and token to turn it on" : "Set the token to turn it on"}</small></div>
+        <div><strong>{!brain2 ? "Checking…" : brain2.enabled ? "On" : "Off"}</strong><small>{!brain2 ? "" : brain2.enabled ? brain2.url : !brain2.url ? brain2.tokenSet ? "Set the address to turn it on" : "Set the address and token to turn it on" : "Set the token to turn it on"}</small></div>
         {brain2?.enabled && <div className="settings-secret-actions"><button type="button" className="danger" disabled={busy} onClick={() => void save({ token: "" }, "Brain2 is off. The token is removed.")}>Turn off</button></div>}
       </div>
-      <form className="settings-secret-form" onSubmit={(event) => { event.preventDefault(); void save({ url }, "Address saved."); }}>
+      <form className="settings-secret-form" onSubmit={(event) => { event.preventDefault(); void save({ url }, (saved) => saved.enabled ? "Address saved. Sessions go to Brain2 from now on." : "Address saved. Set the token to turn Brain2 on."); }}>
         <input value={url} onChange={(event) => setURL(event.target.value)} placeholder={exampleURL} aria-label="Brain2 ingest address" spellCheck={false} />
         <button type="submit" disabled={busy || !urlChanged || !url.trim()}>Save</button>
       </form>
@@ -68,7 +69,7 @@ export function Brain2Panel() {
         <div><strong>Token</strong><small>{brain2?.tokenSet ? "Set" : "Not set"}</small></div>
         <div className="settings-secret-actions"><button type="button" disabled={busy || !brain2?.storageReady} onClick={() => { setEditingToken((open) => !open); setToken(""); }}>{editingToken ? "Cancel" : brain2?.tokenSet ? "Replace" : "Set token"}</button></div>
       </div>
-      {editingToken && <form className="settings-secret-form" onSubmit={(event) => { event.preventDefault(); void save({ url, token }, "Token saved. Sessions go to Brain2 from now on."); }}>
+      {editingToken && <form className="settings-secret-form" onSubmit={(event) => { event.preventDefault(); void save({ url, token }, (saved) => saved.enabled ? "Token saved. Sessions go to Brain2 from now on." : "Token saved. Set the address to turn Brain2 on."); }}>
         <input type="password" autoComplete="off" value={token} onChange={(event) => setToken(event.target.value)} placeholder="Brain2 token for the anvil source" aria-label="Brain2 token" autoFocus />
         <button type="submit" disabled={busy || !token.trim()}>{busy ? "Saving…" : "Save"}</button>
       </form>}
