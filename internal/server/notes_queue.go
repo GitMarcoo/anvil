@@ -141,7 +141,9 @@ func pendingMessages(lines []byte, started time.Time) (queue, seen []string) {
 			}
 			// Read, whichever one the dequeue before it was taken for.
 			for _, message := range seen[before:] {
-				take(message)
+				if message != "" { // a tool result, for one, has no text
+					take(message)
+				}
 			}
 		}
 		if entry.Type != "queue-operation" {
@@ -159,7 +161,9 @@ func pendingMessages(lines []byte, started time.Time) (queue, seen []string) {
 				queue = slices.Delete(queue, i, i+1)
 			}
 		case "remove", "popOne", "popAll": // the last two: back into the input box
-			if entry.Content == "" {
+			// Messages with a picture have no text here, neither when they
+			// are queued nor when they are taken out.
+			if entry.Content == "" && !slices.Contains(queue, "") {
 				queue = nil
 			} else {
 				take(entry.Content)

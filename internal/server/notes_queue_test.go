@@ -105,6 +105,8 @@ func TestPendingMessagesFollowsClaudeCodesQueue(t *testing.T) {
 		"one taken back leaves the others":      {in("a") + in("b") + queueLine(now, "popOne", "b"), []string{"a"}},
 		"all taken back, one entry each":        {in("a") + in("b") + queueLine(now, "popAll", "a") + queueLine(now, "popAll", "b"), nil},
 		"all taken back, without their text":    {in("a") + in("b") + queueLine(now, "popAll", ""), nil},
+		"one without text leaves the note":      {in("") + in("note") + queueLine(now, "remove", ""), []string{"note"}},
+		"a tool result takes nothing":           {in("") + in("note") + userLine(now, []map[string]string{{"type": "tool_result"}}) + queueLine(now, "remove", ""), []string{"note"}},
 		"an unknown operation clears the lot":   {in("a") + queueLine(now, "something", "x"), nil},
 		"dequeue with only a notification left": {in(notification) + queueLine(now, "dequeue", ""), nil},
 	} {
