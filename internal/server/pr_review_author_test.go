@@ -45,7 +45,8 @@ func reviewAuthorIn(t *testing.T, s *Server, fake *fakeForgejo, replies ...func(
 				return
 			}
 			pending += string(buffer[:n])
-			if pending == "\x1b" {
+			// The Enter after a message can arrive in a read of its own.
+			if strings.TrimLeft(pending, "\r") == "\x1b" {
 				fake.mu.Lock()
 				fake.escapes++
 				fake.mu.Unlock()

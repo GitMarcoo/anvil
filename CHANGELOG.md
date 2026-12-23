@@ -8,6 +8,14 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
 
 ## Unreleased
 
+### Fixed
+
+- **Notes and review messages no longer get lost at startup.** Claude Code asked
+  "Make auto mode your default permission mode?" when an agent started, and
+  took everything Anvil typed as an answer to it. Anvil now starts it so that
+  it doesn't ask, and any other startup question shows the agent as waiting
+  for you instead of idle; nothing is typed into it.
+
 ### Added
 
 - **Notes everywhere.** The note button floats in the bottom-right corner, and

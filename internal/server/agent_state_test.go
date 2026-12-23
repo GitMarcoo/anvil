@@ -248,7 +248,9 @@ func TestStartupDialogShowsAsWaiting(t *testing.T) {
 	if err := os.WriteFile(path, []byte("idle\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	check("the session started", "idle", "")
+	check("the session started, the question still open", "waiting", "startup")
+	process.broadcast("\r\n" + strings.Repeat("─", 100) + "\r\n❯ ")
+	check("the input box is drawn", "idle", "")
 
 	shell := &terminalProcess{clients: map[*terminalClient]struct{}{}, done: make(chan struct{})}
 	shell.broadcast("Enter to confirm")
@@ -368,5 +370,65 @@ func TestSubagentsShowTheNewest(t *testing.T) {
 	got := readSubagents(state)
 	if len(got) != maxSubagents || got[0] != "job 52" || got[maxSubagents-1] != "job 59" {
 		t.Fatalf("subagents = %q", got)
+	}
+}
+
+// Claude Code 2.1.357 asks this after its session started and reported idle.
+// Everything typed meanwhile is lost, so it must show as waiting.
+func TestQuestionAfterTheSessionStarted(t *testing.T) {
+	question, err := os.ReadFile("testdata/claude-auto-mode-question.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "agent.state")
+	start := func(output string) (*Server, *terminalProcess) {
+		process := &terminalProcess{clients: map[*terminalClient]struct{}{}, done: make(chan struct{}), statePath: path}
+		for len(output) > 0 { // in pieces, as a terminal is read
+			n := min(len(output), 50)
+			process.broadcast(output[:n])
+			output = output[n:]
+		}
+		return &Server{terminals: map[string]*terminalProcess{"ws:agent": process}}, process
+	}
+	if err := os.WriteFile(path, []byte("idle\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, process := start("an earlier conversation\r\n" + string(question))
+	if got := s.terminalActivity("ws:agent"); got.State != "waiting" || got.WaitingFor != "startup" {
+		t.Fatalf("with the question open = %+v", got)
+	}
+	process.noteInput("x")
+	process.broadcast("Not answered yet · ↑/↓ to choose · esc to decline")
+	if got := s.terminalActivity("ws:agent"); got.State != "waiting" {
+		t.Fatalf("after a key that doesn't answer it = %+v", got)
+	}
+	process.noteInput("\x1b")
+	process.broadcast("❯ ")
+	if got := s.terminalActivity("ws:agent"); got.State != "idle" {
+		t.Fatalf("after answering = %+v", got)
+	}
+	// A conversation that only quotes the question goes on after it.
+	s, _ = start(string(question) + "\r\n● That is the question Claude Code shows at startup, and why the message got lost.\r\n────────\r\n❯ \r\n────────\r\n  auto mode on (shift+tab to cycle)")
+	if got := s.terminalActivity("ws:agent"); got.State != "idle" {
+		t.Fatalf("with the question only quoted = %+v", got)
+	}
+}
+
+func TestClaudeStartsWithAutoModeAsTheDefault(t *testing.T) {
+	workspace := t.TempDir()
+	setup, err := writeAgentStateFiles(workspace, "agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for help, want := range map[string]string{`--settings <file> --permission-mode "auto"`: "agent.claude-auto.json", `--settings <file>`: "agent.claude.json"} {
+		script := setup + "anvil_claude_help=" + terminalShellQuote(help) + "\nset --\n" + claudeStateSetup + "\nprintf '%s' \"$2\""
+		out, err := exec.Command("sh", "-c", script).Output()
+		if err != nil || filepath.Base(string(out)) != want {
+			t.Fatalf("with help %q: settings %q, %v; want %s", help, out, err, want)
+		}
+		data, _ := os.ReadFile(string(out))
+		if strings.Contains(string(data), `"defaultMode":"auto"`) != strings.Contains(want, "auto") || !strings.Contains(string(data), "state.sh") {
+			t.Fatalf("%s = %s", want, data)
+		}
 	}
 }

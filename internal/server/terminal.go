@@ -67,7 +67,9 @@ type terminalProcess struct {
 	answered time.Time
 	// dialogAt is when a startup dialog was drawn that nobody has answered yet
 	// (see noteOutput); dialogCarry is the end of the previous output.
+	// dialogTail counts the visible characters drawn after it.
 	dialogAt    time.Time
+	dialogTail  int
 	dialogCarry string
 	done        chan struct{}
 	// startedAt is when the terminal (and the agent in it) started.

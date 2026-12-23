@@ -205,7 +205,7 @@ func (s *Server) agentChatHandler(w http.ResponseWriter, r *http.Request) {
 	report, reported := readAgentReport(agentStatePath(target.session.WorkspacePath, target.kind))
 	if process := s.chatProcess(target); process != nil {
 		process.mu.Lock()
-		if process.startupDialog(reported) {
+		if process.startupDialog(report, reported) {
 			report, reported = agentReport{state: "waiting", reason: "startup"}, true
 		}
 		process.mu.Unlock()
