@@ -231,3 +231,31 @@ func TestBrain2SettingsRoundTrip(t *testing.T) {
 		t.Fatalf("loaded = %+v %+v", byOwner[""], byOwner["u1"])
 	}
 }
+
+func TestNotesRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "anvil.db")
+	db, err := OpenSQLite(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	note := &server.Note{ID: "note-1", OwnerID: "u1", Source: "preview", Comment: "Button cut off", Element: &server.NoteElement{Selector: "button.checkout"}, Screenshot: true, Status: "open", CreatedAt: time.Now().UTC()}
+	if err := db.SaveNote(ctx, note); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveNote(ctx, &server.Note{ID: "note-2", OwnerID: "u1", Comment: "gone", Status: "done", CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteNote(ctx, "note-2"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if db, err = OpenSQLite(path); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	loaded, err := db.LoadNotes(ctx)
+	if err != nil || len(loaded) != 1 || loaded[0].OwnerID != "u1" || loaded[0].Element.Selector != "button.checkout" || !loaded[0].Screenshot {
+		t.Fatalf("loaded = %+v, %v", loaded, err)
+	}
+}

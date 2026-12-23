@@ -305,8 +305,9 @@ func (s *Server) followUpWorkspace(loop *ReviewLoop, message string) (*Session, 
 }
 
 // reviewAgentFor finds the Claude Code agent that made the review's pull
-// request: the one that opened it, or whose branch it is. Sessions inside a
-// workspace go before its Main agent, and newer workspaces before older ones.
+// request: the one that opened it, or whose branch it is (the one it has
+// checked out, or was made with). Sessions inside a workspace go before its
+// Main agent, and newer workspaces before older ones.
 func (s *Server) reviewAgentFor(loop *ReviewLoop) *reviewAgent {
 	host, path := repoLocation(loop.Repo)
 	path = strings.TrimSuffix(path, ".git")
@@ -319,9 +320,8 @@ func (s *Server) reviewAgentFor(loop *ReviewLoop) *reviewAgent {
 		}
 		found, newest, exact = &reviewAgent{Session: session.ID, Thread: thread, Status: session.Status}, session.CreatedAt, opened
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	for _, session := range s.sessions {
+	// A snapshot: reading which branch is checked out touches the disk.
+	for _, session := range s.SessionsSnapshot() {
 		sessionHost, sessionPath := repoLocation(session.RepositoryURL)
 		if session.Status == "deleted" || session.Status == "failed" || session.OwnerID != loop.OwnerID || sessionHost != host || !strings.EqualFold(strings.TrimSuffix(sessionPath, ".git"), path) {
 			continue
@@ -332,8 +332,9 @@ func (s *Server) reviewAgentFor(loop *ReviewLoop) *reviewAgent {
 			if agent == "" {
 				agent = session.Agent
 			}
-			opened := thread.PullRequestURL != "" && thread.PullRequestURL == loop.PullRequestURL
-			if (agent == "claude" || agent == "") && (opened || thread.Branch == loop.HeadBranch) {
+			opened := loop.PullRequestURL != "" && (thread.PullRequestURL == loop.PullRequestURL || slices.Contains(thread.PullRequestURLs, loop.PullRequestURL))
+			branch := onBranch(thread.Branch, loop.HeadBranch) || onBranch(checkedOutBranch(session.WorkspacePath, thread.Path), loop.HeadBranch)
+			if (agent == "claude" || agent == "") && (opened || branch) {
 				consider(session, thread.ID, true)
 				matched = true
 			}
@@ -342,47 +343,47 @@ func (s *Server) reviewAgentFor(loop *ReviewLoop) *reviewAgent {
 			continue
 		}
 		opened := session.PullRequestURL == loop.PullRequestURL || slices.Contains(session.PullRequestURLs, loop.PullRequestURL)
-		if (opened && loop.PullRequestURL != "") || session.PublishBranch == loop.HeadBranch {
+		if (opened && loop.PullRequestURL != "") || onBranch(session.PublishBranch, loop.HeadBranch) || onBranch(checkedOutBranch(session.WorkspacePath, ""), loop.HeadBranch) {
 			consider(session, "", opened)
 		}
 	}
 	return found
 }
 
-// followUpPoll is how often a waking workspace and agent are looked at.
-var followUpPoll = time.Second
-
-// wakeSession starts a sleeping workspace and waits until it runs.
-func (s *Server) wakeSession(ctx context.Context, sessionID string) error {
+// wakeSession starts a stopped workspace and waits until it runs.
+func (s *Server) wakeSession(ctx context.Context, sessionID string) (*Session, error) {
 	session := s.sessionSnapshot(sessionID)
 	if session == nil {
-		return errAgentSessionNotFound
+		return nil, errAgentSessionNotFound
 	}
 	if session.Status == "stopped" || session.Status == "stale" {
 		if err := s.RestartSessionAndWait(ctx, sessionID); err != nil {
-			return fmt.Errorf("wake the workspace: %w", err)
+			return nil, fmt.Errorf("wake the workspace: %w", err)
 		}
 	}
 	for {
 		if session = s.sessionSnapshot(sessionID); session == nil || session.Status == "deleted" {
-			return errAgentSessionNotFound
+			return nil, errAgentSessionNotFound
 		}
 		if session.Status == "running" {
-			return nil
+			return session, nil
 		}
 		if session.Status != "creating" && session.Status != "restoring" {
-			return errors.New("the workspace could not start: " + strings.TrimSpace(session.Error))
+			return nil, errors.New("the workspace could not start: " + strings.TrimSpace(session.Error))
 		}
 		if err := waitFor(ctx, followUpPoll); err != nil {
-			return errors.New("the workspace took too long to start")
+			return nil, errors.New("the workspace took too long to start")
 		}
 	}
 }
 
+// followUpPoll is how often a waking workspace and agent are looked at.
+var followUpPoll = time.Second
+
 // wakeAndSend wakes a workspace and starts its agent when needed, and sends
 // message once the agent takes one.
 func (s *Server) wakeAndSend(ctx context.Context, sessionID, threadID, message string) error {
-	if err := s.wakeSession(ctx, sessionID); err != nil {
+	if _, err := s.wakeSession(ctx, sessionID); err != nil {
 		return err
 	}
 	target, _, problem := s.chatTargetIn(sessionID, threadID)

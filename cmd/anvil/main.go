@@ -95,6 +95,9 @@ func newServeCommand() *cobra.Command {
 				return fmt.Errorf("load brain2 settings: %w", err)
 			}
 			srv.StartBrain2(cmd.Context())
+			if err := srv.SetNoteStore(cmd.Context(), sessionStore, filepath.Join(filepath.Dir(cfg.DBPath), "notes")); err != nil {
+				return fmt.Errorf("load notes: %w", err)
+			}
 			srv.SetIntegrationRecords(sessionStore)
 			srv.AddIntegration(linear.New(srv.IntegrationHost(), logger))
 			srv.WarmSettings()

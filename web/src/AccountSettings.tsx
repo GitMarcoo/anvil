@@ -118,7 +118,7 @@ export function AccountPanel({ user, onSignOut }: { user: User; onSignOut: () =>
       <strong>Copy this token now. Anvil won’t show it again.</strong>
       <div className="settings-command"><code>{createdToken}</code><CopyButton text={createdToken} /></div>
       {tokenWarning && <p className="settings-hint token-warning">{tokenWarning}</p>}
-      <button type="button" className="system-text-button" onClick={() => setCreatedToken("")}>Done</button>
+      <button type="button" className="system-text-button" onClick={() => { setCreatedToken(""); setTokenWarning(""); }}>Done</button>
     </div>}
     <div className="settings-secrets">
       {tokens.length === 0 && <p className="system-note">No access tokens yet.</p>}
