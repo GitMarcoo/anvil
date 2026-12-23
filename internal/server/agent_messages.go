@@ -162,7 +162,7 @@ func (s *Server) messageAgent(ctx context.Context, sessionID, thread, text strin
 	if session.Mode != "opencode-web" || thread != "" {
 		return s.wakeAndSend(ctx, sessionID, thread, text)
 	}
-	if err := s.wakeSession(ctx, sessionID); err != nil {
+	if _, err := s.wakeSession(ctx, sessionID); err != nil {
 		return err
 	}
 	conversation, err := s.latestConversation(ctx, sessionID, true)

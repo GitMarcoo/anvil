@@ -10,6 +10,10 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
 
 ### Added
 
+- **Notes.** Point at something in a preview or in Anvil, say what you noticed,
+  and Anvil keeps it with a screenshot, the element and the page's errors.
+  Give notes to a Claude Code agent one at a time or as a batch from the new
+  Notes page.
 - **Build your own automation on Anvil.** The API now has what a separate
   program needs to run work on Anvil: one event stream for all your tasks and
   workspaces, labels, a result file for tasks, tasks that work on an open pull
