@@ -131,6 +131,7 @@ func (s *Server) stopAgent(ctx context.Context, id, thread string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
+	startedAt := agentStartedAt(session.WorkspacePath, kind)
 	// Taken before stopping, so an agent that is started meanwhile is left alone.
 	s.terminalsMu.Lock()
 	process := s.terminals[key]
@@ -147,7 +148,7 @@ func (s *Server) stopAgent(ctx context.Context, id, thread string) error {
 		s.terminalsMu.Unlock()
 		process.kill()
 	}
-	s.reopenQueuedNotes(ctx, session, thread, kind)
+	s.reopenQueuedNotes(context.WithoutCancel(ctx), session, thread, kind, startedAt)
 	if (agent == "claude" || agent == "") && s.brain2Target(session.OwnerID, session.RepositoryURL) != nil {
 		go s.brain2Send(context.Background(), session, kind)
 	}

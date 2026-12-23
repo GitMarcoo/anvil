@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"anvil/internal/safefs"
 )
 
 // errNoteChanged leaves a note that changed meanwhile as it is.
@@ -16,7 +18,13 @@ var errNoteChanged = errors.New("the note changed meanwhile")
 // agent's queue: Claude Code takes messages while it works, but forgets those
 // it didn't get to when it ends. Its conversation file has the queue. A note
 // typed just before the stop may not be in there at all.
-func (s *Server) reopenQueuedNotes(ctx context.Context, session *Session, threadID, kind string) {
+//
+// started is when the agent started (see agentStartedAt): a restarted agent
+// continues the same conversation, but not the queue in it.
+func (s *Server) reopenQueuedNotes(ctx context.Context, session *Session, threadID, kind string, started time.Time) {
+	if started.IsZero() {
+		return // started by an older Anvil; nothing to go by
+	}
 	state := s.notesState()
 	var given []*Note
 	state.mu.Lock()
@@ -37,11 +45,11 @@ func (s *Server) reopenQueuedNotes(ctx context.Context, session *Session, thread
 	defer cancel()
 	output, err := s.codexRunner()(ctx, "exec", sandboxNameFor(session), "--", "sh", "-c",
 		`grep -a -e '"type":"queue-operation"' -e 'I noted ' `+terminalShellQuote(transcript)+` | tail -n 500`)
-	if err != nil && len(output) > 0 {
+	if err != nil {
 		s.logger.Info("read the agent's queue", "session_id", session.ID, "agent", kind, "error", err)
 		return
 	}
-	queue, seen := pendingMessages(output)
+	queue, seen := pendingMessages(output, started)
 	for _, note := range given {
 		has := func(message string) bool { return messageHasNote(message, note) }
 		// Older ones can be missing because the conversation was cleared.
@@ -67,23 +75,49 @@ func messageHasNote(message string, note *Note) bool {
 	return note.Comment != "" && strings.Contains(message, ". "+strings.ReplaceAll(note.Comment, "\n", "\n   ")+"\n")
 }
 
+// agentStartedAt is when the agent's start script ran, or zero if unknown.
+func agentStartedAt(workspacePath, kind string) time.Time {
+	_, info, err := safefs.ReadGitFileInfo(agentPIDPath(workspacePath, kind), 64)
+	if err != nil {
+		return time.Time{}
+	}
+	return info.ModTime()
+}
+
+// reopenUnreadNotes does it for all agents of a workspace that is about to
+// stop, while its sandbox still answers.
+func (s *Server) reopenUnreadNotes(session *Session) {
+	if session.Status != "running" || session.Sandbox == nil || session.WorkspacePath == "" {
+		return
+	}
+	// Not the request's: a closed browser tab shouldn't lose notes.
+	ctx := context.Background()
+	s.reopenQueuedNotes(ctx, session, "", "agent", agentStartedAt(session.WorkspacePath, "agent"))
+	for _, thread := range session.Threads {
+		kind := threadAgentKind(thread.ID)
+		s.reopenQueuedNotes(ctx, session, thread.ID, kind, agentStartedAt(session.WorkspacePath, kind))
+	}
+}
+
 // pendingMessages replays the queue operations in a Claude Code conversation
-// file and returns what was never taken out, and every message it saw.
-func pendingMessages(lines []byte) (queue, seen []string) {
+// file from started on, and returns what was never taken out, and every
+// message it saw.
+func pendingMessages(lines []byte, started time.Time) (queue, seen []string) {
 	for _, line := range strings.Split(string(lines), "\n") {
 		start := strings.Index(line, "{")
 		if start < 0 {
 			continue
 		}
 		var entry struct {
-			Type      string `json:"type"`
-			Operation string `json:"operation"`
-			Content   string `json:"content"`
+			Type      string    `json:"type"`
+			Timestamp time.Time `json:"timestamp"`
+			Operation string    `json:"operation"`
+			Content   string    `json:"content"`
 			Message   struct {
 				Content json.RawMessage `json:"content"`
 			} `json:"message"`
 		}
-		if json.NewDecoder(strings.NewReader(line[start:])).Decode(&entry) != nil {
+		if json.NewDecoder(strings.NewReader(line[start:])).Decode(&entry) != nil || entry.Timestamp.Before(started) {
 			continue
 		}
 		if entry.Type == "user" {
