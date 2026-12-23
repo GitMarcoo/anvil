@@ -502,3 +502,54 @@ func TestAReplyIsNotAStartupQuestion(t *testing.T) {
 		}
 	}
 }
+
+// The report of the agent before this one is still there until the start
+// script runs. Looking at the agent meanwhile must not end its startup.
+func TestALeftoverReportDoesNotEndStartup(t *testing.T) {
+	question, err := os.ReadFile("testdata/claude-auto-mode-question.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, old := range []string{"idle", "working", "waiting permission"} {
+		path := filepath.Join(t.TempDir(), "agent.state")
+		if err := os.WriteFile(path, []byte(old+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Chtimes(path, time.Now(), time.Now().Add(-time.Hour))
+		leftover, _ := readAgentReport(path)
+		process := &terminalProcess{clients: map[*terminalClient]struct{}{}, done: make(chan struct{}), statePath: path, leftoverAt: leftover.at}
+		s := &Server{terminals: map[string]*terminalProcess{"ws:agent": process}}
+		waiting := func(when string) {
+			t.Helper()
+			if got := s.terminalActivity("ws:agent"); got.State != "waiting" || got.WaitingFor != "startup" {
+				t.Fatalf("old %q, %s = %+v", old, when, got)
+			}
+		}
+		s.terminalActivity("ws:agent")
+		process.broadcast("Do you trust the files in this folder?\r\nenter to confirm · esc to cancel")
+		waiting("before the old report is removed")
+		process.noteInput("\r")
+		_ = os.Remove(path)
+		s.terminalActivity("ws:agent")
+		if err := os.WriteFile(path, []byte("idle\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		process.broadcast(string(question))
+		waiting("after the session started")
+	}
+}
+
+// Gemini CLI and older versions never report. A line like a question's only
+// counts for them while nothing much follows it.
+func TestAgentsThatNeverReportAreNotStuckWaiting(t *testing.T) {
+	process := &terminalProcess{clients: map[*terminalClient]struct{}{}, done: make(chan struct{}), statePath: filepath.Join(t.TempDir(), "agent.state")}
+	s := &Server{terminals: map[string]*terminalProcess{"ws:agent": process}}
+	process.broadcast("Press Enter to continue.")
+	if got := s.terminalActivity("ws:agent"); got.State != "waiting" {
+		t.Fatalf("a question = %+v", got)
+	}
+	process.broadcast(strings.Repeat("more output ", 20))
+	if got := s.terminalActivity("ws:agent"); got.State != "working" {
+		t.Fatalf("with more output after it = %+v", got)
+	}
+}

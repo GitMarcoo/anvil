@@ -191,7 +191,7 @@ func (p *terminalProcess) noteOutput(data string, now time.Time) {
 // time: startup is over, and a line that looks like a question is just part
 // of the conversation. The caller holds p.mu.
 func (p *terminalProcess) noteReport(report agentReport, reported bool) {
-	if !reported || p.underway {
+	if !reported || p.underway || report.at.Equal(p.leftoverAt) {
 		return
 	}
 	if report.state == "idle" && (p.startedIdle.IsZero() || report.at.Equal(p.startedIdle)) {
@@ -202,15 +202,15 @@ func (p *terminalProcess) noteReport(report agentReport, reported bool) {
 }
 
 // startupDialog tells whether the agent waits on a startup question: one has
-// been drawn and nobody has answered it. Before the session starts nothing
-// else is on the screen; once it reports idle, the question must still be the
-// last thing there. The caller holds p.mu.
+// been drawn, nobody has answered it, and it is still the last thing on the
+// screen. The agent hasn't reported yet, never does, or reported idle. The
+// caller holds p.mu.
 func (p *terminalProcess) startupDialog(report agentReport, reported bool) bool {
 	p.noteReport(report, reported)
-	if p.dialogAt.IsZero() {
+	if p.dialogAt.IsZero() || p.dialogTail > startupDialogTail {
 		return false
 	}
-	return !reported || (report.state == "idle" && p.dialogTail <= startupDialogTail)
+	return !reported || report.state == "idle" || report.at.Equal(p.leftoverAt)
 }
 
 // noteInput notices when someone answers a permission prompt in the terminal.
