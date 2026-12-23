@@ -442,4 +442,12 @@ func TestMessagesDontTrustAnEarlierAgentsReport(t *testing.T) {
 	if waited := time.Since(started); waited < agentLoadLimit {
 		t.Fatalf("typed after %s on an earlier agent's report", waited)
 	}
+	// The same report from an agent this terminal reconnected to is its own:
+	// it is busy with one long step and gets the message after it.
+	if err := os.WriteFile(attachedPath(filepath.Dir(state), "agent"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.wakeAndSend(context.Background(), "w1", "", "hello"); err != nil {
+		t.Fatalf("reconnected to a busy agent: %v", err)
+	}
 }

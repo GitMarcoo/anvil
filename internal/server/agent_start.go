@@ -147,6 +147,7 @@ func (s *Server) stopAgent(ctx context.Context, id, thread string) error {
 		s.terminalsMu.Unlock()
 		process.kill()
 	}
+	s.reopenQueuedNotes(ctx, session, thread, kind)
 	if (agent == "claude" || agent == "") && s.brain2Target(session.OwnerID, session.RepositoryURL) != nil {
 		go s.brain2Send(context.Background(), session, kind)
 	}
@@ -163,13 +164,19 @@ func agentPIDPath(workspacePath, kind string) string {
 // only counts while that process works in the agent's folder, as the file can
 // be from before the sandbox restarted. Claude Code agents from before that
 // file are found by their settings file.
+//
+// Only processes that ran at the start are signalled: the agent can be started
+// again while the old one is still shutting down.
 func stopAgentScript(workspacePath, kind, dir string) string {
 	// [.] keeps the pattern from matching this script itself.
 	settings := filepath.Join(workspacePath, ".git", "anvil-terminal", kind) + "[.]claude"
-	return `tmux -L anvil kill-session -t ` + tmuxSession(kind) + ` 2>/dev/null; ` +
-		`f=` + terminalShellQuote(agentPIDPath(workspacePath, kind)) + `; p=$(head -c 10 "$f" 2>/dev/null | tr -cd 0-9); d=$(cd ` + terminalShellQuote(dir) + ` 2>/dev/null && pwd -P); ` +
-		`alive() { [ -n "$p" ] && [ "$p" -gt 1 ] && [ "$(readlink "/proc/$p/cwd" 2>/dev/null)" = "$d" ]; }; ` +
-		`alive && kill "$p" 2>/dev/null; pkill -f -- ` + terminalShellQuote(settings) + ` 2>/dev/null; ` +
-		`for i in 1 2 3 4 5 6 7 8 9 10; do alive || pgrep -f -- ` + terminalShellQuote(settings) + ` >/dev/null 2>&1 || break; sleep 0.5; done; ` +
-		`alive && kill -9 "$p" 2>/dev/null; pkill -9 -f -- ` + terminalShellQuote(settings) + ` 2>/dev/null; rm -f "$f"; true`
+	return `f=` + terminalShellQuote(agentPIDPath(workspacePath, kind)) + `; old=$(head -c 10 "$f" 2>/dev/null | tr -cd 0-9); p=$old; d=$(cd ` + terminalShellQuote(dir) + ` 2>/dev/null && pwd -P); ` +
+		`{ [ -n "$p" ] && [ "$p" -gt 1 ] && [ "$(readlink "/proc/$p/cwd" 2>/dev/null)" = "$d" ]; } || p=; ` +
+		`all="$p $(pgrep -f -- ` + terminalShellQuote(settings) + ` 2>/dev/null | tr '\n' ' ')"; ` +
+		`tmux -L anvil kill-session -t ` + tmuxSession(kind) + ` 2>/dev/null; ` +
+		`left() { for q in $all; do kill -0 "$q" 2>/dev/null && return 0; done; return 1; }; ` +
+		`for q in $all; do kill "$q" 2>/dev/null; done; ` +
+		`for i in 1 2 3 4 5 6 7 8 9 10; do left || break; sleep 0.5; done; ` +
+		`for q in $all; do kill -9 "$q" 2>/dev/null; done; ` +
+		`if [ "$(head -c 10 "$f" 2>/dev/null | tr -cd 0-9)" = "$old" ]; then rm -f "$f"; fi; true`
 }

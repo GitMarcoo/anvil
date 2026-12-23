@@ -409,15 +409,16 @@ func (s *Server) wakeAndSend(ctx context.Context, sessionID, threadID, message s
 	// one that reports its state takes messages, also while it works; one that
 	// doesn't is waited for a little longer while its screen moves.
 	// A report left by an earlier agent says nothing about this one.
-	statePath, leftoverAt := agentStatePath(target.session.WorkspacePath, target.kind), time.Time{}
-	if process := s.chatProcess(target); process != nil {
-		leftoverAt = process.leftoverAt
+	statePath := agentStatePath(target.session.WorkspacePath, target.kind)
+	earlier := func(report agentReport) bool {
+		process := s.chatProcess(target)
+		return process != nil && !report.at.IsZero() && report.at.Equal(process.earlierReport())
 	}
 	for {
 		since := time.Since(started)
 		if since >= agentLoadTime {
 			report, reported := readAgentReport(statePath)
-			reported = reported && !report.at.Equal(leftoverAt)
+			reported = reported && !earlier(report)
 			activity := s.terminalActivity(key)
 			if reported || activity.State != "working" {
 				break
@@ -445,7 +446,7 @@ func (s *Server) wakeAndSend(ctx context.Context, sessionID, threadID, message s
 	if _, err := s.sendToAgent(ctx, target, message, ""); err != nil {
 		return err
 	}
-	if !reported || (before.state != "idle" && !before.at.Equal(leftoverAt)) {
+	if !reported || (before.state != "idle" && !earlier(before)) {
 		// A busy agent gets it after its current step, and one that doesn't
 		// report its state can't be checked.
 		return nil

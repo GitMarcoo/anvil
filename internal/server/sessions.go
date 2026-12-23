@@ -88,6 +88,12 @@ func (s *Server) stopSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "session is not running")
 		return
 	}
+	if session.Status == "running" && session.Sandbox != nil && session.WorkspacePath != "" {
+		s.reopenQueuedNotes(r.Context(), session, "", "agent")
+		for _, thread := range session.Threads {
+			s.reopenQueuedNotes(r.Context(), session, thread.ID, threadAgentKind(thread.ID))
+		}
+	}
 	s.closeSessionTerminals(id)
 	if err := s.stopper(r.Context(), session, s.logger.With("session_id", id)); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/creack/pty"
 )
 
 // startFakeAgent runs the real start script with a stand-in agent, without a
@@ -211,5 +214,81 @@ func TestStopAgentKeepsATerminalStartedMeanwhile(t *testing.T) {
 	}
 	if _, err := fresh.pty.Write([]byte("x")); err != nil {
 		t.Fatal("the new terminal was closed")
+	}
+}
+
+// While the old agent shuts down, a new one can start with the same settings
+// file and process id file.
+func TestStopAgentScriptSparesANewAgent(t *testing.T) {
+	_, workspace := stopTestServer(t)
+	settings := filepath.Join(workspace, ".git", "anvil-terminal", "agent.claude.json")
+	_ = os.MkdirAll(filepath.Dir(settings), 0o755)
+	start := func(script string) (*exec.Cmd, chan struct{}) {
+		cmd := exec.Command("sh", "-c", script, settings)
+		cmd.Dir = workspace
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cmd.Process.Kill() })
+		_ = os.WriteFile(agentPIDPath(workspace, "agent"), []byte(strconv.Itoa(cmd.Process.Pid)), 0o644)
+		return cmd, exited(cmd)
+	}
+	_, oldDone := start(`trap 'sleep 1.5; exit 0' TERM; while :; do sleep 0.1; done`)
+	time.Sleep(300 * time.Millisecond)
+	stop := exec.Command("sh", "-c", stopAgentScript(workspace, "agent", workspace))
+	if err := stop.Start(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(700 * time.Millisecond)
+	fresh, freshDone := start(`while :; do sleep 0.1; done`)
+	if err := stop.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-oldDone:
+	case <-time.After(time.Second):
+		t.Fatal("the old agent still runs")
+	}
+	select {
+	case <-freshDone:
+		t.Fatal("the new agent was stopped")
+	case <-time.After(300 * time.Millisecond):
+	}
+	if got := readString(agentPIDPath(workspace, "agent")); got != strconv.Itoa(fresh.Process.Pid) {
+		t.Fatalf("process id file = %q", got)
+	}
+}
+
+// Connecting to a running agent leaves a marker; starting one doesn't.
+func TestLaunchCommandMarksARunningAgent(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("no tmux")
+	}
+	_, workspace := stopTestServer(t)
+	dir, err := os.MkdirTemp("/tmp", "atmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	t.Setenv("TMUX_TMPDIR", dir)
+	t.Setenv("TERM", "xterm-256color")
+	defer exec.Command("tmux", "-L", "anvil", "kill-server").Run()
+	script, conf, err := writeTerminalFiles(workspace, "agent", "exec sleep 60")
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := attachedPath(filepath.Dir(script), "agent")
+	for _, wantMarker := range []bool{false, true} {
+		terminal, err := pty.Start(exec.Command("sh", "-c", terminalLaunchCommand("agent", script, conf)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() { _, _ = io.Copy(io.Discard, terminal) }()
+		time.Sleep(1500 * time.Millisecond)
+		if _, err := os.Stat(marker); (err == nil) != wantMarker {
+			t.Fatalf("marker = %v, want %v", err == nil, wantMarker)
+		}
+		_ = terminal.Close()
+		time.Sleep(200 * time.Millisecond)
 	}
 }
