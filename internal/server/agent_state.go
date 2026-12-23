@@ -124,20 +124,31 @@ func readAgentReport(path string) (agentReport, bool) {
 	return agentReport{}, false
 }
 
-// Before its session starts, and so before any hook reports, Claude Code can
-// stop on a dialog: a warning about its settings, whether to trust the folder,
-// or a new API key. Each ends in "Enter to confirm". Anvil spots that line in
-// the output, so the agent shows as waiting instead of working or idle.
-var startupDialogPattern = regexp.MustCompile(`Enter\s+to\s+confirm`)
+// Claude Code can stop on a question at startup: a warning about its settings,
+// whether to trust the folder, a new API key, or a new default it suggests.
+// Until someone answers, it takes in everything typed, and some come after its
+// session started, when its hooks have already reported idle. Each ends in a
+// line such as "Enter to confirm"; after a wrong key some say "Not answered
+// yet". Anvil spots that line, so the agent shows as waiting.
+var startupDialogPattern = regexp.MustCompile(`(?i)enter\s+to\s+(confirm|continue)|not\s+answered\s+yet`)
 
-// terminalSGR is a colour or style sequence, which can sit inside a word.
-var terminalSGR = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
+// terminalControl is a colour, style or title sequence, which can sit inside a word.
+var terminalControl = regexp.MustCompile(`\x1b\[[0-9;:]*m|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
 
-// startupDialogCarry is how much of the previous output is kept to find the
-// dialog's line when it is split between two reads.
-const startupDialogCarry = 64
+// dialogMove is one or more arrow keys, Tab or Shift+Tab.
+var dialogMove = regexp.MustCompile(`^(?:\x1b[\[O][A-D]|\x1b\[Z|\t)+$`)
 
-// noteOutput looks for a startup dialog in new output. The caller holds p.mu.
+const (
+	// startupDialogCarry is how much of the previous output is kept to find
+	// the question's line when it is split between two reads.
+	startupDialogCarry = 64
+	// startupDialogTail is how many visible characters can follow that line
+	// while the question is open: it is the last thing on the screen. In a
+	// conversation that only mentions it, the rest and the input box follow.
+	startupDialogTail = 80
+)
+
+// noteOutput looks for a startup question in new output. The caller holds p.mu.
 func (p *terminalProcess) noteOutput(data string, now time.Time) {
 	if p.statePath == "" {
 		return
@@ -145,15 +156,29 @@ func (p *terminalProcess) noteOutput(data string, now time.Time) {
 	carry := p.dialogCarry
 	// Cursor moves stand for the blanks tmux skips; colours are dropped.
 	text := func(raw string) string {
-		return ansiPattern.ReplaceAllString(terminalSGR.ReplaceAllString(raw, ""), " ")
+		return ansiPattern.ReplaceAllString(terminalControl.ReplaceAllString(raw, ""), " ")
 	}
-	before := len(text(carry))
-	for _, match := range startupDialogPattern.FindAllStringIndex(text(carry+data), -1) {
-		// A match that ends in the carry was seen already, and may have been answered.
-		if match[1] > before {
-			p.dialogAt = now
-			break
+	visible := func(plain string) int {
+		count := 0
+		for _, r := range plain {
+			// Block characters are Claude Code's logo, which moves by itself.
+			if !unicode.IsSpace(r) && !unicode.IsControl(r) && (r < 0x2580 || r > 0x259f) {
+				count++
+			}
 		}
+		return count
+	}
+	before, joinedText := len(text(carry)), text(carry+data)
+	matches := startupDialogPattern.FindAllStringIndex(joinedText, -1)
+	// A match that ends in the carry was seen already, and may have been answered.
+	if last := len(matches) - 1; last >= 0 && matches[last][1] > before {
+		// Also when nobody looks at the agent: see whether it is under way.
+		p.noteReport(readAgentReport(p.statePath))
+		if !p.underway {
+			p.dialogAt, p.dialogTail = now, visible(joinedText[matches[last][1]:])
+		}
+	} else if !p.dialogMoving {
+		p.dialogTail += visible(text(data))
 	}
 	joined := carry + data
 	if len(joined) > startupDialogCarry {
@@ -162,11 +187,30 @@ func (p *terminalProcess) noteOutput(data string, now time.Time) {
 	p.dialogCarry = joined
 }
 
-// startupDialog tells whether the agent waits on a startup dialog: one has
-// been drawn, nobody has pressed a key since, and the session hasn't started.
-// The caller holds p.mu.
-func (p *terminalProcess) startupDialog(reported bool) bool {
-	return !p.dialogAt.IsZero() && !reported
+// noteReport notices when the agent has got to work, or reports idle a second
+// time: startup is over, and a line that looks like a question is just part
+// of the conversation. The caller holds p.mu.
+func (p *terminalProcess) noteReport(report agentReport, reported bool) {
+	if !reported || p.underway || report.at.Equal(p.leftoverAt) {
+		return
+	}
+	if report.state == "idle" && (p.startedIdle.IsZero() || report.at.Equal(p.startedIdle)) {
+		p.startedIdle = report.at
+		return
+	}
+	p.underway, p.dialogAt = true, time.Time{}
+}
+
+// startupDialog tells whether the agent waits on a startup question: one has
+// been drawn, nobody has answered it, and it is still the last thing on the
+// screen. The agent hasn't reported yet, never does, or reported idle. The
+// caller holds p.mu.
+func (p *terminalProcess) startupDialog(report agentReport, reported bool) bool {
+	p.noteReport(report, reported)
+	if p.dialogAt.IsZero() || p.dialogTail > startupDialogTail {
+		return false
+	}
+	return !reported || report.state == "idle" || report.at.Equal(p.leftoverAt)
 }
 
 // noteInput notices when someone answers a permission prompt in the terminal.
@@ -174,12 +218,20 @@ func (p *terminalProcess) startupDialog(reported bool) bool {
 // older versions not at all after Escape.
 func (p *terminalProcess) noteInput(data string) {
 	escape := data == "\x1b"
-	// Other escape sequences are arrow keys and the browser terminal's own replies.
+	if dialogMove.MatchString(data) {
+		// Moving between a question's choices redraws them, but not the line
+		// it is recognized by; the question stays open.
+		p.mu.Lock()
+		p.dialogMoving = !p.dialogAt.IsZero() && p.dialogTail <= startupDialogTail
+		p.mu.Unlock()
+		return
+	}
+	// Other escape sequences are the browser terminal's own replies.
 	if data == "" || (!escape && strings.HasPrefix(data, "\x1b")) {
 		return
 	}
 	p.mu.Lock()
-	p.dialogAt = time.Time{}
+	p.dialogAt, p.dialogMoving = time.Time{}, false
 	p.mu.Unlock()
 	report, ok := readAgentReport(p.statePath)
 	if !ok || report.state != "waiting" || (report.reason != "permission" && !escape) {
@@ -211,6 +263,17 @@ func writeAgentStateFiles(workspacePath, kind string) (string, error) {
 		return "", err
 	}
 	if err := safefs.WriteGitFile(settings, data, 0o644); err != nil {
+		return "", err
+	}
+	// The same with auto mode as the default, for versions that have it:
+	// otherwise Claude Code asks at startup whether to make it that, because
+	// the sandbox's own settings say bypassPermissions.
+	auto := claudeStateSettings(dir, state, transcriptRecordPath(workspacePath, kind))
+	auto["permissions"] = map[string]any{"defaultMode": "auto"}
+	if data, err = json.Marshal(auto); err != nil {
+		return "", err
+	}
+	if err := safefs.WriteGitFile(filepath.Join(dir, kind+".claude-auto.json"), data, 0o644); err != nil {
 		return "", err
 	}
 	quoted := terminalShellQuote(state)
@@ -266,7 +329,8 @@ func claudeStateSettings(dir, state, transcript string) map[string]any {
 }
 
 // claudeStateSetup adds the hooks to Claude Code's arguments.
-const claudeStateSetup = `if [ -f "${anvil_claude_settings:-}" ] && printf '%s' "$anvil_claude_help" | grep -q -- '--settings '; then set -- "$@" --settings "$anvil_claude_settings"; fi; `
+const claudeStateSetup = `if printf '%s' "$anvil_claude_help" | grep -q '"auto"' && [ -f "${anvil_claude_settings%.json}-auto.json" ]; then anvil_claude_settings="${anvil_claude_settings%.json}-auto.json"; fi; ` +
+	`if [ -f "${anvil_claude_settings:-}" ] && printf '%s' "$anvil_claude_help" | grep -q -- '--settings '; then set -- "$@" --settings "$anvil_claude_settings"; fi; `
 
 // codexStateSetup has tmux copy Codex's raw output to the script that picks
 // out its state.

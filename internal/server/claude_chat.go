@@ -205,7 +205,7 @@ func (s *Server) agentChatHandler(w http.ResponseWriter, r *http.Request) {
 	report, reported := readAgentReport(agentStatePath(target.session.WorkspacePath, target.kind))
 	if process := s.chatProcess(target); process != nil {
 		process.mu.Lock()
-		if process.startupDialog(reported) {
+		if process.startupDialog(report, reported) {
 			report, reported = agentReport{state: "waiting", reason: "startup"}, true
 		}
 		process.mu.Unlock()
@@ -688,11 +688,12 @@ func (s *Server) sendToAgent(ctx context.Context, target *chatTarget, text, key 
 	// The terminal Anvil started the agent in takes input at once, with or
 	// without tmux in the sandbox; sbx exec is slower and needs tmux.
 	if process := s.chatProcess(target); process != nil && !process.hasExited() {
-		if err := typeIntoTerminal(process, text, key); err != nil {
-			return http.StatusBadGateway, errors.New("could not reach the agent: " + err.Error())
-		}
+		// Before typing it, as what it redraws can come right away.
 		if key != "" {
 			s.noteChatKey(target, key)
+		}
+		if err := typeIntoTerminal(process, text, key); err != nil {
+			return http.StatusBadGateway, errors.New("could not reach the agent: " + err.Error())
 		}
 		s.touchSession(target.session.ID)
 		return http.StatusOK, nil

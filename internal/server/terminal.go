@@ -67,7 +67,18 @@ type terminalProcess struct {
 	answered time.Time
 	// dialogAt is when a startup dialog was drawn that nobody has answered yet
 	// (see noteOutput); dialogCarry is the end of the previous output.
-	dialogAt    time.Time
+	// dialogTail counts the visible characters drawn after it.
+	dialogAt   time.Time
+	dialogTail int
+	// dialogMoving is set while someone moves between its choices.
+	dialogMoving bool
+	// startedIdle is the idle report the session started with; underway is
+	// set at any other report, when startup is over (see noteReport).
+	startedIdle time.Time
+	underway    bool
+	// leftoverAt is the time of the report that was there before this
+	// process started, which says nothing about its startup.
+	leftoverAt  time.Time
 	dialogCarry string
 	done        chan struct{}
 	// startedAt is when the terminal (and the agent in it) started.
@@ -258,19 +269,24 @@ func (s *Server) ensureTerminalProcess(session *Session, id string, shell bool, 
 	if thread != nil {
 		command = threadTerminalCommand(session, id, shell, thread, choice)
 	}
+	statePath := ""
+	if !shell {
+		kind := "agent"
+		if thread != nil {
+			kind = threadAgentKind(thread.ID)
+		}
+		statePath = agentStatePath(session.WorkspacePath, kind)
+	}
+	// Read before starting: the start script removes an earlier agent's
+	// report only once it runs in the sandbox.
+	leftover, _ := readAgentReport(statePath)
 	size := terminalDefaultSize
 	terminal, err := pty.StartWithSize(command, &size)
 	if err != nil {
 		return nil, false, err
 	}
 	process := &terminalProcess{key: key, pty: terminal, command: command, size: size, clients: map[*terminalClient]struct{}{}, done: make(chan struct{}), startedAt: time.Now()}
-	if !shell {
-		kind := "agent"
-		if thread != nil {
-			kind = threadAgentKind(thread.ID)
-		}
-		process.statePath = agentStatePath(session.WorkspacePath, kind)
-	}
+	process.statePath, process.leftoverAt = statePath, leftover.at
 	s.terminals[key] = process
 	go s.pumpTerminal(process)
 	return process, true, nil

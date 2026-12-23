@@ -412,8 +412,11 @@ func (s *Server) wakeAndSend(ctx context.Context, sessionID, threadID, message s
 		}
 	}
 	// Typed into a permission prompt or question, the message would answer it.
-	switch s.terminalActivity(key).State {
+	switch activity := s.terminalActivity(key); activity.State {
 	case "waiting":
+		if activity.WaitingFor == "startup" {
+			return errors.New("Claude Code asks something at startup and takes nothing else until it is answered; open the workspace, answer it and send this again")
+		}
 		return errors.New("the agent is waiting for an answer from you; open the workspace, answer it and send this again")
 	case "not-started":
 		return errors.New("the agent stopped; open the workspace to see why")

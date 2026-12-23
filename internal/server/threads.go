@@ -107,7 +107,7 @@ func (s *Server) terminalActivity(key string) agentActivity {
 	now := time.Now()
 	process.mu.Lock()
 	defer process.mu.Unlock()
-	if process.startupDialog(reported) {
+	if process.startupDialog(report, reported) {
 		return agentActivity{State: "waiting", WaitingFor: "startup", Reported: true}
 	}
 	if reported && report.state == "waiting" && report.at.Equal(process.answered) {
