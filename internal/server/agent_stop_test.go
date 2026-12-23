@@ -149,3 +149,67 @@ func TestStopAgentRefusals(t *testing.T) {
 		t.Errorf("unreachable sandbox = %d", w.Code)
 	}
 }
+
+// tmux takes "agent" for a session called "agent-fix-ui" when it is the only
+// one that starts that way.
+func TestStopAgentDoesNotReachAnotherAgentsTmuxSession(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("no tmux")
+	}
+	s, _ := stopTestServer(t)
+	dir, err := os.MkdirTemp("/tmp", "atmux") // a socket's path must be short
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	t.Setenv("TMUX_TMPDIR", dir)
+	tmux := func(args ...string) error {
+		return exec.Command("tmux", append([]string{"-L", "anvil"}, args...)...).Run()
+	}
+	if err := tmux("-f", "/dev/null", "new-session", "-d", "-s", "agent-fix-ui", "sleep 60"); err != nil {
+		t.Fatal(err)
+	}
+	defer tmux("kill-server")
+	if w := postStop(s, "w1", ""); w.Code != http.StatusOK {
+		t.Fatalf("%d: %s", w.Code, w.Body.String())
+	}
+	if tmux("has-session", "-t", "=agent-fix-ui") != nil {
+		t.Fatal("stopping Main ended the session's agent")
+	}
+	if w := postStop(s, "w1", `{"thread":"fix-ui"}`); w.Code != http.StatusOK {
+		t.Fatalf("%d: %s", w.Code, w.Body.String())
+	}
+	if tmux("has-session", "-t", "=agent-fix-ui") == nil {
+		t.Fatal("the session's agent still runs")
+	}
+}
+
+// The agent can be started again before the stop script is done.
+func TestStopAgentKeepsATerminalStartedMeanwhile(t *testing.T) {
+	s, _ := stopTestServer(t)
+	terminal := func() *terminalProcess {
+		reader, writer, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { reader.Close(); writer.Close() })
+		return &terminalProcess{command: &exec.Cmd{}, pty: writer, clients: map[*terminalClient]struct{}{}, done: make(chan struct{})}
+	}
+	key, fresh := terminalKey("w1", false), terminal()
+	s.terminals = map[string]*terminalProcess{key: terminal()}
+	s.codexCommand = func(context.Context, ...string) ([]byte, error) {
+		s.terminalsMu.Lock()
+		s.terminals[key] = fresh
+		s.terminalsMu.Unlock()
+		return nil, nil
+	}
+	if w := postStop(s, "w1", ""); w.Code != http.StatusOK {
+		t.Fatalf("%d: %s", w.Code, w.Body.String())
+	}
+	if s.terminals[key] != fresh {
+		t.Fatal("the new terminal was removed")
+	}
+	if _, err := fresh.pty.Write([]byte("x")); err != nil {
+		t.Fatal("the new terminal was closed")
+	}
+}

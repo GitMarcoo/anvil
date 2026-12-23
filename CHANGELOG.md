@@ -18,6 +18,9 @@ the tag the merge gets. Changes not released yet go under `## Unreleased`.
 - **Notes and review messages arrive sooner.** An agent that just started and
   was already working, for example because you were typing to it, got them only
   after three minutes. Now they are sent about 20 seconds after its start.
+- **Messages for Main no longer reach another agent.** In sandboxes with tmux,
+  a message, screen read or restart meant for Main could go to an extra session
+  while Main wasn't running.
 
 ### Added
 

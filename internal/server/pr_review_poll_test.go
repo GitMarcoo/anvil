@@ -2,6 +2,10 @@ package server
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -108,5 +112,47 @@ func TestReviewPollingLearnsWhatWasMerged(t *testing.T) {
 	fake.mu.Unlock()
 	if got := look(); got != "merged" {
 		t.Fatalf("closedAs = %q, want merged", got)
+	}
+}
+
+func TestClosedLookupsMoveOnAfterFailures(t *testing.T) {
+	fake := &fakeForgejo{comments: map[int64]string{}}
+	s, _ := reviewTestServer(t, fake, []string{`{"verdict":"approve","summary":"Fine.","findings":[]}`}, true)
+	fake.mu.Lock()
+	fake.pull.State, fake.pull.Merged = "closed", true
+	fake.mu.Unlock()
+	m := s.reviews()
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/pulls/7"):
+			fake.handler(t).ServeHTTP(w, r)
+		case strings.HasSuffix(r.URL.Path, "/pulls/99"):
+			http.Error(w, "gone", http.StatusNotFound)
+		default:
+			http.Error(w, "broken", http.StatusInternalServerError)
+		}
+	}))
+	defer host.Close()
+	t.Setenv("ANVIL_FORGEJO_URL", host.URL)
+	repo := *m.repos["repo1"]
+	repo.Repo = host.URL + "/o/r.git"
+	at := time.Now()
+	add := func(number int64, age time.Duration) string {
+		id := fmt.Sprintf("loop-%d", number)
+		m.loops[id] = &ReviewLoop{ID: id, RepoID: "repo1", PullRequest: number, Status: "approved", Closed: true, CreatedAt: at.Add(-age)}
+		return id
+	}
+	old, deleted := add(7, time.Hour), add(99, 0)
+	for i := int64(0); i < closedLookups; i++ {
+		add(100+i, time.Minute)
+	}
+	for range 2 {
+		s.learnClosedAs(context.Background(), &repo)
+	}
+	if got := m.loops[deleted].ClosedAs; got != "closed" {
+		t.Errorf("deleted pull request = %q, want closed", got)
+	}
+	if got := m.loops[old].ClosedAs; got != "merged" {
+		t.Errorf("older pull request = %q, want merged: failing ones hold it up", got)
 	}
 }

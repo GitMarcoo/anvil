@@ -255,12 +255,15 @@ type reviewManager struct {
 	running map[string]string // "repoID#number" → loop id
 	// polled is the head commit and draft state the poller last acted on.
 	polled map[string]string
-	store  ReviewStore
+	// lookupFailed is when asking whether a closed pull request was merged
+	// last failed, by loop id.
+	lookupFailed map[string]time.Time
+	store        ReviewStore
 }
 
 func (s *Server) reviews() *reviewManager {
 	s.reviewsOnce.Do(func() {
-		s.reviewState = &reviewManager{repos: map[string]*ReviewRepo{}, loops: map[string]*ReviewLoop{}, running: map[string]string{}, polled: map[string]string{}}
+		s.reviewState = &reviewManager{repos: map[string]*ReviewRepo{}, loops: map[string]*ReviewLoop{}, running: map[string]string{}, polled: map[string]string{}, lookupFailed: map[string]time.Time{}}
 	})
 	return s.reviewState
 }

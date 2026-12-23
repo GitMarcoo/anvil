@@ -178,6 +178,7 @@ function AgentPanel({ agent, person, progress, onClose, width, onWidth, expanded
   const xp = xpOf(progress), level = levelFor(xp);
   const count = (items: string[]) => `${items.length} pull request${items.length === 1 ? "" : "s"}`;
   const [busy, setBusy] = useState(false);
+  const [stopping, setStopping] = useState<"" | "agent" | "workspace">("");
   const [error, setError] = useState("");
   // Watching is the default, because replying resizes the agent's terminal.
   const [replying, setReplying] = useState(false);
@@ -235,13 +236,13 @@ function AgentPanel({ agent, person, progress, onClose, width, onWidth, expanded
       {agent.pullRequestUrl && <a href={agent.pullRequestUrl} target="_blank" rel="noreferrer">Pull request ↗</a>}
       {running && agent.watchable && <button type="button" className="stop" disabled={busy} title="Ends this agent only. Its conversation and files are kept." onClick={() => {
         if (mood === "working" && !window.confirm(`${person} is working. Stop anyway? What it wrote so far is kept.`)) return;
-        void run(() => onStopAgent(workspace, agent.threadId));
-      }}>{busy ? "Stopping…" : "Stop agent"}</button>}
+        setStopping("agent"); void run(() => onStopAgent(workspace, agent.threadId)).finally(() => setStopping(""));
+      }}>{stopping === "agent" ? "Stopping…" : "Stop agent"}</button>}
       {workspace.status === "running" && <button type="button" className="stop" disabled={busy} title="Stops the sandbox with all its agents. Files, branch and history are kept." onClick={() => {
         const others = agentsOf(workspace).filter((other) => other.key !== agent.key && (other.mood === "working" || other.mood === "idle" || other.waitingFor)).length;
         if (!window.confirm(`Stop the workspace ${displayName(workspace)}?${others ? ` ${others} other agent${others === 1 ? "" : "s"} in it stop${others === 1 ? "s" : ""} too.` : ""} Files, branch and history are kept.`)) return;
-        void run(() => onStopWorkspace(workspace));
-      }}>Stop workspace</button>}
+        setStopping("workspace"); void run(() => onStopWorkspace(workspace)).finally(() => setStopping(""));
+      }}>{stopping === "workspace" ? "Stopping…" : "Stop workspace"}</button>}
     </footer>}
     <details className="studio-details" key={running || conversation ? "screen" : "facts"} open={!running && !conversation}>
       <summary>Task and details</summary>

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -120,24 +121,38 @@ const closedLookups = 10
 func (s *Server) learnClosedAs(ctx context.Context, repo *ReviewRepo) {
 	m := s.reviews()
 	m.mu.Lock()
-	unknown := []*ReviewLoop{}
+	unknown, failed := []*ReviewLoop{}, map[string]time.Time{}
 	for _, loop := range m.latestLoopsLocked() {
 		if loop.RepoID == repo.ID && loop.Closed && loop.ClosedAs == "" {
 			unknown = append(unknown, cloneReviewLoop(loop))
+			failed[loop.ID] = m.lookupFailed[loop.ID]
 		}
 	}
 	m.mu.Unlock()
 	if len(unknown) == 0 {
 		return
 	}
-	sort.Slice(unknown, func(i, j int) bool { return unknown[i].CreatedAt.After(unknown[j].CreatedAt) })
+	sort.Slice(unknown, func(i, j int) bool {
+		// Those that failed before go last, so they don't hold up the others.
+		if a, b := failed[unknown[i].ID], failed[unknown[j].ID]; !a.Equal(b) {
+			return a.Before(b)
+		}
+		return unknown[i].CreatedAt.After(unknown[j].CreatedAt)
+	})
 	host, forgeRepo, err := s.gitHost(ctx, repo.OwnerID, "", repo.Repo)
 	if err != nil {
 		return
 	}
 	for _, loop := range unknown[:min(len(unknown), closedLookups)] {
 		pull, err := host.PullRequest(ctx, forgeRepo, loop.PullRequest)
+		if errors.Is(err, forge.ErrNotFound) {
+			// Deleted; asking again won't change that.
+			pull, err = forge.PullRequestInfo{State: "closed"}, nil
+		}
 		if err != nil {
+			m.mu.Lock()
+			m.lookupFailed[loop.ID] = time.Now()
+			m.mu.Unlock()
 			s.logger.Debug("look up closed pull request", "repo", repo.Repo, "pull_request", loop.PullRequest, "error", err)
 			continue
 		}

@@ -408,10 +408,16 @@ func (s *Server) wakeAndSend(ctx context.Context, sessionID, threadID, message s
 	// may be from before it stopped, so give it some time first. After that,
 	// one that reports its state takes messages, also while it works; one that
 	// doesn't is waited for a little longer while its screen moves.
+	// A report left by an earlier agent says nothing about this one.
+	statePath, leftoverAt := agentStatePath(target.session.WorkspacePath, target.kind), time.Time{}
+	if process := s.chatProcess(target); process != nil {
+		leftoverAt = process.leftoverAt
+	}
 	for {
 		since := time.Since(started)
 		if since >= agentLoadTime {
-			report, reported := readAgentReport(agentStatePath(target.session.WorkspacePath, target.kind))
+			report, reported := readAgentReport(statePath)
+			reported = reported && !report.at.Equal(leftoverAt)
 			activity := s.terminalActivity(key)
 			if reported || activity.State != "working" {
 				break
@@ -435,12 +441,11 @@ func (s *Server) wakeAndSend(ctx context.Context, sessionID, threadID, message s
 	case "not-started":
 		return errors.New("the agent stopped; open the workspace to see why")
 	}
-	statePath := agentStatePath(target.session.WorkspacePath, target.kind)
 	before, reported := readAgentReport(statePath)
 	if _, err := s.sendToAgent(ctx, target, message, ""); err != nil {
 		return err
 	}
-	if !reported || before.state != "idle" {
+	if !reported || (before.state != "idle" && !before.at.Equal(leftoverAt)) {
 		// A busy agent gets it after its current step, and one that doesn't
 		// report its state can't be checked.
 		return nil
@@ -457,7 +462,7 @@ var pickUpTime = 30 * time.Second
 func confirmPickedUp(ctx context.Context, statePath string, before agentReport) error {
 	deadline := time.Now().Add(pickUpTime)
 	for {
-		if now, ok := readAgentReport(statePath); ok && (now.state != "idle" || !now.at.Equal(before.at)) {
+		if now, ok := readAgentReport(statePath); ok && (now.state != before.state || !now.at.Equal(before.at)) {
 			return nil
 		}
 		if !time.Now().Before(deadline) {

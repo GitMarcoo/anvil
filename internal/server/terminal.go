@@ -386,6 +386,13 @@ func terminalLaunchCommand(kind string, scriptPath string, confPath string) stri
 		`echo $$ > ` + pidFile + `; exec sh ` + script
 }
 
+// tmuxSession and tmuxPane name exactly that terminal. Without the "=", tmux
+// takes a session that only starts with the name, so "agent" would reach
+// "agent-fix-ui" while Main isn't running.
+func tmuxSession(kind string) string { return terminalShellQuote("=" + kind) }
+
+func tmuxPane(kind string) string { return terminalShellQuote("=" + kind + ":") }
+
 // claudeChoice is the model and effort a Claude Code agent starts with.
 type claudeChoice struct{ model, effort string }
 

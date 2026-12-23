@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -407,5 +408,38 @@ func TestMessagesDontWaitForAnAgentThatReportsWorking(t *testing.T) {
 	}
 	if !strings.Contains(agent.text(writer), "hello") {
 		t.Fatal("not typed")
+	}
+}
+
+// What an earlier agent reported last doesn't show that this one has loaded,
+// nor that it took the message.
+func TestMessagesDontTrustAnEarlierAgentsReport(t *testing.T) {
+	s, _, _ := notesServer(t)
+	load, limit, pickUp := agentLoadTime, agentLoadLimit, pickUpTime
+	agentLoadTime, agentLoadLimit, pickUpTime = 50*time.Millisecond, 700*time.Millisecond, 300*time.Millisecond
+	chatPasteDelay = 0
+	defer func() {
+		agentLoadTime, agentLoadLimit, pickUpTime, chatPasteDelay = load, limit, pickUp, 300*time.Millisecond
+	}()
+	workspace := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(workspace, ".git", "anvil-terminal"), 0o755)
+	s.sessions["w1"] = &Session{ID: "w1", Status: "running", Mode: "terminal", Agent: "claude", WorkspacePath: workspace, Sandbox: &Sandbox{Name: "anvil-w1"}}
+	state := agentStatePath(workspace, "agent")
+	_ = os.WriteFile(state, []byte("working\n"), 0o644)
+	leftover, _ := readAgentReport(state)
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	defer writer.Close()
+	go func() { _, _ = io.Copy(io.Discard, reader) }()
+	started := time.Now()
+	s.terminals = map[string]*terminalProcess{terminalKey("w1", false): {pty: writer, statePath: state, leftoverAt: leftover.at, clients: map[*terminalClient]struct{}{}, done: make(chan struct{}), startedAt: started}}
+	if err := s.wakeAndSend(context.Background(), "w1", "", "hello"); !errors.Is(err, errDeliveryUnconfirmed) {
+		t.Fatalf("err = %v, want unconfirmed", err)
+	}
+	if waited := time.Since(started); waited < agentLoadLimit {
+		t.Fatalf("typed after %s on an earlier agent's report", waited)
 	}
 }

@@ -59,7 +59,7 @@ func TestAgentLinkFindsClaudeSessionURLInTerminal(t *testing.T) {
 	if link.URL != testSessionURL+"42" || link.ListURL != claudeAppSessionsURL || link.Name != "Anvil · Fix login" {
 		t.Fatalf("link = %+v", link)
 	}
-	if joined := strings.Join(gotArgs, " "); !strings.Contains(joined, "exec anvil-work --") || !strings.Contains(joined, "capture-pane") || !strings.Contains(joined, "'agent'") {
+	if joined := strings.Join(gotArgs, " "); !strings.Contains(joined, "exec anvil-work --") || !strings.Contains(joined, "capture-pane") || !strings.Contains(joined, "'=agent:'") {
 		t.Fatalf("args = %q", joined)
 	}
 }

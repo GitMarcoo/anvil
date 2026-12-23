@@ -131,15 +131,20 @@ func (s *Server) stopAgent(ctx context.Context, id, thread string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
+	// Taken before stopping, so an agent that is started meanwhile is left alone.
+	s.terminalsMu.Lock()
+	process := s.terminals[key]
+	s.terminalsMu.Unlock()
 	_, err := s.codexRunner()(ctx, "exec", sandboxNameFor(session), "--", "sh", "-c", stopAgentScript(session.WorkspacePath, kind, dir))
 	if err != nil {
 		return errors.New("could not stop the agent in its sandbox: " + err.Error())
 	}
-	s.terminalsMu.Lock()
-	process := s.terminals[key]
-	delete(s.terminals, key)
-	s.terminalsMu.Unlock()
 	if process != nil {
+		s.terminalsMu.Lock()
+		if s.terminals[key] == process {
+			delete(s.terminals, key)
+		}
+		s.terminalsMu.Unlock()
 		process.kill()
 	}
 	if (agent == "claude" || agent == "") && s.brain2Target(session.OwnerID, session.RepositoryURL) != nil {
@@ -161,7 +166,7 @@ func agentPIDPath(workspacePath, kind string) string {
 func stopAgentScript(workspacePath, kind, dir string) string {
 	// [.] keeps the pattern from matching this script itself.
 	settings := filepath.Join(workspacePath, ".git", "anvil-terminal", kind) + "[.]claude"
-	return `tmux -L anvil kill-session -t ` + terminalShellQuote(kind) + ` 2>/dev/null; ` +
+	return `tmux -L anvil kill-session -t ` + tmuxSession(kind) + ` 2>/dev/null; ` +
 		`f=` + terminalShellQuote(agentPIDPath(workspacePath, kind)) + `; p=$(head -c 10 "$f" 2>/dev/null | tr -cd 0-9); d=$(cd ` + terminalShellQuote(dir) + ` 2>/dev/null && pwd -P); ` +
 		`alive() { [ -n "$p" ] && [ "$p" -gt 1 ] && [ "$(readlink "/proc/$p/cwd" 2>/dev/null)" = "$d" ]; }; ` +
 		`alive && kill "$p" 2>/dev/null; pkill -f -- ` + terminalShellQuote(settings) + ` 2>/dev/null; ` +
