@@ -44,7 +44,11 @@ QUOTED = re.compile(
     NAME + r"(?P<open>(?P<slashes>\\*)(?P<quote>[\"']))"
     r"(?P<value>(?:(?!(?P=slashes)(?P=quote))(?:\\.|[^\\\r\n])){8,}?)(?P=slashes)(?P=quote)"
 )
-ASSIGNED = re.compile(NAME + r"(?P<value>[^\s\"',;(){}\[\]<>\\]{8,})")
+# Without quotes it can have escaped characters (\$, \!); an escaped quote ends
+# it, and a \n in JSON is hidden with it, but doesn't start one.
+ASSIGNED = re.compile(
+    NAME + r"(?P<value>(?!\\+[nrt])(?:[^\s\"',;(){}\[\]<>\\]|\\+[^\s\"'\\]){8,})"
+)
 # Long random-looking strings: upper and lower case and digits, 40+ characters.
 RANDOM = re.compile(
     r"(?<![A-Za-z0-9+_=-])(?=[A-Za-z0-9+_=-]*[A-Z])(?=[A-Za-z0-9+_=-]*[a-z])"

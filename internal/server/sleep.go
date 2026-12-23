@@ -193,7 +193,7 @@ func (s *Server) putToSleep(ctx context.Context, session *Session, idle bool) {
 		s.sleeping.Delete(session.ID)
 		close(done)
 	}()
-	s.reopenUnreadNotes(session)
+	unread := s.unreadNotes(session)
 	if idle {
 		// That can take a while. A message counts as use before it looks
 		// whether the workspace is going to sleep, so none is missed.
@@ -205,6 +205,8 @@ func (s *Server) putToSleep(ctx context.Context, session *Session, idle bool) {
 			return
 		}
 	}
+	// Only now that the agents really stop: one that goes on still reads them.
+	s.reopenNotes(unread)
 	s.closeSessionTerminals(session.ID)
 	stopCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()

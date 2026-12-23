@@ -22,8 +22,13 @@ var errNoteChanged = errors.New("the note changed meanwhile")
 // started is when the agent started (see agentStartedAt): a restarted agent
 // continues the same conversation, but not the queue in it.
 func (s *Server) reopenQueuedNotes(ctx context.Context, session *Session, threadID, kind string, started time.Time) {
+	s.reopenNotes(s.queuedNotes(ctx, session, threadID, kind, started))
+}
+
+// queuedNotes are the notes reopenQueuedNotes puts back.
+func (s *Server) queuedNotes(ctx context.Context, session *Session, threadID, kind string, started time.Time) []*Note {
 	if started.IsZero() {
-		return // started by an older Anvil; nothing to go by
+		return nil // started by an older Anvil; nothing to go by
 	}
 	state := s.notesState()
 	var given []*Note
@@ -35,11 +40,11 @@ func (s *Server) reopenQueuedNotes(ctx context.Context, session *Session, thread
 	}
 	state.mu.Unlock()
 	if len(given) == 0 {
-		return
+		return nil
 	}
 	transcript := readTranscriptRecord(transcriptRecordPath(session.WorkspacePath, kind))
 	if transcript == "" {
-		return
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -47,16 +52,25 @@ func (s *Server) reopenQueuedNotes(ctx context.Context, session *Session, thread
 		`grep -a -e '"type":"queue-operation"' -e 'I noted ' `+terminalShellQuote(transcript)+` | tail -n 500`)
 	if err != nil {
 		s.logger.Info("read the agent's queue", "session_id", session.ID, "agent", kind, "error", err)
-		return
+		return nil
 	}
 	queue, seen := pendingMessages(output, started)
+	var unread []*Note
 	for _, note := range given {
 		has := func(message string) bool { return messageHasNote(message, note) }
 		// Older ones can be missing because the conversation was cleared.
 		lost := time.Since(note.Sent.At) < time.Minute && !slices.ContainsFunc(seen, has)
-		if !lost && !slices.ContainsFunc(queue, has) {
-			continue
+		if lost || slices.ContainsFunc(queue, has) {
+			unread = append(unread, note)
 		}
+	}
+	return unread
+}
+
+// reopenNotes puts notes an agent never got to back to open, unless they
+// changed since they were looked up.
+func (s *Server) reopenNotes(notes []*Note) {
+	for _, note := range notes {
 		_, _ = s.changeNote(note.ID, func(current *Note) error {
 			if current.Status != "sent" || current.Sent == nil || !current.Sent.At.Equal(note.Sent.At) {
 				return errNoteChanged
@@ -87,16 +101,22 @@ func agentStartedAt(workspacePath, kind string) time.Time {
 // reopenUnreadNotes does it for all agents of a workspace that is about to
 // stop, while its sandbox still answers.
 func (s *Server) reopenUnreadNotes(session *Session) {
+	s.reopenNotes(s.unreadNotes(session))
+}
+
+// unreadNotes are the notes waiting in the queues of a workspace's agents.
+func (s *Server) unreadNotes(session *Session) []*Note {
 	if session.Status != "running" || session.Sandbox == nil || session.WorkspacePath == "" {
-		return
+		return nil
 	}
 	// Not the request's: a closed browser tab shouldn't lose notes.
 	ctx := context.Background()
-	s.reopenQueuedNotes(ctx, session, "", "agent", agentStartedAt(session.WorkspacePath, "agent"))
+	unread := s.queuedNotes(ctx, session, "", "agent", agentStartedAt(session.WorkspacePath, "agent"))
 	for _, thread := range session.Threads {
 		kind := threadAgentKind(thread.ID)
-		s.reopenQueuedNotes(ctx, session, thread.ID, kind, agentStartedAt(session.WorkspacePath, kind))
+		unread = append(unread, s.queuedNotes(ctx, session, thread.ID, kind, agentStartedAt(session.WorkspacePath, kind))...)
 	}
+	return unread
 }
 
 // pendingMessages replays the queue operations in a Claude Code conversation

@@ -171,3 +171,26 @@ func TestSleepReopensUnreadNotes(t *testing.T) {
 	q.putToSleep(t.Context(), q.sessionSnapshot("w1"), false)
 	q.want("open", "n")
 }
+
+// A workspace used while its agents' queues are read stays awake, and so its
+// agent still gets to the notes.
+func TestSleepThatIsCalledOffLeavesNotesGiven(t *testing.T) {
+	t.Setenv("ANVIL_IDLE_TIMEOUT", "30m")
+	q, now := newQueueTest(t), time.Now()
+	q.start(now.Add(-time.Hour))
+	note := q.give("n", "waiting", now.Add(-5*time.Minute))
+	q.write(queueLine(now.Add(-5*time.Minute), "enqueue", notesMessage([]*Note{note}, nil, "")))
+	q.stopper = func(context.Context, *Session, *slog.Logger) error { t.Error("stopped"); return nil }
+	q.activity().started = now.Add(-time.Hour)
+	read, reads := q.codexCommand, 0
+	q.codexCommand = func(ctx context.Context, args ...string) ([]byte, error) {
+		reads++
+		q.touchSession("w1")
+		return read(ctx, args...)
+	}
+	q.putToSleep(t.Context(), q.sessionSnapshot("w1"), true)
+	if reads == 0 {
+		t.Fatal("the queue was not read")
+	}
+	q.want("sent", "n")
+}

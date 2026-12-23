@@ -625,6 +625,10 @@ func TestScrubRemovesCommonSecrets(t *testing.T) {
 		`SMTP_PASS="hunter2 hunter2"`:               "hunter2",
 		"GITEA_TOKEN=abc12345678":                   "abc12345678",
 	}
+	secrets[`PGPASSWORD=ab\$cdEf12\!ghij psql`] = "ghij"
+	secrets[`DB_PASSWORD=hunter2secret\!tail99`] = "tail99"
+	secrets[`DB_PASSWORD=hunter2\\\\tail99`] = "tail99"
+	secrets[`{"command":"DB_PASSWORD=hunter2secret\nmake"}`] = "hunter2"
 	texts := []string{}
 	for text := range secrets {
 		texts = append(texts, text)
@@ -634,13 +638,16 @@ func TestScrubRemovesCommonSecrets(t *testing.T) {
 			t.Errorf("%s\n became %s", texts[i], got)
 		}
 	}
-	same := []string{"ssh://git@git.example.test/o/r.git", "https://example.test/a@b", "https://git@example.test/x", "bypass=something1", "--- PASS: TestSomething1 (0.00s)", `token = os.environ["TOKEN_1"]`, "the token expires in 5 minutes", `password: ""`}
+	same := []string{"ssh://git@git.example.test/o/r.git", "https://example.test/a@b", "https://git@example.test/x", "bypass=something1", "--- PASS: TestSomething1 (0.00s)", `token = os.environ["TOKEN_1"]`, "the token expires in 5 minutes", `password: ""`, `Type the password:\nplease wait`}
 	for i, got := range scrub(same) {
 		if got != same[i] {
 			t.Errorf("%s\n became %s", same[i], got)
 		}
 	}
 	// The rest of the text stays.
+	if got := scrub([]string{`{\"command\": \"DB_PASSWORD=hunter2hunter2\", \"cwd\": \"/w\"}`})[0]; got != `{\"command\": \"DB_PASSWORD=[REDACTED:assigned-secret]\", \"cwd\": \"/w\"}` {
+		t.Errorf("got %s", got)
+	}
 	if got := scrub([]string{`{"password": "hunter2hunter2", "user": "me"}`})[0]; got != `{"password": "[REDACTED:assigned-secret]", "user": "me"}` {
 		t.Errorf("got %s", got)
 	}
