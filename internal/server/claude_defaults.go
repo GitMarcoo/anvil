@@ -20,6 +20,18 @@ const (
 	defaultClaudeEffort = "medium"
 )
 
+// claudeModels are the models offered in Settings; "" is Claude Code's own
+// default. Any other name Claude Code takes can be set through the API.
+var claudeModels = []claudeModelOption{
+	{defaultClaudeModel, "Opus 5.6"}, {"claude-opus-5-5", "Opus 5.5"}, {"claude-sonnet-5-5", "Sonnet 5.5"},
+	{"claude-haiku-5-5", "Haiku 5.5"}, {"claude-fable-5-2", "Fable 5.2"}, {"", "Claude Code's default"},
+}
+
+type claudeModelOption struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+}
+
 // claudeEfforts are Claude Code's --effort levels; "" leaves it to the model.
 var claudeEfforts = []string{"", "low", "medium", "high", "xhigh", "max"}
 
@@ -97,14 +109,15 @@ func (s *Server) claudeModelFor(session *Session) (model, effort string) {
 }
 
 type claudePreferences struct {
-	Model   string   `json:"model"`
-	Effort  string   `json:"effort"`
-	Efforts []string `json:"efforts"`
+	Model   string              `json:"model"`
+	Effort  string              `json:"effort"`
+	Models  []claudeModelOption `json:"models"`
+	Efforts []string            `json:"efforts"`
 }
 
 func (s *Server) getClaudePreferences(w http.ResponseWriter, r *http.Request) {
 	model, effort := s.claudeDefaults(ownerOf(r))
-	writeJSON(w, http.StatusOK, claudePreferences{Model: model, Effort: effort, Efforts: claudeEfforts})
+	writeJSON(w, http.StatusOK, claudePreferences{Model: model, Effort: effort, Models: claudeModels, Efforts: claudeEfforts})
 }
 
 func (s *Server) updateClaudePreferences(w http.ResponseWriter, r *http.Request) {

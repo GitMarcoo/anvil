@@ -347,7 +347,7 @@ func TestNotesTheAgentDidNotPickUp(t *testing.T) {
 		t.Fatalf("send = %d", w.Code)
 	}
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if got := storedNote(s, note.ID); got.Status == "open" && got.Sent != nil && strings.Contains(got.Sent.Error, "didn't pick it up") {
+		if got := storedNote(s, note.ID); got.Status == "open" && got.Sent != nil && strings.Contains(got.Sent.Error, "didn't start on it") {
 			break
 		} else if time.Now().After(deadline) {
 			t.Fatalf("note = %+v %+v", got, got.Sent)

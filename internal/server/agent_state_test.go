@@ -2,10 +2,12 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -277,7 +279,7 @@ func TestSubagentsAreShownWhileWorking(t *testing.T) {
 	if err != nil || !strings.Contains(string(settings), `"Agent|Task"`) || !strings.Contains(string(settings), "subagents.sh") {
 		t.Fatalf("settings = %s, %v", settings, err)
 	}
-	file := filepath.Join(dir, "agent.subagents")
+	file := subagentsDir(agentStatePath(workspace, "agent"))
 	hook := func(action, input string) {
 		t.Helper()
 		command := exec.Command("sh", filepath.Join(dir, "subagents.sh"), file, action)
@@ -303,9 +305,47 @@ func TestSubagentsAreShownWhileWorking(t *testing.T) {
 	if got := readSubagents(state); len(got) != 0 {
 		t.Fatalf("after Stop = %q", got)
 	}
-	// Whatever the sandbox writes there is cut down to short printable text.
-	_ = os.WriteFile(file, []byte("x\t"+strings.Repeat("y", 300)+"\x1b[31m\nno-tab-line\n"), 0o644)
+	// Whatever the sandbox writes there is cut down to short printable text,
+	// and a link out of the workspace isn't followed.
+	_ = os.MkdirAll(file, 0o755)
+	_ = os.WriteFile(filepath.Join(file, "toolu_9"), []byte(strings.Repeat("y", 300)+"\x1b[31m"), 0o644)
+	_ = os.WriteFile(filepath.Join(file, "not an id"), []byte("x"), 0o644)
+	secret := filepath.Join(t.TempDir(), "secret")
+	_ = os.WriteFile(secret, []byte("secret"), 0o644)
+	_ = os.Symlink(secret, filepath.Join(file, "toolu_link"))
 	if got := readSubagents(state); len(got) != 1 || len([]rune(got[0])) > 81 || strings.ContainsRune(got[0], 0x1b) {
 		t.Fatalf("subagents = %q", got)
+	}
+	_ = os.RemoveAll(file)
+	_ = os.Symlink(t.TempDir(), file)
+	if got := readSubagents(state); len(got) != 0 {
+		t.Fatalf("followed a linked folder: %q", got)
+	}
+}
+
+// Parallel subagents' hooks run at once; none of their entries is lost.
+func TestSubagentHooksTakeTurns(t *testing.T) {
+	workspace := t.TempDir()
+	if _, err := writeAgentStateFiles(workspace, "agent"); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(workspace, ".git", "anvil-terminal")
+	file := subagentsDir(agentStatePath(workspace, "agent"))
+	var wg sync.WaitGroup
+	for i := range 12 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			command := exec.Command("sh", filepath.Join(dir, "subagents.sh"), file, "start")
+			command.Stdin = strings.NewReader(fmt.Sprintf(`{"tool_input":{"description":"job %d"},"tool_use_id":"toolu_%d"}`, i, i))
+			_ = command.Run()
+		}()
+	}
+	wg.Wait()
+	if got := readSubagents(agentStatePath(workspace, "agent")); len(got) != maxSubagents {
+		t.Fatalf("%d subagents kept, want the last %d of 12", len(got), maxSubagents)
+	}
+	if entries, _ := os.ReadDir(file); len(entries) != 12 {
+		t.Fatalf("%d entries after 12 parallel starts", len(entries))
 	}
 }

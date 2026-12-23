@@ -4,16 +4,9 @@ import { authRequest } from "./Auth";
 // The model and effort your Claude Code agents use, in workspaces (at every
 // start) and in tasks, unless a workspace or task says otherwise.
 
-type Preferences = { model: string; effort: string };
+type Option = { value: string; label: string };
+type Preferences = { model: string; effort: string; models?: Option[] };
 
-const models = [
-  { value: "claude-opus-5-6", label: "Opus 5.6" },
-  { value: "claude-opus-5-5", label: "Opus 5.5" },
-  { value: "claude-sonnet-5-5", label: "Sonnet 5.5" },
-  { value: "claude-haiku-5-5", label: "Haiku 5.5" },
-  { value: "claude-fable-5-2", label: "Fable 5.2" },
-  { value: "", label: "Claude Code's default" },
-];
 const efforts = [
   { value: "low", label: "Low" }, { value: "medium", label: "Medium" }, { value: "high", label: "High" },
   { value: "xhigh", label: "Extra high" }, { value: "max", label: "Max" }, { value: "", label: "The model's default" },
@@ -31,7 +24,9 @@ export function ClaudeDefaults() {
       setSaved("Saved. Agents use it from their next start.");
     } catch (saveError) { setError(saveError instanceof Error ? saveError.message : String(saveError)); }
   }
-  const options = prefs && !models.some((model) => model.value === prefs.model) ? [{ value: prefs.model, label: prefs.model }, ...models] : models;
+  // The models come from the server, which also holds the default.
+  const models = prefs?.models || [];
+  const options = prefs && !models.some((model) => model.value === prefs.model) ? [{ value: prefs.model, label: `${prefs.model} (set through the API)` }, ...models] : models;
   return <div className="settings-secret claude-defaults">
     <div className="settings-secret-main"><div><strong>Model and effort</strong><small>For your Claude Code agents in workspaces and tasks, unless one says otherwise. Applies from an agent's next start.</small></div></div>
     <div className="claude-defaults-fields">

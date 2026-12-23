@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -40,35 +41,63 @@ func agentStatePath(workspacePath, kind string) string {
 // maxSubagents is how many of an agent's subagents are shown.
 const maxSubagents = 8
 
-// readSubagents returns what an agent's subagents are doing, from the file
-// its hooks keep next to its state (subagents.sh). The sandbox can write
-// anything there, so only short printable descriptions come through.
+// subagentsDir is where an agent's hooks keep its running subagents
+// (subagents.sh): a file per subagent, holding its description.
+func subagentsDir(statePath string) string {
+	return strings.TrimSuffix(statePath, ".state") + ".subagents"
+}
+
+var subagentID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
+
+// readSubagents returns what an agent's subagents are doing, the newest last.
+// The sandbox can put anything there, so only short printable descriptions of
+// regular files come through, and only so many are looked at.
 func readSubagents(statePath string) []string {
 	if statePath == "" {
 		return nil
 	}
-	data, err := safefs.ReadGitFile(strings.TrimSuffix(statePath, ".state")+".subagents", 8192)
+	dir := subagentsDir(statePath)
+	base, err := safefs.Workspace(dir)
 	if err != nil {
 		return nil
 	}
-	helpers := []string{}
-	for _, line := range strings.Split(string(data), "\n") {
-		id, what, ok := strings.Cut(line, "\t")
-		if !ok || id == "" {
+	entries, err := safefs.ReadDir(base, dir)
+	if err != nil {
+		return nil
+	}
+	type helper struct {
+		what string
+		at   time.Time
+	}
+	helpers := []helper{}
+	for _, entry := range entries {
+		if len(helpers) >= 50 {
+			break
+		}
+		if !subagentID.MatchString(entry.Name()) || !entry.Type().IsRegular() {
 			continue
 		}
-		what = strings.Map(func(r rune) rune {
+		data, info, err := safefs.ReadGitFileInfo(filepath.Join(dir, entry.Name()), 512)
+		if err != nil {
+			continue
+		}
+		what := strings.Map(func(r rune) rune {
 			if unicode.IsControl(r) {
 				return -1
 			}
 			return r
-		}, what)
+		}, string(data))
 		if what = strings.TrimSpace(oneLine(what, 80)); what == "" {
 			what = "Subagent"
 		}
-		helpers = append(helpers, what)
+		helpers = append(helpers, helper{what, info.ModTime()})
 	}
-	return helpers[max(0, len(helpers)-maxSubagents):]
+	sort.Slice(helpers, func(i, j int) bool { return helpers[i].at.Before(helpers[j].at) })
+	out := []string{}
+	for _, item := range helpers[max(0, len(helpers)-maxSubagents):] {
+		out = append(out, item.what)
+	}
+	return out
 }
 
 // readAgentReport reads an agent's report. The sandbox can put anything at
@@ -210,7 +239,7 @@ func claudeStateSettings(dir, state, transcript string) map[string]any {
 	}
 	// Subagents (the Agent tool, Task in older versions) are kept next to the
 	// state, for the Studio. A background one ends when it has started.
-	subagents := strings.TrimSuffix(state, ".state") + ".subagents"
+	subagents := subagentsDir(state)
 	helpers := func(action string) map[string]any {
 		return map[string]any{"matcher": "Agent|Task", "hooks": []any{command("subagents.sh", terminalShellQuote(subagents), action)}}
 	}

@@ -450,8 +450,13 @@ func confirmPickedUp(ctx context.Context, statePath string, before agentReport) 
 			return err
 		}
 	}
-	return errors.New("the agent didn't pick it up; it may have been restarting. Send it again")
+	return errDeliveryUnconfirmed
 }
+
+// errDeliveryUnconfirmed means the message was typed, but the agent didn't
+// report starting on it: it may have been lost, or it may come late. It is
+// never retried by itself, so a late pick-up isn't followed by a second copy.
+var errDeliveryUnconfirmed = errors.New("Anvil typed it, but the agent didn't start on it within 30 seconds; it may have been restarting. Look in its chat before sending it again")
 
 // agentLoadTime is how long a just started agent gets before it is typed to.
 var agentLoadTime = 20 * time.Second

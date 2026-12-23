@@ -220,7 +220,9 @@ func (s *Server) authorReply(loop *ReviewLoop, cfg reviewConfig, agent *reviewAg
 	ctx, cancel := context.WithTimeout(context.Background(), sessionRestoreTimeout+5*time.Minute)
 	err := s.wakeAndSend(ctx, agent.Session, agent.Thread, authorMessage(loop, cfg, questions, path))
 	cancel()
-	if err != nil {
+	// Unconfirmed may still come: wait for its answer as usual, and the
+	// implementer only takes over once the agent goes quiet (and is stopped).
+	if err != nil && !errors.Is(err, errDeliveryUnconfirmed) {
 		return authorReply{}, err
 	}
 	timeout, err := time.ParseDuration(cfg.Timeout)

@@ -19,7 +19,7 @@ type Task struct {
 	Agent    string
 	Template string
 	Model    string
-	// Effort is Claude Code\'s --effort level.
+	// Effort is Claude Code's --effort level.
 	Effort        string
 	ExecutionMode string
 	KeepSandbox   bool

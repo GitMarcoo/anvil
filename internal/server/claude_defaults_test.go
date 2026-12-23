@@ -36,7 +36,7 @@ func TestClaudeDefaults(t *testing.T) {
 		_ = json.Unmarshal(w.Body.Bytes(), &prefs)
 		return prefs
 	}
-	if prefs := get(); prefs.Model != "claude-opus-5-6" || prefs.Effort != "medium" {
+	if prefs := get(); prefs.Model != "claude-opus-5-6" || prefs.Effort != "medium" || len(prefs.Models) == 0 || prefs.Models[0].Value != defaultClaudeModel {
 		t.Fatalf("defaults = %+v", prefs)
 	}
 	for body, want := range map[string]int{`{"model":"rm -rf /"}`: 400, `{"effort":"huge"}`: 400, `{"model":"sonnet","effort":"high"}`: 200} {
