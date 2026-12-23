@@ -488,4 +488,15 @@ func TestReviewCommentIsNotDuplicated(t *testing.T) {
 	if _, count := fake.comment(); count != 2 || loop.CommentID != 2 {
 		t.Fatalf("%d comments after the old one was deleted", count)
 	}
+	fake.editStatus = http.StatusTooManyRequests
+	s.postReviewComment(t.Context(), loop)
+	if _, count := fake.comment(); count != 2 {
+		t.Fatalf("%d comments after a rate limit", count)
+	}
+	// Another account's comment, which this one may never edit.
+	fake.editStatus = http.StatusForbidden
+	s.postReviewComment(t.Context(), loop)
+	if _, count := fake.comment(); count != 3 || loop.CommentID != 3 {
+		t.Fatalf("%d comments after the edit was refused", count)
+	}
 }

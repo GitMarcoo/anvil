@@ -1226,6 +1226,13 @@ func shortSHA(sha string) string {
 	return sha
 }
 
+// commentLost reports whether an edit failed for good: the comment is gone, or
+// belongs to an account Anvil no longer uses. Only then is a new one added.
+func commentLost(err error) bool {
+	var refused *forge.HTTPError
+	return errors.Is(err, forge.ErrNotFound) || (errors.As(err, &refused) && (refused.Status == http.StatusForbidden || refused.Status == http.StatusGone))
+}
+
 // postReviewComment adds or edits the loop's comment on the pull request.
 func (s *Server) postReviewComment(ctx context.Context, loop *ReviewLoop) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -1239,8 +1246,8 @@ func (s *Server) postReviewComment(ctx context.Context, loop *ReviewLoop) {
 	if loop.CommentID != 0 {
 		if err := host.EditComment(ctx, repo, loop.PullRequest, true, loop.CommentID, body); err == nil {
 			return
-		} else if !errors.Is(err, forge.ErrNotFound) {
-			// It is probably still there; the next update tries again.
+		} else if !commentLost(err) {
+			// Probably passing; the next update tries again.
 			s.logger.Warn("update review comment", "loop_id", loop.ID, "error", err)
 			return
 		}

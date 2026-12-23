@@ -629,6 +629,8 @@ func TestScrubRemovesCommonSecrets(t *testing.T) {
 	secrets[`DB_PASSWORD=hunter2secret\!tail99`] = "tail99"
 	secrets[`DB_PASSWORD=hunter2\\\\tail99`] = "tail99"
 	secrets[`{"command":"DB_PASSWORD=hunter2secret\nmake"}`] = "hunter2"
+	secrets[strings.Repeat("long_", 60)+"password=hunter2hunter2"] = "hunter2"
+	secrets["password_"+strings.Repeat("x", 100)+"=hunter2hunter2"] = "hunter2"
 	texts := []string{}
 	for text := range secrets {
 		texts = append(texts, text)
@@ -650,6 +652,23 @@ func TestScrubRemovesCommonSecrets(t *testing.T) {
 	}
 	if got := scrub([]string{`{"password": "hunter2hunter2", "user": "me"}`})[0]; got != `{"password": "[REDACTED:assigned-secret]", "user": "me"}` {
 		t.Errorf("got %s", got)
+	}
+}
+
+// Tool results are scrubbed in full, so none may take much longer than its
+// length asks for: the collector has a time limit.
+func TestScrubIsFastOnLongText(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("no python3")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	script := `import sys; sys.path.insert(0, 'agentstate'); import scrub
+for part in ('a.', 'my_password_field-', '\\', 'password', 'password=', 'token="', 'token=\\"', "secret: 'x ", 'a://', 'password' + ' ' * 50):
+    scrub.scrub(part * (100000 // len(part)))
+`
+	if output, err := exec.CommandContext(ctx, "python3", "-B", "-c", script).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, output)
 	}
 }
 

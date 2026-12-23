@@ -25,7 +25,7 @@ PATTERNS = [
 # user:password@ in URLs, or a token alone (16 or more characters with a digit;
 # git@ and other names stay). The scheme and host stay.
 URL_LOGIN = re.compile(
-    r"\b([a-z][a-z0-9+.-]*://)(?!\[REDACTED)"
+    r"\b([a-z][a-z0-9+.-]{0,30}://)(?!\[REDACTED)"
     r"(?:[^\s/:@]*:[^\s/@]+|(?=[^\s/:@]*[0-9])[^\s/:@]{16,}:?)@"
 )
 # Authorization headers and similar.
@@ -35,13 +35,14 @@ BEARER = re.compile(
 # password=..., "api_key": "...", TOKEN: ... The name stays, the value goes. A
 # quoted value runs to its closing quote; in JSON inside a string the quotes are
 # escaped themselves (\"), and the same number of backslashes closes it.
+# Only the name from its keyword on is matched, as what comes before it stays
+# anyway, and repeats have a limit: long text must not take quadratic time.
 NAME = (
-    r"(?i)((?:\\*[\"'])?(?<![A-Za-z0-9_.-])(?:[A-Za-z0-9_.-]*(?:password|passwd|passphrase|secret|token"
-    r"|api[_-]?key|apikey|private[_-]?key|access[_-]?key|credential)[A-Za-z0-9_.-]*"
-    r"|[A-Za-z0-9_.-]*[_.-]pass)(?:\\*[\"'])?[ \t]*[:=][ \t]*)"
+    r"(?i)((?:(?:password|passwd|passphrase|secret|token|api[_-]?key|private[_-]?key|access[_-]?key"
+    r"|credential)[A-Za-z0-9_.-]{0,128}|[_.-]pass)(?:\\{0,16}[\"'])?[ \t]{0,16}[:=][ \t]{0,16})"
 )
 QUOTED = re.compile(
-    NAME + r"(?P<open>(?P<slashes>\\*)(?P<quote>[\"']))"
+    NAME + r"(?P<open>(?P<slashes>\\{0,16})(?P<quote>[\"']))"
     r"(?P<value>(?:(?!(?P=slashes)(?P=quote))(?:\\.|[^\\\r\n])){8,}?)(?P=slashes)(?P=quote)"
 )
 # Without quotes it can have escaped characters (\$, \!); an escaped quote ends
