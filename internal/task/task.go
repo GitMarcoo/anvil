@@ -16,9 +16,11 @@ type Task struct {
 	WorkingBranch string
 	WorkspacePath string
 	// Agent is the coding agent that runs the task: opencode or claude.
-	Agent         string
-	Template      string
-	Model         string
+	Agent    string
+	Template string
+	Model    string
+	// Effort is Claude Code\'s --effort level.
+	Effort        string
 	ExecutionMode string
 	KeepSandbox   bool
 	PublishPorts  []string

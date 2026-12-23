@@ -105,6 +105,28 @@ export function Person({ agent, pose, flip }: { agent: StudioAgent; pose: Pose; 
   return <svg viewBox="10 12 28 34" shapeRendering="crispEdges" aria-hidden="true"><g transform={flip ? "translate(48 0) scale(-1 1)" : undefined}><Standing agent={agent} pose={pose} /></g></svg>;
 }
 
+// Helpers are an agent's subagents: small workers on the floor beside its
+// desk, each typing on a laptop, up to three and a dot for every more.
+function Helpers({ agent }: { agent: StudioAgent }) {
+  const count = agent.mood === "working" ? agent.helpers?.length || 0 : 0;
+  if (!count) return null;
+  const { shirt } = looks(agent);
+  const spots = [[33, 26], [40, 26], [36, 36]];
+  return <g className="studio-helpers">
+    {spots.slice(0, Math.min(count, 3)).map(([x, y], i) => {
+      const seed = hash(`${agent.key}:${i}`);
+      const skin = skins[seed % skins.length], hair = hairs[(seed >>> 4) % hairs.length];
+      return <g key={i} className="studio-helper" style={{ animationDelay: `${i * 0.25}s` }}>
+        <Px x={x + 1} y={y} w={4} h={1} fill={hair} /><Px x={x + 1} y={y + 1} w={4} h={3} fill={skin} /><Px x={x + 1} y={y + 1} w={4} h={1} fill={hair} />
+        <Px x={x} y={y + 4} w={6} h={4} fill={shirt} />
+        <Px x={x + 1} y={y + 5} w={4} h={3} fill="#c9d0d8" /><Px x={x + 2} y={y + 6} w={2} h={1} fill="#7aa2ff" />
+        <Px x={x - 1} y={y + 8} w={8} h={1} fill="#8a939e" />
+      </g>;
+    })}
+    {count > 3 && Array.from({ length: Math.min(count - 3, 4) }, (_, i) => <Px key={`more${i}`} x={44 + (i % 2) * 2} y={38 + Math.floor(i / 2) * 2} w={1} h={1} fill="#f2994a" />)}
+  </g>;
+}
+
 // Cubicle draws a desk and whoever sits at it. The chair is empty while its
 // agent is away in the lounge.
 export function Cubicle({ agent, wall, away, merged }: { agent: StudioAgent; wall: string; away: boolean; merged: boolean }) {
@@ -133,6 +155,7 @@ export function Cubicle({ agent, wall, away, merged }: { agent: StudioAgent; wal
     {agent.pullRequestUrl && <g fill={merged ? "#ffd166" : "#b9c4d0"}><Px x={38} y={10} w={5} h={4} /><Px x={37} y={10} w={1} h={2} /><Px x={43} y={10} w={1} h={2} /><Px x={40} y={14} w={1} h={2} /><Px x={38} y={16} w={5} h={2} fill="#5a4030" /></g>}
     {Array.from({ length: cups }, (_, i) => <Px key={i} x={36 + i * 3} y={18} w={2} h={2} fill="#eceef0" />)}
     <Worker agent={agent} away={away} />
+    {!away && <Helpers agent={agent} />}
     {mood === "sleeping" && <g className="studio-zzz" fill="#b9c4d6"><path d="M31 11h4v1h-1v1h-1v1h2v1h-4v-1h1v-1h1v-1h-2z" /><path d="M36 5h5v1h-1v1h-1v1h-1v1h3v1h-5V9h1V8h1V7h1V6h-3z" /></g>}
   </svg>;
 }

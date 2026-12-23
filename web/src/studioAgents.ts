@@ -16,10 +16,12 @@ export type StudioRun = {
 export type StudioWorkspace = Omit<WorkspaceLike, "threads"> & {
   id: string; title?: string; repo?: string; mode: string; agent?: string; isMain?: boolean; createdAt?: string;
   publishBranch?: string; pullRequestUrl?: string;
+  // agentSubagents are what the Main agent's subagents are doing.
+  agentSubagents?: string[];
   // runs is set on the Scheduled runs and Pull request reviews rooms, which
   // aren't real workspaces.
   runs?: StudioRun[];
-  threads?: { id: string; name: string; branch: string; agent?: string; instruction?: string; state?: string; waitingFor?: string; stateReported?: boolean; workingSince?: string; outputRate?: number; pullRequestUrl?: string }[];
+  threads?: { id: string; name: string; branch: string; agent?: string; instruction?: string; state?: string; waitingFor?: string; stateReported?: boolean; workingSince?: string; outputRate?: number; pullRequestUrl?: string; subagents?: string[] }[];
 };
 
 // What an agent is doing, which decides how its cubicle is drawn. "off" is an
@@ -40,6 +42,8 @@ export type StudioAgent = {
   task?: string; branch?: string; since?: string; rate?: number; pullRequestUrl?: string;
   // run is set for an agent doing a scheduled or one-off run.
   run?: StudioRun;
+  // helpers are what its subagents are doing, while it works.
+  helpers?: string[];
 };
 
 export const moodLabels: Record<Mood, string> = { working: "Working", "needs-you": "Needs you", starting: "Starting", idle: "Idle", off: "Not started", sleeping: "Sleeping" };
@@ -140,12 +144,14 @@ export function agentsOf(workspace: StudioWorkspace): StudioAgent[] {
     {
       key: workspace.id, workspace, name: "Main", kind: workspace.agent || "opencode", mood: moodFor(workspace, chat ? "idle" : workspace.agentState), watchable: !chat,
       reported: !!workspace.agentStateReported, waitingFor: waiting(workspace.agentState, workspace.agentWaitingFor),
-      branch: workspace.publishBranch, since: workspace.agentWorkingSince, rate: workspace.agentOutputRate, pullRequestUrl: workspace.pullRequestUrl
+      branch: workspace.publishBranch, since: workspace.agentWorkingSince, rate: workspace.agentOutputRate, pullRequestUrl: workspace.pullRequestUrl,
+      helpers: workspace.agentSubagents
     },
     ...(workspace.threads || []).map((thread) => ({
       key: `${workspace.id}:${thread.id}`, workspace, threadId: thread.id, name: thread.name, kind: thread.agent || workspace.agent || "claude", mood: moodFor(workspace, thread.state), watchable: true,
       reported: !!thread.stateReported, waitingFor: waiting(thread.state, thread.waitingFor),
-      task: thread.instruction, branch: thread.branch, since: thread.workingSince, rate: thread.outputRate, pullRequestUrl: thread.pullRequestUrl
+      task: thread.instruction, branch: thread.branch, since: thread.workingSince, rate: thread.outputRate, pullRequestUrl: thread.pullRequestUrl,
+      helpers: thread.subagents
     }))
   ];
 }
@@ -171,5 +177,8 @@ export function statusText(agent: StudioAgent) {
   if (agent.waitingFor) return waitingText(agent.waitingFor);
   // Quiet is all Anvil knows about an agent that doesn't report.
   if (agent.mood === "idle" && !agent.reported) return agent.watchable ? "Gone quiet" : "In chat";
+  const helpers = agent.mood === "working" && agent.helpers?.length ? ` · ${agent.helpers.length} helper${agent.helpers.length === 1 ? "" : "s"}` : "";
+  // With helpers there is no room for how long it has been working.
+  if (helpers) return `Working${helpers}`;
   return agent.mood === "working" && agent.since ? `Working · ${duration(minutesSince(agent.since))}` : moodLabels[agent.mood];
 }

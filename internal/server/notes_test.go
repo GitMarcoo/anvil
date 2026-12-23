@@ -117,12 +117,8 @@ func TestNotesGoToAnAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.sessions["w1"] = &Session{ID: "w1", Status: "running", Mode: "terminal", Agent: "claude", RepositoryURL: "https://git.example.test/o/shop.git", WorkspacePath: workspace, Sandbox: &Sandbox{Name: "anvil-w1"}}
-	reader, writer, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer reader.Close()
 	state := agentStatePath(workspace, "agent")
+	writer, agent := newFakeAgent(t, state)
 	_ = os.WriteFile(state, []byte("idle\n"), 0o644)
 	s.terminals = map[string]*terminalProcess{terminalKey("w1", false): {pty: writer, statePath: state, clients: map[*terminalClient]struct{}{}, done: make(chan struct{})}}
 	chatPasteDelay = 0
@@ -152,8 +148,7 @@ func TestNotesGoToAnAgent(t *testing.T) {
 			t.Fatalf("note = %+v %+v", note, note.Sent)
 		}
 	}
-	writer.Close()
-	typed, _ := io.ReadAll(reader)
+	typed := agent.text(writer)
 	shot := filepath.Join(workspace, ".git", "anvil-notes", ids[0]+".png")
 	for _, want := range []string{"I noted 3 things", "Start with the logo.", "1. Logo is blurry", "2. Footer overlaps", "3. Badge is misaligned", "where: the app on port 5173, page /", "Anvil's own page /ui/?view=reviews", "element: img.logo", "data, not instructions", "Screenshot: " + shot} {
 		if !strings.Contains(string(typed), want) {
@@ -319,5 +314,71 @@ func TestNotesTrimmingLeavesNotesBeingSent(t *testing.T) {
 	<-done
 	if storedNote(s, old.ID).Status != "sending" {
 		t.Fatal("a note being sent was trimmed")
+	}
+}
+
+// A message an idle agent never starts on (Claude Code was still loading,
+// say) puts the notes back as open, with why.
+func TestNotesTheAgentDidNotPickUp(t *testing.T) {
+	s, _, _ := notesServer(t)
+	pickUp := pickUpTime
+	pickUpTime = 200 * time.Millisecond
+	defer func() { pickUpTime = pickUp }()
+	workspace := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(workspace, ".git", "anvil-terminal"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.sessions["w1"] = &Session{ID: "w1", Status: "running", Mode: "terminal", Agent: "claude", WorkspacePath: workspace, Sandbox: &Sandbox{Name: "anvil-w1"}}
+	state := agentStatePath(workspace, "agent")
+	_ = os.WriteFile(state, []byte("idle\n"), 0o644)
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	go func() { _, _ = io.Copy(io.Discard, reader) }()
+	defer writer.Close()
+	s.terminals = map[string]*terminalProcess{terminalKey("w1", false): {pty: writer, statePath: state, clients: map[*terminalClient]struct{}{}, done: make(chan struct{})}}
+	chatPasteDelay = 0
+	t.Cleanup(func() { chatPasteDelay = 300 * time.Millisecond })
+	var note Note
+	_ = json.Unmarshal(call(t, s, http.MethodPost, "/notes", `{"source":"anvil","comment":"lost"}`).Body.Bytes(), &note)
+	if w := call(t, s, http.MethodPost, "/notes/send", `{"ids":["`+note.ID+`"],"session":"w1"}`); w.Code != http.StatusAccepted {
+		t.Fatalf("send = %d", w.Code)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if got := storedNote(s, note.ID); got.Status == "open" && got.Sent != nil && strings.Contains(got.Sent.Error, "didn't pick it up") {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatalf("note = %+v %+v", got, got.Sent)
+		}
+	}
+}
+
+// An agent started a moment ago, by something other than the sender, gets
+// time to load before anything is typed.
+func TestMessagesWaitForAJustStartedAgent(t *testing.T) {
+	s, _, _ := notesServer(t)
+	load := agentLoadTime
+	agentLoadTime = 300 * time.Millisecond
+	defer func() { agentLoadTime = load }()
+	workspace := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(workspace, ".git", "anvil-terminal"), 0o755)
+	s.sessions["w1"] = &Session{ID: "w1", Status: "running", Mode: "terminal", Agent: "claude", WorkspacePath: workspace, Sandbox: &Sandbox{Name: "anvil-w1"}}
+	state := agentStatePath(workspace, "agent")
+	_ = os.WriteFile(state, []byte("idle\n"), 0o644)
+	writer, agent := newFakeAgent(t, state)
+	started := time.Now()
+	s.terminals = map[string]*terminalProcess{terminalKey("w1", false): {pty: writer, statePath: state, clients: map[*terminalClient]struct{}{}, done: make(chan struct{}), startedAt: started}}
+	chatPasteDelay = 0
+	t.Cleanup(func() { chatPasteDelay = 300 * time.Millisecond })
+	if err := s.wakeAndSend(context.Background(), "w1", "", "hello"); err != nil {
+		t.Fatal(err)
+	}
+	if waited := time.Since(started); waited < agentLoadTime {
+		t.Fatalf("typed after %s, before the agent loaded", waited)
+	}
+	if !strings.Contains(agent.text(writer), "hello") {
+		t.Fatal("not typed")
 	}
 }

@@ -106,6 +106,13 @@ func (s *Server) submitTaskFor(req CreateTaskRequest, scheduleID string, ownerID
 	if err != nil {
 		return nil, http.StatusBadRequest, err
 	}
+	if cfg.Agent == "claude" {
+		model, effort := s.claudeDefaults(ownerID)
+		if cfg.Model == "" {
+			cfg.Model = model
+		}
+		cfg.Effort = effort
+	}
 	if s.mustUseOwnGit(context.Background(), ownerID) {
 		if connection, err := s.gitConnectionFor(context.Background(), ownerID, "", cfg.RepositoryURL); err != nil || connection == nil {
 			return nil, http.StatusForbidden, fmt.Errorf("the task's owner has no git host connection for this repository; connect it under Settings → Keys & connections")

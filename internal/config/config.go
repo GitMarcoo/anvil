@@ -72,13 +72,15 @@ type RunFlags struct {
 }
 
 type RunConfig struct {
-	TaskID             string
-	RepositoryURL      string
-	Task               string
-	BaseBranch         string
-	Agent              string
-	Template           string
-	Model              string
+	TaskID        string
+	RepositoryURL string
+	Task          string
+	BaseBranch    string
+	Agent         string
+	Template      string
+	Model         string
+	// Effort is Claude Code's --effort level; empty leaves it to the model.
+	Effort             string
 	ExecutionMode      string
 	Timeout            time.Duration
 	WorkspaceRoot      string

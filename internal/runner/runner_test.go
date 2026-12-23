@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"anvil/internal/sandbox"
@@ -21,11 +22,11 @@ func TestBuildCommandPerAgent(t *testing.T) {
 	}
 
 	work.Agent, work.Model = "claude", ""
-	if got, want := buildCommand(work), []string{"sh", "-c", claudeTranscriptScript, "claude", "-p", "--permission-mode", "bypassPermissions", prompt}; !reflect.DeepEqual(got, want) {
+	if got, want := buildCommand(work), []string{"sh", "-c", claudeTranscriptScript, "claude", "", "-p", "--permission-mode", "bypassPermissions", prompt}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("claude command = %#v", got)
 	}
-	work.Model = "opus"
-	if got, want := buildCommand(work), []string{"sh", "-c", claudeTranscriptScript, "claude", "-p", "--permission-mode", "bypassPermissions", "--model", "opus", prompt}; !reflect.DeepEqual(got, want) {
+	work.Model, work.Effort = "opus", "medium"
+	if got, want := buildCommand(work), []string{"sh", "-c", claudeTranscriptScript, "claude", "medium", "-p", "--permission-mode", "bypassPermissions", "--model", "opus", prompt}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("claude command with model = %#v", got)
 	}
 }
@@ -43,7 +44,7 @@ func TestClaudeRunLeavesABrain2Envelope(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := func() error {
-		command := exec.Command("sh", "-c", claudeTranscriptScript, "claude", "-p", "Fix it")
+		command := exec.Command("sh", "-c", claudeTranscriptScript, "claude", "", "-p", "Fix it")
 		command.Dir = repo
 		command.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "CLAUDE_CONFIG_DIR="+home)
 		return command.Run()
@@ -77,5 +78,27 @@ func TestClaudeRunLeavesABrain2Envelope(t *testing.T) {
 	}
 	if err != nil || json.Unmarshal(data, &item) != nil || item.Source != "anvil" || item.ExternalID != "run-1" {
 		t.Fatalf("envelope = %s, %v", data, err)
+	}
+}
+
+// The effort reaches Claude Code only when it takes --effort.
+func TestClaudeRunPassesTheEffort(t *testing.T) {
+	for _, help := range []string{"  --effort <level>  Effort", "  --model <model>"} {
+		bin, repo := t.TempDir(), t.TempDir()
+		_ = os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
+		claude := "#!/bin/sh\nif [ \"$1\" = --help ]; then echo '" + help + "'; exit 0; fi\necho \"$@\" > args\n"
+		if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(claude), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		command := exec.Command("sh", "-c", claudeTranscriptScript, "claude", "medium", "-p", "Fix it")
+		command.Dir = repo
+		command.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "CLAUDE_CONFIG_DIR="+t.TempDir())
+		if err := command.Run(); err != nil {
+			t.Fatal(err)
+		}
+		args, _ := os.ReadFile(filepath.Join(repo, "args"))
+		if want := strings.Contains(help, "--effort"); strings.Contains(string(args), "--effort medium") != want || !strings.HasPrefix(string(args), "-p Fix it") {
+			t.Errorf("with help %q claude got %q", help, args)
+		}
 	}
 }

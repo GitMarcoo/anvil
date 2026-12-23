@@ -20,6 +20,10 @@ const previewErrorRecorder = `<script data-anvil-notes>(function(){if(window.__a
 	`var xo=XMLHttpRequest.prototype.open,xs=XMLHttpRequest.prototype.send;XMLHttpRequest.prototype.open=function(m,u){this.__anvil=m+" "+u;return xo.apply(this,arguments)};` +
 	`XMLHttpRequest.prototype.send=function(){var x=this;x.addEventListener("loadend",function(){if(x.status>=400||x.status===0)add(x.__anvil+" -> "+(x.status||"failed"))});return xs.apply(this,arguments)}})();</script>`
 
+// previewNoteButton loads the note button for a preview opened in its own tab
+// (web/src/previewNotes.ts). Inside Anvil's preview panel it stays hidden.
+const previewNoteButton = `<script type="module" src="/ui/preview-notes.js" data-anvil-notes-button></script>`
+
 var headTag = regexp.MustCompile(`(?i)<head(\s[^>]*)?>`)
 
 // withPreviewErrorRecorder puts the recorder first in a page's head. Pieces
@@ -29,8 +33,9 @@ func withPreviewErrorRecorder(body []byte) []byte {
 	if at == nil || bytes.Contains(body, []byte("data-anvil-notes")) {
 		return body
 	}
-	out := make([]byte, 0, len(body)+len(previewErrorRecorder))
+	out := make([]byte, 0, len(body)+len(previewErrorRecorder)+len(previewNoteButton))
 	out = append(out, body[:at[1]]...)
 	out = append(out, previewErrorRecorder...)
+	out = append(out, previewNoteButton...)
 	return append(out, body[at[1]:]...)
 }

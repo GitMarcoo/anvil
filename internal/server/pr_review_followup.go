@@ -394,17 +394,21 @@ func (s *Server) wakeAndSend(ctx context.Context, sessionID, threadID, message s
 	if threadID != "" {
 		key = threadTerminalKey(sessionID, false, threadID)
 	}
+	started := time.Time{}
 	if process := s.chatProcess(target); process == nil || process.hasExited() {
-		started := time.Now()
 		if err := s.startAgent(sessionID, threadID, ""); err != nil {
 			return fmt.Errorf("start the agent: %w", err)
 		}
-		// An agent that is still loading would lose the message. Its last
-		// report may be from before it stopped, so give it some time first.
-		for time.Since(started) < agentLoadTime || (s.terminalActivity(key).State == "working" && time.Since(started) < 3*time.Minute) {
-			if err := waitFor(ctx, followUpPoll); err != nil {
-				return errors.New("the agent took too long to start")
-			}
+		started = time.Now()
+	} else {
+		// Something else may just have started it, such as Anvil restarting.
+		started = process.startedAt
+	}
+	// An agent that is still loading would lose the message. Its last report
+	// may be from before it stopped, so give it some time first.
+	for time.Since(started) < agentLoadTime || (s.terminalActivity(key).State == "working" && time.Since(started) < 3*time.Minute) {
+		if err := waitFor(ctx, followUpPoll); err != nil {
+			return errors.New("the agent took too long to start")
 		}
 	}
 	// Typed into a permission prompt or question, the message would answer it.
@@ -414,8 +418,39 @@ func (s *Server) wakeAndSend(ctx context.Context, sessionID, threadID, message s
 	case "not-started":
 		return errors.New("the agent stopped; open the workspace to see why")
 	}
-	_, err := s.sendToAgent(ctx, target, message, "")
-	return err
+	statePath := agentStatePath(target.session.WorkspacePath, target.kind)
+	before, reported := readAgentReport(statePath)
+	if _, err := s.sendToAgent(ctx, target, message, ""); err != nil {
+		return err
+	}
+	if !reported || before.state != "idle" {
+		// A busy agent gets it after its current step, and one that doesn't
+		// report its state can't be checked.
+		return nil
+	}
+	return confirmPickedUp(ctx, statePath, before)
+}
+
+// pickUpTime is how long an idle agent has to start on a message.
+var pickUpTime = 30 * time.Second
+
+// confirmPickedUp checks that an idle agent reported starting on what was
+// just typed to it (its prompt hook), so a message that got lost, typed while
+// Claude Code was still loading say, is reported instead of counted as sent.
+func confirmPickedUp(ctx context.Context, statePath string, before agentReport) error {
+	deadline := time.Now().Add(pickUpTime)
+	for {
+		if now, ok := readAgentReport(statePath); ok && (now.state != "idle" || !now.at.Equal(before.at)) {
+			return nil
+		}
+		if !time.Now().Before(deadline) {
+			break
+		}
+		if err := waitFor(ctx, 100*time.Millisecond); err != nil {
+			return err
+		}
+	}
+	return errors.New("the agent didn't pick it up; it may have been restarting. Send it again")
 }
 
 // agentLoadTime is how long a just started agent gets before it is typed to.

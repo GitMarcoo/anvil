@@ -264,3 +264,48 @@ func TestClaudeHooksAreKnownEvents(t *testing.T) {
 		}
 	}
 }
+
+// Claude Code's hooks keep the running subagents next to the agent's state;
+// the session list shows them while the agent works.
+func TestSubagentsAreShownWhileWorking(t *testing.T) {
+	workspace := t.TempDir()
+	if _, err := writeAgentStateFiles(workspace, "agent"); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(workspace, ".git", "anvil-terminal")
+	settings, err := os.ReadFile(filepath.Join(dir, "agent.claude.json"))
+	if err != nil || !strings.Contains(string(settings), `"Agent|Task"`) || !strings.Contains(string(settings), "subagents.sh") {
+		t.Fatalf("settings = %s, %v", settings, err)
+	}
+	file := filepath.Join(dir, "agent.subagents")
+	hook := func(action, input string) {
+		t.Helper()
+		command := exec.Command("sh", filepath.Join(dir, "subagents.sh"), file, action)
+		command.Stdin = strings.NewReader(input)
+		if out, err := command.CombinedOutput(); err != nil || len(out) != 0 {
+			t.Fatalf("hook printed %q, %v", out, err)
+		}
+	}
+	hook("start", `{"tool_name":"Agent","tool_input":{"description":"Find the auth code","prompt":"Look for \"description\": here"},"tool_use_id":"toolu_1"}`)
+	hook("start", `{"tool_name":"Agent","tool_input":{"description":"Run the tests"},"tool_use_id":"toolu_2"}`)
+	hook("end", `{"tool_use_id":"toolu_1"}`)
+	state := agentStatePath(workspace, "agent")
+	if got := readSubagents(state); len(got) != 1 || got[0] != "Run the tests" {
+		t.Fatalf("subagents = %q", got)
+	}
+	s := New(nil, nil)
+	_ = os.WriteFile(state, []byte("working\n"), 0o644)
+	s.terminals = map[string]*terminalProcess{terminalKey("w", false): {statePath: state, lastOutput: time.Now(), clients: map[*terminalClient]struct{}{}, done: make(chan struct{})}}
+	if activity := s.terminalActivity(terminalKey("w", false)); activity.State != "working" || len(activity.Subagents) != 1 {
+		t.Fatalf("activity = %+v", activity)
+	}
+	hook("reset", `{}`)
+	if got := readSubagents(state); len(got) != 0 {
+		t.Fatalf("after Stop = %q", got)
+	}
+	// Whatever the sandbox writes there is cut down to short printable text.
+	_ = os.WriteFile(file, []byte("x\t"+strings.Repeat("y", 300)+"\x1b[31m\nno-tab-line\n"), 0o644)
+	if got := readSubagents(state); len(got) != 1 || len([]rune(got[0])) > 81 || strings.ContainsRune(got[0], 0x1b) {
+		t.Fatalf("subagents = %q", got)
+	}
+}

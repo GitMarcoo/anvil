@@ -245,7 +245,7 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 func (s *Server) decorateAgents(session *Session) {
 	activity := s.terminalActivity(terminalKey(session.ID, false))
 	session.AgentState, session.AgentWaitingFor, session.AgentStateReported = activity.State, activity.WaitingFor, activity.Reported
-	session.AgentWorkingSince, session.AgentOutputRate = activity.WorkingSince, activity.OutputRate
+	session.AgentWorkingSince, session.AgentOutputRate, session.AgentSubagents = activity.WorkingSince, activity.OutputRate, activity.Subagents
 	for i := range session.Threads {
 		s.decorateThread(session.ID, &session.Threads[i])
 	}

@@ -105,7 +105,7 @@ export function NotesView({ workspaces, repositories, repoName, pageVisible, onO
   const workspaceTitle = (id?: string) => workspaces.find((workspace) => workspace.id === id)?.title;
 
   return <div className="notes">
-    <p className="task-base-branch-help">Press <strong>✎ Note</strong> above a preview, or <strong>Note on this page</strong> in the sidebar for Anvil itself, then point at what you noticed. Each note keeps a screenshot, the element and the page's recent errors. Give them to a Claude Code agent one at a time or as a batch; it gets the screenshots in its workspace.</p>
+    <p className="task-base-branch-help">Press <strong>✎ Note</strong> above a preview, in a preview opened in its own tab, or bottom right for Anvil itself, then point at what you noticed. Each note keeps a screenshot, the element and the page's recent errors. Give them to a Claude Code agent one at a time or as a batch; it gets the screenshots in its workspace.</p>
     {notice && <p className="task-notice" role="status">{notice.text} {notice.session && <button type="button" className="link-button" onClick={() => onOpenWorkspace(notice.session!, notice.thread)}>Open workspace</button>}</p>}
     {error && <p className="inline-error" role="alert">{error}</p>}
     <div className="notes-bar">

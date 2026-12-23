@@ -264,7 +264,8 @@ func TestTranscriptHookRecordsThePath(t *testing.T) {
 		t.Fatalf("tool calls should not record the transcript: %s", data)
 	}
 	hooks := settings.Hooks["SessionStart"][0].Hooks
-	if len(hooks) != 2 {
+	// The state, the transcript's path, and clearing the subagents.
+	if len(hooks) != 3 || !strings.Contains(hooks[2].Command, "subagents.sh") {
 		t.Fatalf("SessionStart hooks = %+v", hooks)
 	}
 	path := "/sandbox/.claude/projects/-work/abc.jsonl"

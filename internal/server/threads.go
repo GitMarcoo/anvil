@@ -43,6 +43,8 @@ type Thread struct {
 	State         string `json:"state,omitempty"`
 	WaitingFor    string `json:"waitingFor,omitempty"`
 	StateReported bool   `json:"stateReported,omitempty"`
+	// Subagents are what its subagents are doing, while it works.
+	Subagents []string `json:"subagents,omitempty"`
 	// WorkingSince and OutputRate (bytes per second) are set while working.
 	WorkingSince time.Time `json:"workingSince,omitempty"`
 	OutputRate   float64   `json:"outputRate,omitempty"`
@@ -72,7 +74,7 @@ func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 func (s *Server) decorateThread(sessionID string, thread *Thread) {
 	activity := s.terminalActivity(threadTerminalKey(sessionID, false, thread.ID))
 	thread.State, thread.WaitingFor, thread.StateReported = activity.State, activity.WaitingFor, activity.Reported
-	thread.WorkingSince, thread.OutputRate = activity.WorkingSince, activity.OutputRate
+	thread.WorkingSince, thread.OutputRate, thread.Subagents = activity.WorkingSince, activity.OutputRate, activity.Subagents
 }
 
 // agentActivity is what an agent terminal is doing, for the dashboard.
@@ -89,6 +91,8 @@ type agentActivity struct {
 	WorkingSince time.Time
 	// OutputRate is recent output in bytes per second; zero unless working.
 	OutputRate float64
+	// Subagents are what its subagents are doing; only while working.
+	Subagents []string
 }
 
 // terminalActivity reports what the agent terminal under key is doing.
@@ -122,7 +126,7 @@ func (s *Server) terminalActivity(key string) agentActivity {
 	if reported && report.at.Before(now) {
 		since = report.at
 	}
-	return agentActivity{State: "working", Reported: reported, WorkingSince: since, OutputRate: math.Round(process.outputRate(now))}
+	return agentActivity{State: "working", Reported: reported, WorkingSince: since, OutputRate: math.Round(process.outputRate(now)), Subagents: readSubagents(process.statePath)}
 }
 
 func threadTerminalKey(sessionID string, shell bool, threadID string) string {
@@ -389,7 +393,7 @@ func (s *Server) closeThreadTerminals(sessionID, threadID string) {
 
 // threadTerminalCommand starts a session's agent or shell in its worktree.
 // Scripts go in the Main checkout's .git (a worktree's .git is a file).
-func threadTerminalCommand(session *Session, id string, shell bool, thread *Thread) *exec.Cmd {
+func threadTerminalCommand(session *Session, id string, shell bool, thread *Thread, choice claudeChoice) *exec.Cmd {
 	agent := thread.Agent
 	if agent == "" {
 		agent = session.Agent
@@ -402,13 +406,13 @@ func threadTerminalCommand(session *Session, id string, shell bool, thread *Thre
 	switch {
 	case shell:
 		kind = "shell-" + thread.ID
-		start = terminalStartCommand(session, agent, true)
+		start = terminalStartCommand(session, agent, true, claudeChoice{})
 	case agent == "claude":
-		start = claudeStartCommandWithPrompt(filepath.Join(session.WorkspacePath, ".git", workspace.AgentInstructionsFilename), thread.Instruction, claudeRemoteName(session, thread))
+		start = claudeStartCommandWithPrompt(filepath.Join(session.WorkspacePath, ".git", workspace.AgentInstructionsFilename), thread.Instruction, claudeRemoteName(session, thread), choice.model, choice.effort)
 	case agent == "codex":
 		start = codexStartCommandWithPrompt(filepath.Join(session.WorkspacePath, ".git", workspace.AgentInstructionsFilename), thread.Instruction)
 	default:
-		start = terminalStartCommand(session, agent, false)
+		start = terminalStartCommand(session, agent, false, choice)
 	}
 	start = "cd " + terminalShellQuote(thread.Path) + " || exit 1\n" + start
 	launch := start

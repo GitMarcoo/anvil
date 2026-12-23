@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	"anvil/internal/safefs"
 )
@@ -34,6 +35,40 @@ type agentReport struct {
 
 func agentStatePath(workspacePath, kind string) string {
 	return filepath.Join(workspacePath, ".git", "anvil-terminal", kind+".state")
+}
+
+// maxSubagents is how many of an agent's subagents are shown.
+const maxSubagents = 8
+
+// readSubagents returns what an agent's subagents are doing, from the file
+// its hooks keep next to its state (subagents.sh). The sandbox can write
+// anything there, so only short printable descriptions come through.
+func readSubagents(statePath string) []string {
+	if statePath == "" {
+		return nil
+	}
+	data, err := safefs.ReadGitFile(strings.TrimSuffix(statePath, ".state")+".subagents", 8192)
+	if err != nil {
+		return nil
+	}
+	helpers := []string{}
+	for _, line := range strings.Split(string(data), "\n") {
+		id, what, ok := strings.Cut(line, "\t")
+		if !ok || id == "" {
+			continue
+		}
+		what = strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) {
+				return -1
+			}
+			return r
+		}, what)
+		if what = strings.TrimSpace(oneLine(what, 80)); what == "" {
+			what = "Subagent"
+		}
+		helpers = append(helpers, what)
+	}
+	return helpers[max(0, len(helpers)-maxSubagents):]
 }
 
 // readAgentReport reads an agent's report. The sandbox can put anything at
@@ -126,7 +161,7 @@ func (p *terminalProcess) noteInput(data string) {
 // report and tells the start commands below where everything is.
 func writeAgentStateFiles(workspacePath, kind string) (string, error) {
 	dir := filepath.Join(workspacePath, ".git", "anvil-terminal")
-	for _, name := range []string{"state.sh", "transcript.sh", "codex.pl", "opencode.js", brain2Collector, "scrub.py"} {
+	for _, name := range []string{"state.sh", "subagents.sh", "transcript.sh", "codex.pl", "opencode.js", brain2Collector, "scrub.py"} {
 		data, err := agentStateFiles.ReadFile("agentstate/" + name)
 		if err != nil {
 			return "", err
@@ -173,17 +208,25 @@ func claudeStateSettings(dir, state, transcript string) map[string]any {
 		}
 		return []any{entry}
 	}
+	// Subagents (the Agent tool, Task in older versions) are kept next to the
+	// state, for the Studio. A background one ends when it has started.
+	subagents := strings.TrimSuffix(state, ".state") + ".subagents"
+	helpers := func(action string) map[string]any {
+		return map[string]any{"matcher": "Agent|Task", "hooks": []any{command("subagents.sh", terminalShellQuote(subagents), action)}}
+	}
+	reset := command("subagents.sh", terminalShellQuote(subagents), "reset")
+	withHelpers := func(entries []any, action string) []any { return append(entries, helpers(action)) }
 	return map[string]any{"hooks": map[string]any{
 		// Not "compact", which happens in the middle of work. The conversation's
 		// file changes when Claude Code starts, resumes or clears it; a prompt
 		// also records it, for versions that report no start.
-		"SessionStart":       hook("startup|resume|clear", "idle", record),
+		"SessionStart":       hook("startup|resume|clear", "idle", record, reset),
 		"UserPromptSubmit":   hook("", "working", record),
-		"PreToolUse":         hook("AskUserQuestion|ExitPlanMode", "waiting question"),
+		"PreToolUse":         withHelpers(hook("AskUserQuestion|ExitPlanMode", "waiting question"), "start"),
 		"Notification":       hook("permission_prompt|elicitation_dialog|elicitation_url_dialog", "waiting permission"),
-		"PostToolUse":        hook("", "working"),
-		"PostToolUseFailure": hook("", "working"),
-		"Stop":               hook("", "idle"),
+		"PostToolUse":        withHelpers(hook("", "working"), "end"),
+		"PostToolUseFailure": withHelpers(hook("", "working"), "end"),
+		"Stop":               hook("", "idle", reset),
 		"StopFailure":        hook("", "waiting error"),
 	}}
 }

@@ -259,3 +259,25 @@ func TestNotesRoundTrip(t *testing.T) {
 		t.Fatalf("loaded = %+v, %v", loaded, err)
 	}
 }
+
+func TestUserPreferencesRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "anvil.db")
+	db, err := OpenSQLite(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	model, effort := "claude-opus-5-6", ""
+	if err := db.SaveUserPreferences(ctx, &server.UserPreferences{OwnerID: "u1", ClaudeModel: &model, ClaudeEffort: &effort, CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if db, err = OpenSQLite(path); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	loaded, err := db.LoadUserPreferences(ctx)
+	if err != nil || len(loaded) != 1 || *loaded[0].ClaudeModel != model || loaded[0].ClaudeEffort == nil || *loaded[0].ClaudeEffort != "" {
+		t.Fatalf("loaded = %+v, %v", loaded, err)
+	}
+}

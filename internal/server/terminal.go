@@ -70,6 +70,8 @@ type terminalProcess struct {
 	dialogAt    time.Time
 	dialogCarry string
 	done        chan struct{}
+	// startedAt is when the terminal (and the agent in it) started.
+	startedAt time.Time
 }
 
 // terminalWorkingWindow is how recent output must be for an agent to count as
@@ -251,16 +253,17 @@ func (s *Server) ensureTerminalProcess(session *Session, id string, shell bool, 
 	if existing := s.terminals[key]; existing != nil && !existing.hasExited() {
 		return existing, false, nil
 	}
-	command := terminalCommandWithPrompt(session, id, shell, prompt)
+	choice := s.claudeChoiceFor(session)
+	command := terminalCommandWithPrompt(session, id, shell, prompt, choice)
 	if thread != nil {
-		command = threadTerminalCommand(session, id, shell, thread)
+		command = threadTerminalCommand(session, id, shell, thread, choice)
 	}
 	size := terminalDefaultSize
 	terminal, err := pty.StartWithSize(command, &size)
 	if err != nil {
 		return nil, false, err
 	}
-	process := &terminalProcess{key: key, pty: terminal, command: command, size: size, clients: map[*terminalClient]struct{}{}, done: make(chan struct{})}
+	process := &terminalProcess{key: key, pty: terminal, command: command, size: size, clients: map[*terminalClient]struct{}{}, done: make(chan struct{}), startedAt: time.Now()}
 	if !shell {
 		kind := "agent"
 		if thread != nil {
@@ -274,10 +277,10 @@ func (s *Server) ensureTerminalProcess(session *Session, id string, shell bool, 
 }
 
 func terminalCommand(session *Session, id string, shell bool) *exec.Cmd {
-	return terminalCommandWithPrompt(session, id, shell, "")
+	return terminalCommandWithPrompt(session, id, shell, "", claudeChoice{})
 }
 
-func terminalCommandWithPrompt(session *Session, id string, shell bool, prompt string) *exec.Cmd {
+func terminalCommandWithPrompt(session *Session, id string, shell bool, prompt string, choice claudeChoice) *exec.Cmd {
 	agent := session.Agent
 	if agent == "" {
 		agent = "opencode"
@@ -286,12 +289,12 @@ func terminalCommandWithPrompt(session *Session, id string, shell bool, prompt s
 	if shell {
 		kind = "shell"
 	}
-	startCommand := terminalStartCommand(session, agent, shell)
+	startCommand := terminalStartCommand(session, agent, shell, choice)
 	if !shell && strings.TrimSpace(prompt) != "" {
 		instructionsPath := filepath.Join(session.WorkspacePath, ".git", workspace.AgentInstructionsFilename)
 		switch agent {
 		case "claude":
-			startCommand = claudeStartCommandWithPrompt(instructionsPath, prompt, claudeRemoteName(session, nil))
+			startCommand = claudeStartCommandWithPrompt(instructionsPath, prompt, claudeRemoteName(session, nil), choice.model, choice.effort)
 		case "codex":
 			startCommand = codexStartCommandWithPrompt(instructionsPath, prompt)
 		}
@@ -365,7 +368,15 @@ func terminalLaunchCommand(kind string, scriptPath string, confPath string) stri
 		`echo $$ > ` + pidFile + `; exec sh ` + script
 }
 
-func terminalStartCommand(session *Session, agent string, shell bool) string {
+// claudeChoice is the model and effort a Claude Code agent starts with.
+type claudeChoice struct{ model, effort string }
+
+func (s *Server) claudeChoiceFor(session *Session) claudeChoice {
+	model, effort := s.claudeModelFor(session)
+	return claudeChoice{model, effort}
+}
+
+func terminalStartCommand(session *Session, agent string, shell bool, choice claudeChoice) string {
 	if shell {
 		startCommand := "if command -v bash >/dev/null 2>&1; then exec bash -l; else exec sh -l; fi"
 		if agent == "opencode" {
@@ -378,7 +389,7 @@ func terminalStartCommand(session *Session, agent string, shell bool) string {
 	case "opencode":
 		return sandbox.OpenCodeStorageSetup() + " && " + openCodeStateSetup(session.WorkspacePath) + " && exec opencode"
 	case "claude":
-		return claudeStartCommand(instructionsPath, claudeRemoteName(session, nil))
+		return claudeStartCommand(instructionsPath, claudeRemoteName(session, nil), choice.model, choice.effort)
 	case "codex":
 		return codexStartCommand(instructionsPath)
 	}
@@ -396,13 +407,22 @@ func terminalStartCommand(session *Session, agent string, shell bool) string {
 // when supported. The Remote Control session is named after the Anvil
 // workspace (and session), so it is easy to find in the Claude app; versions
 // too old to take a name get an unnamed one.
-func claudeStartCommand(instructionsPath, remoteName string) string {
-	return claudeStartCommandWithPrompt(instructionsPath, "", remoteName)
+func claudeStartCommand(instructionsPath, remoteName, model, effort string) string {
+	return claudeStartCommandWithPrompt(instructionsPath, "", remoteName, model, effort)
 }
 
 // claudeStartCommandWithPrompt is claudeStartCommand that gives a new
 // conversation its first instruction (sessions started with a task).
-func claudeStartCommandWithPrompt(instructionsPath, prompt, remoteName string) string {
+// model and effort are passed at every start, as Claude Code keeps neither
+// when it continues a conversation; effort only to versions that take it.
+func claudeStartCommandWithPrompt(instructionsPath, prompt, remoteName, model, effort string) string {
+	choice := ""
+	if model != "" {
+		choice += `set -- "$@" --model ` + terminalShellQuote(model) + `; `
+	}
+	if effort != "" {
+		choice += `if printf '%s' "$anvil_claude_help" | grep -q -- --effort; then set -- "$@" --effort ` + terminalShellQuote(effort) + `; fi; `
+	}
 	first := "set --"
 	if strings.TrimSpace(prompt) != "" {
 		first = "set -- " + terminalShellQuote(prompt)
@@ -415,6 +435,7 @@ func claudeStartCommandWithPrompt(instructionsPath, prompt, remoteName string) s
 		`if printf '%s' "$anvil_claude_help" | grep -q -- --remote-control; then ` +
 		`if [ -n "$anvil_rc_name" ] && printf '%s' "$anvil_claude_help" | grep -q -- --remote-control-session-name-prefix; then set -- "$@" --remote-control "$anvil_rc_name"; else set -- "$@" --remote-control; fi; fi; ` +
 		`if printf '%s' "$anvil_claude_help" | grep -q '"auto"'; then set -- "$@" --permission-mode auto; fi; ` +
+		choice +
 		claudeStateSetup +
 		`exec claude "$@" --append-system-prompt "$(cat ` + terminalShellQuote(instructionsPath) + ` 2>/dev/null)"`
 }
