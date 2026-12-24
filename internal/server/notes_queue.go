@@ -81,12 +81,14 @@ func (s *Server) reopenNotes(notes []*Note) {
 	}
 }
 
-// messageHasNote recognizes a note in a message from notesMessage.
+// messageHasNote recognizes a note in a message from notesMessage, which
+// sendToAgent cleaned with pasteText.
 func messageHasNote(message string, note *Note) bool {
 	if note.Screenshot && strings.Contains(message, note.ID+".png") {
 		return true
 	}
-	return note.Comment != "" && strings.Contains(message, ". "+strings.ReplaceAll(note.Comment, "\n", "\n   ")+"\n")
+	comment := pasteText(strings.ReplaceAll(note.Comment, "\n", "\n   "))
+	return strings.TrimSpace(comment) != "" && strings.Contains(message, ". "+comment+"\n")
 }
 
 // agentStartedAt is when the agent's start script ran, or zero if unknown.

@@ -25,6 +25,7 @@ export default defineConfig({
       "/schedules": "http://localhost:8080",
       "/pr-reviews": "http://localhost:8080",
       "/notes": "http://localhost:8080",
+      "/brain2": "http://localhost:8080",
       "/environments": "http://localhost:8080",
       "/workspace-templates": "http://localhost:8080",
       "/settings": "http://localhost:8080",

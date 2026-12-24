@@ -136,6 +136,27 @@ func TestStopAgentReopensNotesItDidNotRead(t *testing.T) {
 
 // A restarted agent continues the conversation file, with the queue that was
 // lost at the stop still in it.
+// The agent gets a message without control characters; the note keeps them.
+func TestStopAgentRecognizesNotesWithControlCharacters(t *testing.T) {
+	for name, comment := range map[string]string{
+		"escape":          "esc\x1b[31mred",
+		"carriage return": "bad\rcr\nnext",
+		"at the end":      "end\n\x1b",
+	} {
+		t.Run(name, func(t *testing.T) {
+			q, now := newQueueTest(t), time.Now()
+			q.start(now.Add(-2 * time.Hour))
+			message := func(note *Note) string { return pasteText(notesMessage([]*Note{note}, nil, "")) }
+			read, waiting := q.give("read", comment, now), q.give("waiting", "second "+comment, now.Add(-10*time.Minute))
+			onlyControl := q.give("control", "\x1b", now.Add(-10*time.Minute))
+			q.write(userLine(now, message(read)), queueLine(now, "enqueue", message(waiting)))
+			q.stop()
+			q.want("sent", "read", onlyControl.ID)
+			q.want("open", "waiting")
+		})
+	}
+}
+
 func TestNoteGivenAgainAfterAStopStaysGiven(t *testing.T) {
 	q, now := newQueueTest(t), time.Now()
 	q.start(now.Add(-time.Hour))
