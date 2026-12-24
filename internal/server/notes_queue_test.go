@@ -134,8 +134,6 @@ func TestStopAgentReopensNotesItDidNotRead(t *testing.T) {
 	}
 }
 
-// A restarted agent continues the conversation file, with the queue that was
-// lost at the stop still in it.
 // The agent gets a message without control characters; the note keeps them.
 func TestStopAgentRecognizesNotesWithControlCharacters(t *testing.T) {
 	for name, comment := range map[string]string{
@@ -157,6 +155,8 @@ func TestStopAgentRecognizesNotesWithControlCharacters(t *testing.T) {
 	}
 }
 
+// A restarted agent continues the conversation file, with the queue that was
+// lost at the stop still in it.
 func TestNoteGivenAgainAfterAStopStaysGiven(t *testing.T) {
 	q, now := newQueueTest(t), time.Now()
 	q.start(now.Add(-time.Hour))

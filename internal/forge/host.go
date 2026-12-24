@@ -35,7 +35,8 @@ type Host interface {
 	OpenPullRequest(ctx context.Context, req CreatePullRequestRequest, reviewers []string) (PullRequest, error)
 	Checks(ctx context.Context, repo Repository, pull PullRequestInfo) (Checks, error)
 	// Comments lists the discussion of a pull request (with reviews and
-	// line comments) or an issue, oldest first.
+	// line comments) or an issue, oldest first. An error can come with the
+	// comments that could be read: then some are missing.
 	Comments(ctx context.Context, repo Repository, number int64, pullRequest bool) ([]Comment, error)
 	AddComment(ctx context.Context, repo Repository, number int64, pullRequest bool, body string) (Comment, error)
 	EditComment(ctx context.Context, repo Repository, number int64, pullRequest bool, id int64, body string) error
@@ -480,6 +481,26 @@ func (c *restClient) raw(ctx context.Context, method, path string, body any) ([]
 		return nil, &HTTPError{Operation: strings.ToLower(method) + " " + strings.SplitN(path, "?", 2)[0], Status: resp.StatusCode, Body: strings.TrimSpace(string(data))}
 	}
 	return data, nil
+}
+
+// maxCommentPages keeps a huge discussion from taking endless requests.
+const maxCommentPages = 10
+
+// commentPages reads a list page by page, until one isn't full. With an error
+// it returns what it read before.
+func commentPages[T any](size int, read func(page int, out *[]T) error) ([]T, error) {
+	var all []T
+	for page := 1; page <= maxCommentPages; page++ {
+		var items []T
+		if err := read(page, &items); err != nil {
+			return all, err
+		}
+		all = append(all, items...)
+		if len(items) < size {
+			return all, nil
+		}
+	}
+	return all, fmt.Errorf("only %d were read, there may be more", len(all))
 }
 
 // escapeSegments escapes each segment of a file path.

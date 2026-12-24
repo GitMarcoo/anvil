@@ -11,6 +11,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -145,8 +147,8 @@ func TestGitLabHost(t *testing.T) {
 		"POST " + p + "/merge_requests":           `{"iid":6,"web_url":"https://gl/group/sub/app/-/merge_requests/6"}`,
 		"POST " + p + "/merge_requests/5/notes":   `{"id":99,"body":"hi","author":{"username":"marco"}}`,
 		"PUT " + p + "/merge_requests/5/notes/99": `{}`,
-		"GET " + p + "/merge_requests/5/notes?sort=asc&order_by=created_at&per_page=100": `[{"id":1,"body":"added 1 commit","system":true},{"id":2,"body":"nil check?","author":{"username":"ana"},"position":{"new_path":"login.go"}}]`,
-		"GET " + p + "/repository/files/.anvil%2Freview.yml/raw?ref=main":                "max_rounds: 2\n",
+		"GET " + p + "/merge_requests/5/notes?sort=desc&order_by=created_at&per_page=100&page=1": `[{"id":2,"body":"nil check?","author":{"username":"ana"},"position":{"new_path":"login.go"}},{"id":1,"body":"added 1 commit","system":true}]`,
+		"GET " + p + "/repository/files/.anvil%2Freview.yml/raw?ref=main":                        "max_rounds: 2\n",
 		"POST " + p + "/hooks":                          `{"id":7}`,
 		"GET " + p + "/issues?per_page=50&state=opened": `[{"iid":1,"title":"Bug","state":"opened","web_url":"u"}]`,
 		"GET " + p + "/merge_requests?state=opened&order_by=created_at&sort=desc&per_page=50": `[{"iid":8,"state":"opened","draft":true,"source_branch":"wip","sha":"d8","source_project_id":2,"target_project_id":1}]`,
@@ -281,7 +283,7 @@ func TestForgejoHost(t *testing.T) {
 	fake := newFake(map[string]string{
 		"GET " + r + "/pulls/2":                               `{"number":2,"state":"closed","merged":true,"head":{"ref":"x","sha":"s","repo":{"full_name":"o/r"}},"base":{"ref":"main","repo":{"full_name":"o/r"}}}`,
 		"GET " + r + "/issues/2/comments":                     `[{"id":1,"body":"looks good","user":{"login":"ana"}}]`,
-		"GET " + r + "/pulls/2/reviews":                       `[{"id":2,"body":"ok","state":"APPROVED","user":{"login":"bo"}}]`,
+		"GET " + r + "/pulls/2/reviews?limit=50&page=1":       `[{"id":2,"body":"ok","state":"APPROVED","user":{"login":"bo"}}]`,
 		"POST " + r + "/hooks":                                `{"id":3}`,
 		"DELETE " + r + "/hooks/3":                            ``,
 		"GET " + r + "/pulls?state=open&sort=newest&limit=50": `[{"number":4,"state":"open","head":{"ref":"y","sha":"s4","repo":{"full_name":"o/r"}},"base":{"ref":"main","repo":{"full_name":"o/r"}}}]`,
@@ -315,6 +317,56 @@ func TestForgejoHost(t *testing.T) {
 	}
 	if _, err := NewHost("bitbucket", server.URL, "tok", nil); err == nil {
 		t.Fatal("unknown provider accepted")
+	}
+}
+
+// Every page is read, oldest first in the result; what can't be read is told.
+func TestCommentsReadsAllPages(t *testing.T) {
+	const total = 230
+	for provider, list := range map[string]string{"gitlab": "/notes", "github": "/issues/5/comments", "forgejo": "/pulls/5/reviews"} {
+		for name, test := range map[string]struct {
+			total, failPage, want int
+		}{"all": {total, 0, total}, "a page fails": {total, 2, 0}, "too many": {5000, 0, 0}} {
+			t.Run(provider+" "+name, func(t *testing.T) {
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					query := r.URL.Query()
+					if !strings.HasSuffix(r.URL.Path, list) {
+						_, _ = io.WriteString(w, "[]")
+						return
+					}
+					page, _ := strconv.Atoi(query.Get("page"))
+					size, _ := strconv.Atoi(query.Get("per_page") + query.Get("limit"))
+					if page == test.failPage {
+						http.Error(w, "slow down", http.StatusTooManyRequests)
+						return
+					}
+					items := []map[string]any{}
+					for i := (page-1)*size + 1; i <= min(page*size, test.total); i++ {
+						id := i
+						if query.Get("sort") == "desc" {
+							id = test.total + 1 - i
+						}
+						items = append(items, map[string]any{"id": id, "body": "b"})
+					}
+					_ = json.NewEncoder(w).Encode(items)
+				}))
+				defer server.Close()
+				host, err := NewHost(provider, server.URL, "tok", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				comments, err := host.Comments(t.Context(), Repository{Owner: "o", Name: "r"}, 5, true)
+				if (err != nil) != (name != "all") || len(comments) == 0 || (test.want > 0 && len(comments) != test.want) {
+					t.Fatalf("%d comments, %v", len(comments), err)
+				}
+				if !slices.IsSortedFunc(comments, func(a, b Comment) int { return int(a.ID - b.ID) }) {
+					t.Fatal("not oldest first")
+				}
+				if provider == "gitlab" && comments[len(comments)-1].ID != int64(test.total) {
+					t.Fatalf("the newest is missing: %d", comments[len(comments)-1].ID)
+				}
+			})
+		}
 	}
 }
 

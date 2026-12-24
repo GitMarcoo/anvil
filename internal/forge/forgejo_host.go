@@ -3,6 +3,7 @@ package forge
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -153,14 +154,17 @@ func (c giteaComment) comment() Comment {
 }
 
 func (h *forgejoHost) Comments(ctx context.Context, repo Repository, number int64, pullRequest bool) ([]Comment, error) {
+	// This list has no pages; the reviews do.
 	var comments []giteaComment
-	if err := h.client.API(ctx, http.MethodGet, h.repoPath(repo, fmt.Sprintf("/issues/%d/comments", number)), nil, &comments); err != nil {
-		return nil, err
-	}
+	err := h.client.API(ctx, http.MethodGet, h.repoPath(repo, fmt.Sprintf("/issues/%d/comments", number)), nil, &comments)
 	out := []Comment{}
 	if pullRequest {
-		var reviews []giteaComment
-		_ = h.client.API(ctx, http.MethodGet, h.repoPath(repo, fmt.Sprintf("/pulls/%d/reviews", number)), nil, &reviews)
+		reviews, reviewsErr := commentPages(50, func(page int, out *[]giteaComment) error {
+			return h.client.API(ctx, http.MethodGet, h.repoPath(repo, fmt.Sprintf("/pulls/%d/reviews?limit=50&page=%d", number, page)), nil, out)
+		})
+		if reviewsErr != nil {
+			err = errors.Join(err, fmt.Errorf("reviews: %w", reviewsErr))
+		}
 		for _, review := range reviews {
 			out = append(out, review.comment())
 		}
@@ -168,7 +172,7 @@ func (h *forgejoHost) Comments(ctx context.Context, repo Repository, number int6
 	for _, comment := range comments {
 		out = append(out, comment.comment())
 	}
-	return out, nil
+	return out, err
 }
 
 func (h *forgejoHost) AddComment(ctx context.Context, repo Repository, number int64, _ bool, body string) (Comment, error) {

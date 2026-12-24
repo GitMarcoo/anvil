@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -185,10 +186,11 @@ type gitlabNote struct {
 }
 
 func (h *gitlabHost) Comments(ctx context.Context, repo Repository, number int64, pullRequest bool) ([]Comment, error) {
-	var notes []gitlabNote
-	if err := h.rest.call(ctx, http.MethodGet, h.notes(repo, number, pullRequest)+"?sort=asc&order_by=created_at&per_page=100", nil, &notes); err != nil {
-		return nil, err
-	}
+	// Newest first, so a cut-off list misses the oldest.
+	notes, err := commentPages(100, func(page int, out *[]gitlabNote) error {
+		return h.rest.call(ctx, http.MethodGet, h.notes(repo, number, pullRequest)+fmt.Sprintf("?sort=desc&order_by=created_at&per_page=100&page=%d", page), nil, out)
+	})
+	slices.Reverse(notes)
 	out := []Comment{}
 	for _, note := range notes {
 		if note.System { // "added 2 commits", "changed the description", …
@@ -200,7 +202,7 @@ func (h *gitlabHost) Comments(ctx context.Context, repo Repository, number int64
 		}
 		out = append(out, comment)
 	}
-	return out, nil
+	return out, err
 }
 
 func (h *gitlabHost) AddComment(ctx context.Context, repo Repository, number int64, pullRequest bool, body string) (Comment, error) {

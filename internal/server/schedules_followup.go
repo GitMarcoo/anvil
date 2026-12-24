@@ -3,7 +3,9 @@ package server
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
+	"time"
 
 	"anvil/internal/forge"
 )
@@ -28,6 +30,9 @@ func normalizeFollowUp(mode string) (string, error) {
 	}
 	return "", fmt.Errorf("followUp must be follow-up, skip or fresh")
 }
+
+// feedbackLimit is how much of a pull request's feedback goes to the agent.
+const feedbackLimit = 12000
 
 type pullRequestState struct {
 	Open     bool
@@ -63,7 +68,21 @@ func pullRequestFeedback(ctx context.Context, host forge.Host, repo forge.Reposi
 			}
 		}
 	}
-	comments, _ := host.Comments(ctx, repo, number, true)
+	comments, err := host.Comments(ctx, repo, number, true)
+	if err != nil {
+		fmt.Fprintf(&b, "\n%s\n", commentsWarning(comments, err))
+	}
+	head := b.String()
+	if len(head) > feedbackLimit/3 {
+		head = strings.ToValidUTF8(head[:feedbackLimit/3], "") + "\n[…]\n"
+	}
+	b.Reset()
+	// By time, as the newest are kept when it gets too long.
+	sort.SliceStable(comments, func(i, j int) bool {
+		a, _ := time.Parse(time.RFC3339, comments[i].CreatedAt)
+		b, _ := time.Parse(time.RFC3339, comments[j].CreatedAt)
+		return a.Before(b)
+	})
 	for _, item := range comments {
 		if strings.TrimSpace(item.Body) == "" {
 			continue
@@ -78,11 +97,22 @@ func pullRequestFeedback(ctx context.Context, host forge.Host, repo forge.Reposi
 		}
 		fmt.Fprintf(&b, "\nComment by %s%s:\n%s\n", item.Author, where, strings.TrimSpace(item.Body))
 	}
-	state.Feedback = b.String()
-	if len(state.Feedback) > 12000 {
-		state.Feedback = state.Feedback[:12000] + "\n[…more feedback on the pull request]"
+	discussion := b.String()
+	if cut := len(head) + len(discussion) - feedbackLimit; cut > 0 {
+		discussion = "\n[…older feedback on the pull request]\n" + strings.ToValidUTF8(discussion[cut:], "")
 	}
+	state.Feedback = head + discussion
 	return state, nil
+}
+
+// commentsWarning says that comments are missing, given what Host.Comments
+// returned with an error.
+func commentsWarning(comments []forge.Comment, err error) string {
+	what := "The comments could not be read"
+	if len(comments) > 0 {
+		what = "Some comments could not be read"
+	}
+	return what + ": " + oneLine(err.Error(), 300)
 }
 
 func followUpPrompt(original string, state pullRequestState, branch string) string {

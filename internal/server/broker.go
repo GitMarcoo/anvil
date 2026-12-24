@@ -656,7 +656,7 @@ func (s *Server) newBrokerMCPServer(sessionID, userID string) *mcp.Server {
 				return fail(err)
 			}
 			comments, err := repo.host.Comments(ctx, repo.repo, in.Number, true)
-			if err != nil {
+			if err != nil && len(comments) == 0 {
 				return fail(err)
 			}
 			discussion, reviews := []forge.Comment{}, []forge.Comment{}
@@ -667,7 +667,11 @@ func (s *Server) newBrokerMCPServer(sessionID, userID string) *mcp.Server {
 					discussion = append(discussion, comment)
 				}
 			}
-			return ok(map[string]any{"comments": trimComments(discussion), "reviews": trimComments(reviews)})
+			result := map[string]any{"comments": trimComments(discussion), "reviews": trimComments(reviews)}
+			if err != nil {
+				result["warning"] = commentsWarning(comments, err)
+			}
+			return ok(result)
 		})
 	commentTool := func(name, description string, pullRequest bool) {
 		mcp.AddTool(server, &mcp.Tool{Name: name, Description: description, Annotations: mutating(description, false)},
@@ -712,8 +716,12 @@ func (s *Server) newBrokerMCPServer(sessionID, userID string) *mcp.Server {
 			if err != nil {
 				return fail(err)
 			}
-			comments, _ := repo.host.Comments(ctx, repo.repo, in.Number, false)
-			return ok(map[string]any{"number": issue.Number, "title": issue.Title, "state": issue.State, "body": issue.Body, "url": issue.URL, "comments": trimComments(comments)})
+			comments, err := repo.host.Comments(ctx, repo.repo, in.Number, false)
+			result := map[string]any{"number": issue.Number, "title": issue.Title, "state": issue.State, "body": issue.Body, "url": issue.URL, "comments": trimComments(comments)}
+			if err != nil {
+				result["warning"] = commentsWarning(comments, err)
+			}
+			return ok(result)
 		})
 	mcp.AddTool(server, &mcp.Tool{Name: "merge_merge_request", Description: "Merge a merge request. Only works when merging is allowed for this connection.", Annotations: mutating("Merge merge request", true)},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in mergeInput) (*mcp.CallToolResult, any, error) {

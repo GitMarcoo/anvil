@@ -11,7 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"anvil/internal/config"
+	"anvil/internal/forge"
+	"anvil/internal/secretbox"
 )
 
 func TestScheduleFollowsUpOnOpenPullRequest(t *testing.T) {
@@ -78,6 +82,91 @@ func TestScheduleFollowsUpOnOpenPullRequest(t *testing.T) {
 	}
 	if cfg := <-runs; cfg.ContinueBranch != "" || cfg.Task != "Update dependencies" {
 		t.Fatalf("closed pull request should start fresh: %+v", cfg)
+	}
+}
+
+// commentsHost is a Forgejo whose pull request and issue 7 have these comments,
+// or none that can be read.
+func commentsHost(t *testing.T, comments *string) *httptest.Server {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/issues/7/comments") && *comments == "":
+			http.Error(w, "slow down", http.StatusTooManyRequests)
+		case strings.HasSuffix(r.URL.Path, "/issues/7/comments"):
+			fmt.Fprint(w, *comments)
+		case strings.HasSuffix(r.URL.Path, "/reviews"):
+			fmt.Fprint(w, `[]`)
+		case strings.HasSuffix(r.URL.Path, "/status"):
+			fmt.Fprint(w, `{}`)
+		default:
+			fmt.Fprint(w, `{"number":7,"title":"Login","state":"open","head":{"sha":"abc"}}`)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func TestFollowUpTellsWhenCommentsAreMissing(t *testing.T) {
+	comments := ""
+	server := commentsHost(t, &comments)
+	host, err := forge.NewHost("forgejo", server.URL, "tok", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt := func() string {
+		state, err := pullRequestFeedback(t.Context(), host, forge.Repository{Owner: "me", Name: "app"}, server.URL+"/me/app.git", server.URL+"/me/app/pulls/7")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(state.Feedback) > feedbackLimit+100 {
+			t.Fatalf("feedback is %d long", len(state.Feedback))
+		}
+		return followUpPrompt("Work", state, "b")
+	}
+	if got := prompt(); !strings.Contains(got, "comments could not be read") || !strings.Contains(got, "429") || strings.Contains(got, "No review comments") {
+		t.Fatalf("a failed read is hidden:\n%s", got)
+	}
+	comments = `[]`
+	if got := prompt(); !strings.Contains(got, "No review comments") {
+		t.Fatalf("no comments:\n%s", got)
+	}
+	// Too long: the newest stay.
+	comments = fmt.Sprintf(`[{"body":"newest","created_at":"2026-12-02T10:00:00Z"},{"body":"oldest %s","created_at":"2026-12-01T10:00:00Z"}]`, strings.Repeat("é", feedbackLimit))
+	if got := prompt(); !strings.Contains(got, "newest") || strings.Contains(got, "oldest") || !strings.Contains(got, "older feedback") {
+		t.Fatal("the newest comment was cut off")
+	}
+}
+
+func TestGetIssueTellsWhenCommentsAreMissing(t *testing.T) {
+	comments := ""
+	server := commentsHost(t, &comments)
+	box, _ := secretbox.New(make([]byte, 32))
+	sealed, _ := box.Seal("secret", "c1")
+	srv := New(nil, slog.New(slog.DiscardHandler))
+	srv.SetConnectionStore(listOnlyConnectionStore{connections: []*Connection{{ID: "c1", OwnerID: "u1", Kind: ConnectionGit, Provider: "forgejo", BaseURL: server.URL, SecretSealed: sealed}}}, box, "")
+	srv.sessions["w1"] = &Session{ID: "w1", OwnerID: "u1", RepositoryURL: server.URL + "/me/app.git"}
+	serverSide, clientSide := mcp.NewInMemoryTransports()
+	if _, err := srv.newBrokerMCPServer("w1", "u1").Connect(t.Context(), serverSide, nil); err != nil {
+		t.Fatal(err)
+	}
+	client, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(t.Context(), clientSide, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	getIssue := func() string {
+		result, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: "get_issue", Arguments: map[string]any{"number": 7}})
+		if err != nil || result.IsError {
+			t.Fatalf("get_issue: %v %+v", err, result)
+		}
+		return result.Content[0].(*mcp.TextContent).Text
+	}
+	if got := getIssue(); !strings.Contains(got, `"warning": "The comments could not be read`) || !strings.Contains(got, "Login") {
+		t.Fatalf("issue = %s", got)
+	}
+	comments = `[{"body":"hello"}]`
+	if got := getIssue(); strings.Contains(got, "warning") || !strings.Contains(got, "hello") {
+		t.Fatalf("issue = %s", got)
 	}
 }
 

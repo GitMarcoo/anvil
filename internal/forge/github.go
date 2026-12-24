@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -130,18 +132,25 @@ func (h *githubHost) Checks(ctx context.Context, repo Repository, pull PullReque
 }
 
 func (h *githubHost) Comments(ctx context.Context, repo Repository, number int64, pullRequest bool) ([]Comment, error) {
-	var comments []giteaComment
-	if err := h.rest.call(ctx, http.MethodGet, h.repoPath(repo, fmt.Sprintf("/issues/%d/comments?per_page=100", number)), nil, &comments); err != nil {
-		return nil, err
+	list := func(what, path string) ([]giteaComment, error) {
+		items, err := commentPages(100, func(page int, out *[]giteaComment) error {
+			return h.rest.call(ctx, http.MethodGet, h.repoPath(repo, fmt.Sprintf("%sper_page=100&page=%d", path, page)), nil, out)
+		})
+		if err != nil {
+			err = fmt.Errorf("%s: %w", what, err)
+		}
+		return items, err
 	}
+	comments, err := list("comments", fmt.Sprintf("/issues/%d/comments?", number))
 	out := []Comment{}
 	for _, comment := range comments {
 		out = append(out, comment.comment())
 	}
 	if pullRequest {
-		var reviews, lines []giteaComment
-		_ = h.rest.call(ctx, http.MethodGet, h.repoPath(repo, fmt.Sprintf("/pulls/%d/reviews?per_page=100", number)), nil, &reviews)
-		_ = h.rest.call(ctx, http.MethodGet, h.repoPath(repo, fmt.Sprintf("/pulls/%d/comments?per_page=100", number)), nil, &lines)
+		reviews, reviewsErr := list("reviews", fmt.Sprintf("/pulls/%d/reviews?", number))
+		lines, linesErr := list("line comments", fmt.Sprintf("/pulls/%d/comments?sort=created&direction=desc&", number))
+		slices.Reverse(lines)
+		err = errors.Join(err, reviewsErr, linesErr)
 		for _, review := range reviews {
 			if strings.TrimSpace(review.Body) != "" || review.State != "COMMENTED" {
 				out = append(out, review.comment())
@@ -152,7 +161,7 @@ func (h *githubHost) Comments(ctx context.Context, repo Repository, number int64
 		}
 		sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt < out[j].CreatedAt })
 	}
-	return out, nil
+	return out, err
 }
 
 func (h *githubHost) AddComment(ctx context.Context, repo Repository, number int64, _ bool, body string) (Comment, error) {
