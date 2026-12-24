@@ -270,7 +270,7 @@ func TestMCPTokenIsEnforcedWhenConfigured(t *testing.T) {
 
 func TestCookieDoesNotHijackAnvilRoutes(t *testing.T) {
 	handler := New(nil, slog.Default()).Handler()
-	for _, path := range []string{"/schedules", "/settings"} {
+	for _, path := range []string{"/schedules", "/settings", "/pr-reviews", "/notes", "/brain2", "/webhooks/git/x", "/environments/none"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.AddCookie(&http.Cookie{Name: "anvil_opencode_session", Value: "some-session"})
 		rec := httptest.NewRecorder()

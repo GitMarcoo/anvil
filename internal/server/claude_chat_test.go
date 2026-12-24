@@ -237,8 +237,10 @@ func TestAgentInputKeys(t *testing.T) {
 	if w := send(`{"key":"C-c; rm -rf /"}`); w.Code != http.StatusBadRequest {
 		t.Fatalf("unknown key: %d", w.Code)
 	}
-	if w := send(`{"text":"  "}`); w.Code != http.StatusBadRequest {
-		t.Fatalf("empty message: %d", w.Code)
+	for _, empty := range []string{`{"text":"  "}`, `{"text":"\u001b"}`} {
+		if w := send(empty); w.Code != http.StatusBadRequest {
+			t.Fatalf("empty message %s: %d", empty, w.Code)
+		}
 	}
 	output = "ANVIL-NO-AGENT\n"
 	if w := send(`{"text":"hello"}`); w.Code != http.StatusConflict {
@@ -280,6 +282,20 @@ func TestTranscriptHookRecordsThePath(t *testing.T) {
 	}
 }
 
+// Nothing in a message can end the paste, also not once parts are removed.
+func TestPasteTextHasNoControlCharacters(t *testing.T) {
+	for text, want := range map[string]string{
+		"a\x1b[201\x1b[201~~b":      "a[201[201~~b",
+		"a\u009b201~b\x03\x7f\x00c": "a201~bc",
+		"one\r\ntwo\rthree\tx\n\n":  "one\ntwo\nthree\tx",
+		"héllo ✓ 你好":                "héllo ✓ 你好",
+	} {
+		if got := pasteText(text); got != want {
+			t.Errorf("%q became %q, want %q", text, got, want)
+		}
+	}
+}
+
 func TestAgentInputTypesIntoTheAgentsTerminal(t *testing.T) {
 	s, _ := chatTestServer(t)
 	s.codexCommand = func(context.Context, ...string) ([]byte, error) {
@@ -295,7 +311,7 @@ func TestAgentInputTypesIntoTheAgentsTerminal(t *testing.T) {
 	s.terminals = map[string]*terminalProcess{terminalKey("work", false): process}
 	chatPasteDelay = 0
 	t.Cleanup(func() { chatPasteDelay = 300 * time.Millisecond })
-	for _, body := range []string{`{"text":"Fix it\nnow\u001b[201~\n"}`, `{"key":"2"}`, `{"key":"escape"}`, `{"key":"enter"}`} {
+	for _, body := range []string{`{"text":"Fix it\nnow\u001b[201\u001b[201~~\n"}`, `{"key":"2"}`, `{"key":"escape"}`, `{"key":"enter"}`} {
 		w := httptest.NewRecorder()
 		s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/sessions/work/agent/input", strings.NewReader(body)))
 		if w.Code != http.StatusOK {
@@ -304,7 +320,7 @@ func TestAgentInputTypesIntoTheAgentsTerminal(t *testing.T) {
 	}
 	writer.Close()
 	typed, _ := io.ReadAll(reader)
-	if want := "\x1b[200~Fix it\nnow\x1b[201~\r" + "2" + "\x1b" + "\r"; string(typed) != want {
+	if want := "\x1b[200~Fix it\nnow[201[201~~\x1b[201~\r" + "2" + "\x1b" + "\r"; string(typed) != want {
 		t.Fatalf("typed %q, want %q", typed, want)
 	}
 }

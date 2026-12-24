@@ -691,6 +691,11 @@ func (s *Server) agentInputHandler(w http.ResponseWriter, r *http.Request) {
 // sendToAgent types a message, or presses a key when key is set, in an
 // agent's terminal. On an error it returns the HTTP status for it.
 func (s *Server) sendToAgent(ctx context.Context, target *chatTarget, text, key string) (int, error) {
+	if key == "" {
+		if text = pasteText(text); strings.TrimSpace(text) == "" {
+			return http.StatusBadRequest, errors.New("nothing to send")
+		}
+	}
 	// One at a time: two messages typed together would become one prompt.
 	unlock, err := s.agentLocks.lock(ctx, "type:"+target.session.ID+":"+target.kind)
 	if err != nil {
@@ -719,7 +724,7 @@ func (s *Server) sendToAgent(ctx context.Context, target *chatTarget, text, key 
 	default:
 		// A bracketed paste keeps line breaks in the message instead of sending
 		// each line on its own; Enter then sends it.
-		encoded := base64.StdEncoding.EncodeToString([]byte(strings.TrimRight(text, "\n")))
+		encoded := base64.StdEncoding.EncodeToString([]byte(text))
 		// A buffer per agent, as agents of one sandbox share the tmux server.
 		buffer := terminalShellQuote("anvil-chat-" + target.kind)
 		script = "printf '%s' " + terminalShellQuote(encoded) + " | base64 -d | " + tmux + "load-buffer -b " + buffer + " - && " +
@@ -749,7 +754,20 @@ var chatKeyBytes = map[string]string{"escape": "\x1b", "enter": "\r", "shift-tab
 // the agent takes the paste as text before the Enter that sends it.
 var chatPasteDelay = 300 * time.Millisecond
 
-// typeIntoTerminal sends a key, or a message as a bracketed paste and then
+// pasteText is a message without control characters other than line breaks and
+// tabs. Messages can hold text from a web page (notes), and an escape sequence
+// in one could end the paste early and press keys in the agent's terminal.
+func pasteText(text string) string {
+	text = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(text)
+	return strings.TrimRight(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			return -1
+		}
+		return r
+	}, text), "\n")
+}
+
+// typeIntoTerminal sends a key, or a message from pasteText as a bracketed paste and then
 // Enter, through the terminal the agent runs in.
 func typeIntoTerminal(process *terminalProcess, text, key string) error {
 	if key != "" {
@@ -760,8 +778,6 @@ func typeIntoTerminal(process *terminalProcess, text, key string) error {
 		_, err := io.WriteString(process.pty, data)
 		return err
 	}
-	// The message must not end the paste early.
-	text = strings.ReplaceAll(strings.TrimRight(text, "\n"), "\x1b[201~", "")
 	if _, err := io.WriteString(process.pty, "\x1b[200~"+text+"\x1b[201~"); err != nil {
 		return err
 	}
