@@ -242,6 +242,9 @@ func TestAccountsAccessTokensAndCrossSiteRequests(t *testing.T) {
 	admin.expect(http.StatusForbidden, http.MethodPost, "/me/tokens", map[string]any{"name": "script", "password": "nope nope nope"})
 	created := admin.expect(http.StatusCreated, http.MethodPost, "/me/tokens", map[string]any{"name": "script", "expiresInDays": 30, "password": "correct horse battery"})
 	token := created["token"].(string)
+	if warning, _ := created["warning"].(string); !strings.Contains(warning, "full access") {
+		t.Fatalf("a token without scopes should say it has full access: %v", created)
+	}
 	if !strings.HasPrefix(token, "anv_") {
 		t.Fatalf("unexpected token %q", token)
 	}

@@ -135,3 +135,25 @@ func TestLoadRunConfigAgent(t *testing.T) {
 		t.Fatalf("unknown agent error = %v", err)
 	}
 }
+
+// The server's token only goes to the server's own git host.
+func TestLoadRunConfigKeepsTheTokenAtItsHost(t *testing.T) {
+	t.Setenv("ANVIL_FORGEJO_URL", "https://forgejo.example.com/git/")
+	t.Setenv("ANVIL_FORGEJO_TOKEN", "env-token")
+	load := func(address, token string) (RunConfig, error) {
+		return LoadRunConfig(RunFlags{RepositoryURL: "https://forgejo.example.com/o/r.git", Task: "x", CreatePR: true, ForgejoURL: address, ForgejoToken: token})
+	}
+	for _, address := range []string{"", "https://forgejo.example.com/git", "HTTPS://Forgejo.Example.com/git/"} {
+		if cfg, err := load(address, ""); err != nil || cfg.ForgejoToken != "env-token" {
+			t.Errorf("%q: %q, %v", address, cfg.ForgejoToken, err)
+		}
+	}
+	for _, address := range []string{"https://evil.example.com", "http://forgejo.example.com/git", "https://forgejo.example.com:8443/git", "https://forgejo.example.com/git@evil.example.com", "https://forgejo.example.com/other"} {
+		if cfg, err := load(address, ""); err == nil {
+			t.Errorf("%q was given token %q", address, cfg.ForgejoToken)
+		}
+	}
+	if cfg, err := load("https://other.example.com", "own"); err != nil || cfg.ForgejoToken != "own" {
+		t.Errorf("own token: %q, %v", cfg.ForgejoToken, err)
+	}
+}

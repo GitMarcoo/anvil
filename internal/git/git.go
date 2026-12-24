@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"os/exec"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -130,6 +131,31 @@ func (c *Client) Checkout(ctx context.Context, repositoryPath, branch string) er
 	}
 	return run(ctx, repositoryPath, "checkout", branch)
 }
+
+// CheckoutRef makes branch from commit, which must be part of the remote's ref,
+// and checks it out. It is for commits no branch of the remote has, such as
+// those of a fork's pull request.
+func (c *Client) CheckoutRef(ctx context.Context, repositoryPath, ref, commit, branch string) error {
+	if !strings.HasPrefix(ref, "refs/") {
+		return fmt.Errorf("invalid ref %q", ref)
+	}
+	if !fullCommit.MatchString(commit) {
+		return fmt.Errorf("invalid commit %q", commit)
+	}
+	if err := validateBranchName(ctx, repositoryPath, branch); err != nil {
+		return err
+	}
+	const fetched = "refs/anvil/fetched"
+	if err := run(ctx, repositoryPath, "fetch", "--no-tags", "origin", "+"+ref+":"+fetched); err != nil {
+		return err
+	}
+	if err := run(ctx, repositoryPath, "merge-base", "--is-ancestor", commit, fetched); err != nil {
+		return fmt.Errorf("commit %s is no longer in %s: %w", commit, ref, err)
+	}
+	return run(ctx, repositoryPath, "checkout", "--no-track", "-b", branch, commit)
+}
+
+var fullCommit = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 
 func (c *Client) CreateBranch(ctx context.Context, repositoryPath, branch string) error {
 	if err := validateBranchName(ctx, repositoryPath, branch); err != nil {
@@ -363,8 +389,17 @@ func (c *Client) Commit(ctx context.Context, repositoryPath string, options Comm
 	return strings.TrimSpace(sha), nil
 }
 
+type allowedPushKey struct{}
+
+// WithAllowedPush lets PushBranch under ctx push branch although it is not
+// an agent/ branch (a review loop fixing its pull request). It never forces.
+func WithAllowedPush(ctx context.Context, branch string) context.Context {
+	return context.WithValue(ctx, allowedPushKey{}, branch)
+}
+
 func (c *Client) PushBranch(ctx context.Context, repositoryPath string, branch string) error {
-	if !strings.HasPrefix(branch, "agent/") {
+	allowed, _ := ctx.Value(allowedPushKey{}).(string)
+	if !strings.HasPrefix(branch, "agent/") && (allowed == "" || allowed != branch) {
 		return fmt.Errorf("refusing to push non-agent branch %q", branch)
 	}
 	current, err := output(ctx, repositoryPath, "branch", "--show-current")

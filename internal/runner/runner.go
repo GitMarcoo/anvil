@@ -51,10 +51,28 @@ func buildCommand(t task.Task) []string {
 	return buildOpenCodeCommand(t)
 }
 
+// claudeTranscriptScript runs Claude Code with the arguments after it, then
+// copies the conversation it wrote to .git/anvil-transcript.jsonl, so the run
+// can still be read once the sandbox is gone. A fresh task sandbox has only
+// this run's transcript. When Anvil put the Brain2 collector there, it also
+// leaves the conversation's scrubbed envelope in .git/anvil-brain2.json for
+// the server to send.
+const claudeTranscriptScript = `e=$1; shift; ` +
+	`if [ -n "$e" ] && claude --help 2>/dev/null | grep -q -- --effort; then set -- "$@" --effort "$e"; fi; ` +
+	`claude "$@"; status=$?; ` +
+	`f=$(ls -t "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/*.jsonl 2>/dev/null | head -n 1); ` +
+	`[ -n "$f" ] && cp "$f" .git/anvil-transcript.jsonl 2>/dev/null; ` +
+	`c=.git/anvil-terminal/brain2-collect.py; o=.git/anvil-brain2.json; ` +
+	`if [ -f "$c" ] && [ -f .git/anvil-transcript.jsonl ]; then ` +
+	`python3 "$c" --source anvil --print .git/anvil-transcript.jsonl >"$o.tmp" 2>/dev/null && mv -f "$o.tmp" "$o" || rm -f "$o.tmp"; fi; ` +
+	`exit $status`
+
 // buildClaudeCommand runs Claude Code headless. The sandbox is the boundary,
 // so it doesn't stop to ask for permission.
 func buildClaudeCommand(t task.Task) []string {
-	command := []string{"claude", "-p", "--permission-mode", "bypassPermissions"}
+	// The first argument is the effort, which the script passes on only to
+	// Claude Code versions that take --effort.
+	command := []string{"sh", "-c", claudeTranscriptScript, "claude", t.Effort, "-p", "--permission-mode", "bypassPermissions"}
 	if t.Model != "" {
 		command = append(command, "--model", t.Model)
 	}

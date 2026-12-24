@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -28,6 +29,9 @@ const (
 	// chatReadLimit is how much of the transcript one request reads; the
 	// dashboard asks again for the rest.
 	chatReadLimit = 2 << 20
+	// chatTailLimit is how much of the end of a conversation the chat shows
+	// first; earlier parts are read when asked for.
+	chatTailLimit = 384 << 10
 	// chatTextLimit and chatDetailLimit keep large tool output out of the page.
 	chatTextLimit   = 20000
 	chatDetailLimit = 4000
@@ -50,6 +54,45 @@ type chatItem struct {
 	ToolUseID string `json:"toolUseId,omitempty"`
 	IsError   bool   `json:"isError,omitempty"`
 	Time      string `json:"time,omitempty"`
+	// Questions are what an AskUserQuestion call asks, so the chat can offer
+	// the choices without reading them off the screen.
+	Questions []chatQuestion `json:"questions,omitempty"`
+}
+
+type chatQuestion struct {
+	Question    string               `json:"question"`
+	Header      string               `json:"header,omitempty"`
+	MultiSelect bool                 `json:"multiSelect,omitempty"`
+	Options     []chatQuestionOption `json:"options"`
+}
+
+type chatQuestionOption struct {
+	Label       string `json:"label"`
+	Description string `json:"description,omitempty"`
+}
+
+// askedQuestions reads the questions of an AskUserQuestion call. Claude Code
+// numbers the options from 1 in this order.
+func askedQuestions(raw json.RawMessage) []chatQuestion {
+	var input struct {
+		Questions []chatQuestion `json:"questions"`
+	}
+	if json.Unmarshal(raw, &input) != nil {
+		return nil
+	}
+	var questions []chatQuestion
+	for _, question := range input.Questions {
+		if strings.TrimSpace(question.Question) == "" || len(question.Options) == 0 || len(question.Options) > 8 {
+			continue
+		}
+		question.Question = truncateChat(question.Question, chatTextLimit)
+		for i := range question.Options {
+			question.Options[i].Label = truncateChat(question.Options[i].Label, 200)
+			question.Options[i].Description = truncateChat(question.Options[i].Description, 500)
+		}
+		questions = append(questions, question)
+	}
+	return questions
 }
 
 type chatOption struct {
@@ -66,6 +109,9 @@ type chatResponse struct {
 	Reset bool       `json:"reset,omitempty"`
 	More  bool       `json:"more,omitempty"`
 	Items []chatItem `json:"items"`
+	// Start is where in the file the items begin: with reset, the earliest
+	// one the chat has. Earlier items are read with before=Start.
+	Start int64 `json:"start"`
 	// State is working, waiting or idle when the agent reports it.
 	State      string `json:"state,omitempty"`
 	WaitingFor string `json:"waitingFor,omitempty"`
@@ -84,7 +130,11 @@ type chatTarget struct {
 
 // chatTargetFor finds the Claude Code agent a chat request is for.
 func (s *Server) chatTargetFor(r *http.Request, threadID string) (*chatTarget, int, string) {
-	session := s.sessionSnapshot(r.PathValue("id"))
+	return s.chatTargetIn(r.PathValue("id"), threadID)
+}
+
+func (s *Server) chatTargetIn(sessionID, threadID string) (*chatTarget, int, string) {
+	session := s.sessionSnapshot(sessionID)
 	if session == nil || session.Status == "deleted" {
 		return nil, http.StatusNotFound, "session not found"
 	}
@@ -117,6 +167,8 @@ func (s *Server) chatTargetFor(r *http.Request, threadID string) (*chatTarget, i
 }
 
 // agentChatHandler is GET /sessions/{id}/agent/chat?thread=&file=&offset=.
+// A first read, or one of another conversation, starts near the end. With
+// before=<start>, it reads the part of file just before start instead.
 func (s *Server) agentChatHandler(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	target, status, message := s.chatTargetFor(r, query.Get("thread"))
@@ -129,59 +181,145 @@ func (s *Server) agentChatHandler(w http.ResponseWriter, r *http.Request) {
 		file = ""
 	}
 	offset, _ := strconv.ParseInt(query.Get("offset"), 10, 64)
+	before, _ := strconv.ParseInt(query.Get("before"), 10, 64)
 	if offset < 0 || file == "" {
 		offset = 0
+	}
+	if before < 0 || file == "" {
+		before = 0
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	recorded := readTranscriptRecord(transcriptRecordPath(target.session.WorkspacePath, target.kind))
-	output, err := s.codexRunner()(ctx, "exec", sandboxNameFor(target.session), "--", "sh", "-lc", transcriptReadScript(recorded, target.dir, file, offset))
+	output, err := s.codexRunner()(ctx, "exec", sandboxNameFor(target.session), "--", "sh", "-lc", transcriptReadScript(recorded, target.dir, file, offset, chatTailLimit, before))
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "could not read the conversation: "+err.Error())
 		return
 	}
-	response := chatResponse{Items: []chatItem{}}
-	if header, body, ok := bytes.Cut(output, []byte("\n")); ok && bytes.HasPrefix(header, []byte("ANVIL-TRANSCRIPT ")) {
-		fields := strings.SplitN(string(header), " ", 4)
-		if len(fields) == 4 {
-			size, _ := strconv.ParseInt(fields[1], 10, 64)
-			start, _ := strconv.ParseInt(fields[2], 10, 64)
-			response.File = fields[3]
-			response.Reset = response.File != file || start != offset
-			consumed := bytes.LastIndexByte(body, '\n') + 1
-			response.Offset = start + int64(consumed)
-			response.More = response.Offset < size
-			response.Items = parseClaudeTranscript(body[:consumed], target.dir)
-		}
-	} else {
-		response.Reset = file != ""
+	response := transcriptReadResponse(output, file, offset, before, target.dir)
+	if before > 0 {
+		// Only the earlier items; the chat keeps reading on as before.
+		writeJSON(w, http.StatusOK, response)
+		return
 	}
-	if report, ok := readAgentReport(agentStatePath(target.session.WorkspacePath, target.kind)); ok {
+	report, reported := readAgentReport(agentStatePath(target.session.WorkspacePath, target.kind))
+	if process := s.chatProcess(target); process != nil {
+		process.mu.Lock()
+		if process.startupDialog(report, reported) {
+			report, reported = agentReport{state: "waiting", reason: "startup"}, true
+		}
+		process.mu.Unlock()
+	}
+	if process := s.chatProcess(target); (process != nil && process.hasExited()) || (process == nil && !reported && agentStartedAt(target.session.WorkspacePath, target.kind).IsZero()) {
+		// What it reported last says nothing about an agent that is gone.
+		response.State, reported = "not-started", false
+	}
+	if reported {
 		response.State, response.WaitingFor = report.state, report.reason
 		if report.state == "waiting" {
-			screen, err := s.codexRunner()(ctx, "exec", sandboxNameFor(target.session), "--", "sh", "-c", "tmux -L anvil capture-pane -p -J -t "+terminalShellQuote(target.kind)+" 2>/dev/null; true")
-			if err == nil {
-				response.Screen, response.Options = promptFromScreen(string(screen))
+			screen, err := s.codexRunner()(ctx, "exec", sandboxNameFor(target.session), "--", "sh", "-c", "tmux -L anvil capture-pane -p -J -t "+tmuxPane(target.kind)+" 2>/dev/null; true")
+			text := string(screen)
+			if err != nil || strings.TrimSpace(stripSBXTerminalNoise(text)) == "" {
+				// No tmux in the sandbox: read the end of the agent's output instead.
+				text = ""
+				if process := s.chatProcess(target); process != nil {
+					text = process.recentScreen()
+				}
 			}
+			response.Screen, response.Options = promptFromScreen(text)
 		}
 	}
 	writeJSON(w, http.StatusOK, response)
 }
 
-// transcriptReadScript prints "ANVIL-TRANSCRIPT <size> <start> <path>" and the
-// transcript from start on. The transcript is the one Claude Code's hooks
-// recorded, or else the newest one for the directory it runs in. Reading on
-// from offset only happens in the same file and while it has not shrunk.
-func transcriptReadScript(recorded, dir, file string, offset int64) string {
+// transcriptReadResponse turns what transcriptReadScript printed into the
+// chat's answer for a read asked from file at offset, or before before.
+func transcriptReadResponse(output []byte, file string, offset, before int64, dir string) chatResponse {
+	response := chatResponse{Items: []chatItem{}}
+	header, body, ok := bytes.Cut(output, []byte("\n"))
+	fields := strings.SplitN(string(header), " ", 5)
+	if !ok || !bytes.HasPrefix(header, []byte("ANVIL-TRANSCRIPT ")) || len(fields) != 5 {
+		response.Reset = file != "" && before == 0
+		return response
+	}
+	size, _ := strconv.ParseInt(fields[1], 10, 64)
+	start, _ := strconv.ParseInt(fields[2], 10, 64)
+	end, _ := strconv.ParseInt(fields[3], 10, 64)
+	response.File = fields[4]
+	earlier := before > 0 && response.File == file && end == before
+	if before > 0 && !earlier {
+		// The conversation changed; the next ordinary read says so.
+		response.File = file
+		return response
+	}
+	// A read that does not go on from where the last one ended can start in
+	// the middle of a line, which is left out.
+	if start > 0 && (earlier || response.File != file || start != offset) {
+		if cut := bytes.IndexByte(body, '\n'); cut >= 0 {
+			body, start = body[cut+1:], start+int64(cut)+1
+		} else if earlier {
+			body = nil // inside one long line; the next read goes on before it
+		} else {
+			body, start = nil, start+int64(len(body))
+		}
+	}
+	response.Start = start
+	if dir == "" {
+		dir = transcriptCwd(body)
+	}
+	if earlier {
+		response.Offset = offset
+		response.Items = parseClaudeTranscript(body, dir)
+		return response
+	}
+	response.Reset = response.File != file || start != offset
+	consumed := wholeLines(body)
+	response.Offset = start + int64(consumed)
+	response.More = response.Offset < size
+	response.Items = parseClaudeTranscript(body[:consumed], dir)
+	return response
+}
+
+// transcriptCwd is the directory Claude Code ran in, from the first
+// transcript line that names it.
+func transcriptCwd(data []byte) string {
+	for _, raw := range bytes.Split(data, []byte("\n")) {
+		var line struct {
+			Cwd string `json:"cwd"`
+		}
+		if json.Unmarshal(raw, &line) == nil && line.Cwd != "" {
+			return line.Cwd
+		}
+	}
+	return ""
+}
+
+// transcriptReadScript prints "ANVIL-TRANSCRIPT <size> <start> <end> <path>"
+// and the transcript from start to end. The transcript is the one Claude
+// Code's hooks recorded, or else the newest one for the directory it runs in
+// (any directory when dir is empty). In the same file, while it has not
+// shrunk, it reads on from offset, or with before the part before that; else
+// it starts at the last tail bytes (from the start when tail is 0).
+func transcriptReadScript(recorded, dir, file string, offset, tail, before int64) string {
+	projects := `"$d"/*.jsonl`
+	if dir == "" {
+		projects = `"${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/*.jsonl`
+	}
+	number := func(n int64) string { return strconv.FormatInt(n, 10) }
+	limit := strconv.Itoa(chatReadLimit)
 	return `f=` + terminalShellQuote(recorded) + `; ` +
 		`if [ -z "$f" ] || [ ! -f "$f" ]; then ` +
 		`d="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$(printf '%s' ` + terminalShellQuote(dir) + ` | sed 's/[^A-Za-z0-9]/-/g')"; ` +
-		`f=$(ls -t "$d"/*.jsonl 2>/dev/null | head -n 1); fi; ` +
+		`f=$(ls -t ` + projects + ` 2>/dev/null | head -n 1); fi; ` +
 		`[ -n "$f" ] && [ -f "$f" ] || exit 0; ` +
-		`size=$(wc -c <"$f" | tr -d ' '); off=0; ` +
-		`if [ "$f" = ` + terminalShellQuote(file) + ` ] && [ ` + strconv.FormatInt(offset, 10) + ` -le "$size" ]; then off=` + strconv.FormatInt(offset, 10) + `; fi; ` +
-		`printf 'ANVIL-TRANSCRIPT %s %s %s\n' "$size" "$off" "$f"; ` +
-		`tail -c +$((off + 1)) "$f" | head -c ` + strconv.Itoa(chatReadLimit)
+		`size=$(wc -c <"$f" | tr -d ' '); off=-1; end=$size; ` +
+		`if [ "$f" = ` + terminalShellQuote(file) + ` ]; then ` +
+		`if [ ` + number(before) + ` -gt 0 ] && [ ` + number(before) + ` -le "$size" ]; then end=` + number(before) + `; off=$((end > ` + limit + ` ? end - ` + limit + ` : 0)); ` +
+		`elif [ ` + number(before) + ` -eq 0 ] && [ ` + number(offset) + ` -le "$size" ]; then off=` + number(offset) + `; fi; fi; ` +
+		`if [ "$off" -lt 0 ]; then off=0; if [ ` + number(tail) + ` -gt 0 ] && [ "$size" -gt ` + number(tail) + ` ]; then off=$((size - ` + number(tail) + `)); fi; fi; ` +
+		`n=$((end - off)); if [ "$n" -gt ` + limit + ` ]; then n=` + limit + `; fi; ` +
+		`printf 'ANVIL-TRANSCRIPT %s %s %s %s\n' "$size" "$off" "$end" "$f"; ` +
+		`tail -c +$((off + 1)) "$f" | head -c "$n"`
 }
 
 func transcriptRecordPath(workspacePath, kind string) string {
@@ -286,7 +424,11 @@ func parseClaudeTranscript(data []byte, dir string) []chatItem {
 				}
 			case "tool_use":
 				summary, detail := describeToolUse(block.Name, block.Input, dir)
-				add(index, chatItem{Role: "tool", Tool: block.Name, Summary: summary, Detail: detail, ToolUseID: block.ID})
+				item := chatItem{Role: "tool", Tool: block.Name, Summary: summary, Detail: detail, ToolUseID: block.ID}
+				if block.Name == "AskUserQuestion" {
+					item.Questions = askedQuestions(block.Input)
+				}
+				add(index, item)
 			case "tool_result":
 				add(index, chatItem{Role: "result", ToolUseID: block.ToolUseID, Text: truncateChat(toolResultText(block.Content), chatDetailLimit), IsError: block.IsError})
 			}
@@ -527,66 +669,144 @@ func (s *Server) agentInputHandler(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, message)
 		return
 	}
-	tmux := "tmux -L anvil "
-	pane := terminalShellQuote(target.kind)
-	var script string
-	switch {
-	case req.Key != "":
-		key, ok := chatKeys[req.Key]
-		if !ok {
+	if req.Key != "" {
+		if _, ok := chatKeys[req.Key]; !ok {
 			writeError(w, http.StatusBadRequest, "unknown key")
 			return
 		}
-		script = tmux + "send-keys -t " + pane + " " + key
-	case strings.TrimSpace(req.Text) != "":
-		if len(req.Text) > chatInputLimit {
-			writeError(w, http.StatusRequestEntityTooLarge, "the message is too long")
-			return
-		}
-		// A bracketed paste keeps line breaks in the message instead of sending
-		// each line on its own; Enter then sends it.
-		encoded := base64.StdEncoding.EncodeToString([]byte(strings.TrimRight(req.Text, "\n")))
-		script = "printf '%s' " + terminalShellQuote(encoded) + " | base64 -d | " + tmux + "load-buffer -b anvil-chat - && " +
-			tmux + "paste-buffer -p -d -b anvil-chat -t " + pane + " && sleep 0.3 && " + tmux + "send-keys -t " + pane + " Enter"
-	default:
+	} else if strings.TrimSpace(req.Text) == "" {
 		writeError(w, http.StatusBadRequest, "nothing to send")
 		return
+	} else if len(req.Text) > chatInputLimit {
+		writeError(w, http.StatusRequestEntityTooLarge, "the message is too long")
+		return
+	}
+	if status, err := s.sendToAgent(r.Context(), target, req.Text, req.Key); err != nil {
+		writeError(w, status, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "sent"})
+}
+
+// sendToAgent types a message, or presses a key when key is set, in an
+// agent's terminal. On an error it returns the HTTP status for it.
+func (s *Server) sendToAgent(ctx context.Context, target *chatTarget, text, key string) (int, error) {
+	if key == "" {
+		if text = pasteText(text); strings.TrimSpace(text) == "" {
+			return http.StatusBadRequest, errors.New("nothing to send")
+		}
+	}
+	// One at a time: two messages typed together would become one prompt.
+	unlock, err := s.agentLocks.lock(ctx, "type:"+target.session.ID+":"+target.kind)
+	if err != nil {
+		return http.StatusBadGateway, errors.New("could not reach the agent: something else is being typed to it")
+	}
+	defer unlock()
+	// The terminal Anvil started the agent in takes input at once, with or
+	// without tmux in the sandbox; sbx exec is slower and needs tmux.
+	if process := s.chatProcess(target); process != nil && !process.hasExited() {
+		// Before typing it, as what it redraws can come right away.
+		if key != "" {
+			s.noteChatKey(target, key)
+		}
+		if err := typeIntoTerminal(process, text, key); err != nil {
+			return http.StatusBadGateway, errors.New("could not reach the agent: " + err.Error())
+		}
+		s.touchSession(target.session.ID)
+		return http.StatusOK, nil
+	}
+	tmux := "tmux -L anvil "
+	pane := tmuxPane(target.kind)
+	var script string
+	switch {
+	case key != "":
+		script = tmux + "send-keys -t " + pane + " " + chatKeys[key]
+	default:
+		// A bracketed paste keeps line breaks in the message instead of sending
+		// each line on its own; Enter then sends it.
+		encoded := base64.StdEncoding.EncodeToString([]byte(text))
+		// A buffer per agent, as agents of one sandbox share the tmux server.
+		buffer := terminalShellQuote("anvil-chat-" + target.kind)
+		script = "printf '%s' " + terminalShellQuote(encoded) + " | base64 -d | " + tmux + "load-buffer -b " + buffer + " - && " +
+			tmux + "paste-buffer -p -d -b " + buffer + " -t " + pane + " && sleep 0.3 && " + tmux + "send-keys -t " + pane + " Enter"
 	}
 	script = tmux + "has-session -t " + pane + " 2>/dev/null || { echo ANVIL-NO-AGENT; exit 0; }; " + script
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	output, err := s.codexRunner()(ctx, "exec", sandboxNameFor(target.session), "--", "sh", "-c", script)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "could not reach the agent: "+strings.TrimSpace(string(output)+" "+err.Error()))
-		return
+		return http.StatusBadGateway, errors.New("could not reach the agent: " + strings.TrimSpace(string(output)+" "+err.Error()))
 	}
 	if strings.Contains(string(output), "ANVIL-NO-AGENT") {
-		writeError(w, http.StatusConflict, "the agent is not running yet; start it and try again")
-		return
+		return http.StatusConflict, errors.New("the agent is not running yet; start it and try again")
 	}
-	if req.Key != "" {
-		s.noteChatKey(target, req.Key)
+	if key != "" {
+		s.noteChatKey(target, key)
 	}
 	s.touchSession(target.session.ID)
-	writeJSON(w, http.StatusOK, map[string]string{"status": "sent"})
+	return http.StatusOK, nil
+}
+
+// chatKeyBytes are what the chat's keys send when typed into the terminal.
+var chatKeyBytes = map[string]string{"escape": "\x1b", "enter": "\r", "shift-tab": "\x1b[Z", "up": "\x1b[A", "down": "\x1b[B"}
+
+// chatPasteDelay is the pause between pasting a message and pressing Enter, so
+// the agent takes the paste as text before the Enter that sends it.
+var chatPasteDelay = 300 * time.Millisecond
+
+// pasteText is a message without control characters other than line breaks and
+// tabs. Messages can hold text from a web page (notes), and an escape sequence
+// in one could end the paste early and press keys in the agent's terminal.
+func pasteText(text string) string {
+	text = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(text)
+	return strings.TrimRight(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			return -1
+		}
+		return r
+	}, text), "\n")
+}
+
+// typeIntoTerminal sends a key, or a message from pasteText as a bracketed paste and then
+// Enter, through the terminal the agent runs in.
+func typeIntoTerminal(process *terminalProcess, text, key string) error {
+	if key != "" {
+		data, ok := chatKeyBytes[key]
+		if !ok {
+			data = key
+		}
+		_, err := io.WriteString(process.pty, data)
+		return err
+	}
+	if _, err := io.WriteString(process.pty, "\x1b[200~"+text+"\x1b[201~"); err != nil {
+		return err
+	}
+	time.Sleep(chatPasteDelay)
+	_, err := io.WriteString(process.pty, "\r")
+	return err
 }
 
 // noteChatKey tells the agent's terminal that a prompt was answered from the
 // chat, as it does for keys typed in the terminal (see noteInput).
 func (s *Server) noteChatKey(target *chatTarget, key string) {
+	process := s.chatProcess(target)
+	if process == nil {
+		return
+	}
+	data, ok := map[string]string{"escape": "\x1b", "up": "\x1b[A", "down": "\x1b[B", "shift-tab": "\x1b[Z"}[key]
+	if !ok {
+		data = key
+	}
+	process.noteInput(data)
+}
+
+// chatProcess is the terminal the chat's agent runs in, if Anvil started it.
+func (s *Server) chatProcess(target *chatTarget) *terminalProcess {
 	terminalKeyName := terminalKey(target.session.ID, false)
 	if target.thread != nil {
 		terminalKeyName = threadTerminalKey(target.session.ID, false, target.thread.ID)
 	}
 	s.terminalsMu.Lock()
-	process := s.terminals[terminalKeyName]
-	s.terminalsMu.Unlock()
-	if process == nil {
-		return
-	}
-	data := key
-	if key == "escape" {
-		data = "\x1b"
-	}
-	process.noteInput(data)
+	defer s.terminalsMu.Unlock()
+	return s.terminals[terminalKeyName]
 }

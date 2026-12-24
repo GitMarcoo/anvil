@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -72,13 +73,15 @@ type RunFlags struct {
 }
 
 type RunConfig struct {
-	TaskID             string
-	RepositoryURL      string
-	Task               string
-	BaseBranch         string
-	Agent              string
-	Template           string
-	Model              string
+	TaskID        string
+	RepositoryURL string
+	Task          string
+	BaseBranch    string
+	Agent         string
+	Template      string
+	Model         string
+	// Effort is Claude Code's --effort level; empty leaves it to the model.
+	Effort             string
 	ExecutionMode      string
 	Timeout            time.Duration
 	WorkspaceRoot      string
@@ -100,6 +103,21 @@ type RunConfig struct {
 	// the push then updates (schedule follow-ups).
 	ContinueBranch         string
 	ExistingPullRequestURL string
+	// ContinueRef and ContinueCommit are where ContinueBranch comes from when
+	// the repository has no such branch: the git host's ref of a fork's pull
+	// request, and the commit in it to work on.
+	ContinueRef    string
+	ContinueCommit string
+	// AllowPushBranch lets the push go to this branch although it is not an
+	// agent/ branch: a review loop fixing the pull request it reviews. Only
+	// Anvil sets it, after checking the branch is that open pull request's.
+	AllowPushBranch string
+	// ReviewOutput makes the run return the review the agent wrote to
+	// .git/ANVIL_REVIEW.json.
+	ReviewOutput bool
+	// ReturnOutput makes the run return what the agent wrote to
+	// .git/ANVIL_OUTPUT.
+	ReturnOutput bool
 }
 
 func LoadRunConfig(flags RunFlags) (RunConfig, error) {
@@ -123,7 +141,7 @@ func LoadRunConfig(flags RunFlags) (RunConfig, error) {
 		CreatePR:           flags.CreatePR,
 		ForgeProvider:      firstNonEmpty(flags.ForgeProvider, os.Getenv("ANVIL_FORGE_PROVIDER"), DefaultForgeProvider),
 		ForgejoURL:         firstNonEmpty(flags.ForgejoURL, os.Getenv("ANVIL_FORGEJO_URL")),
-		ForgejoToken:       firstNonEmpty(flags.ForgejoToken, os.Getenv("ANVIL_FORGEJO_TOKEN")),
+		ForgejoToken:       firstNonEmpty(flags.ForgejoToken, environmentForgejoToken(flags.ForgejoURL)),
 		PRReviewers:        firstNonEmptySlice(flags.PRReviewers, splitList(os.Getenv("ANVIL_PR_REVIEWERS"))),
 		AuthorName:         firstNonEmpty(flags.AuthorName, os.Getenv("ANVIL_AUTHOR_NAME"), DefaultAuthorName),
 		AuthorEmail:        firstNonEmpty(flags.AuthorEmail, os.Getenv("ANVIL_AUTHOR_EMAIL"), DefaultAuthorEmail),
@@ -182,17 +200,42 @@ func LoadRunConfig(flags RunFlags) (RunConfig, error) {
 		return RunConfig{}, fmt.Errorf("author email must not be empty")
 	}
 	if cfg.CreatePR {
-		if cfg.ForgeProvider != "forgejo" {
+		switch cfg.ForgeProvider {
+		case "forgejo", "gitea", "gitlab", "github":
+		default:
 			return RunConfig{}, fmt.Errorf("unsupported forge provider %q", cfg.ForgeProvider)
 		}
 		if cfg.ForgejoURL == "" {
-			return RunConfig{}, fmt.Errorf("forgejo url is required when --create-pr is set")
+			return RunConfig{}, fmt.Errorf("git host url is required when --create-pr is set")
 		}
 		if cfg.ForgejoToken == "" {
-			return RunConfig{}, fmt.Errorf("forgejo token is required when --create-pr is set")
+			return RunConfig{}, fmt.Errorf("git host token is required when --create-pr is set")
 		}
 	}
 	return cfg, nil
+}
+
+// environmentForgejoToken is ANVIL_FORGEJO_TOKEN for requests to
+// ANVIL_FORGEJO_URL, which is also the default. Any other address needs a token
+// of its own: a request must not be able to send the server's token elsewhere.
+func environmentForgejoToken(address string) string {
+	if strings.TrimSpace(address) != "" && !sameAddress(address, os.Getenv("ANVIL_FORGEJO_URL")) {
+		return ""
+	}
+	return os.Getenv("ANVIL_FORGEJO_TOKEN")
+}
+
+func sameAddress(a, b string) bool {
+	first, err := url.Parse(strings.TrimSpace(a))
+	if err != nil {
+		return false
+	}
+	second, err := url.Parse(strings.TrimSpace(b))
+	if err != nil {
+		return false
+	}
+	return first.Host != "" && strings.EqualFold(first.Scheme, second.Scheme) && strings.EqualFold(first.Host, second.Host) &&
+		strings.TrimRight(first.Path, "/") == strings.TrimRight(second.Path, "/") && first.User == nil && first.RawQuery == "" && first.Fragment == ""
 }
 
 func gitSafeTaskID(id string) bool {

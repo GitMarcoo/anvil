@@ -252,3 +252,22 @@ func TestWorktreeLinksToTheTrustedDirectoryAreRepaired(t *testing.T) {
 		t.Fatalf("status after repair = %q, %v", status, err)
 	}
 }
+
+func TestPushToANonAgentBranchOnlyWhenAllowed(t *testing.T) {
+	repo, remote, _ := hostileRepo(t)
+	ctx := context.Background()
+	runGit(t, ctx, repo, "checkout", "-b", "feature/login")
+	client := NewClient()
+	if err := client.PushBranch(ctx, repo, "feature/login"); err == nil {
+		t.Fatal("pushed a non-agent branch without being allowed")
+	}
+	if err := client.PushBranch(WithAllowedPush(ctx, "feature/other"), repo, "feature/login"); err == nil {
+		t.Fatal("an allowance for another branch was used")
+	}
+	if err := client.PushBranch(WithAllowedPush(ctx, "feature/login"), repo, "feature/login"); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := gitOutput(ctx, remote, "rev-parse", "--verify", "refs/heads/feature/login"); err != nil {
+		t.Fatalf("remote branch: %s %v", out, err)
+	}
+}

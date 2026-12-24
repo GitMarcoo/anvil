@@ -53,8 +53,8 @@ is no extra identity service, database or vault to run.
   (see below). The browser gets an `HttpOnly`, `Secure`, `SameSite=Lax`
   session cookie, and state-changing requests are protected against CSRF.
 - **Personal access tokens** are for the API, scripts, the Hermes webhook and
-  MCP clients outside Anvil. They are scoped (read, workspaces, schedules,
-  admin), can expire, are shown once and stored hashed. They replace
+  MCP clients outside Anvil. They have full access to the account or are limited
+  to `read`, `tasks` and `sessions` (see [automation.md](automation.md)), can expire, are shown once and stored hashed. They replace
   `ANVIL_MCP_TOKEN`.
 
 ### Sign-in options

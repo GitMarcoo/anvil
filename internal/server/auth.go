@@ -58,6 +58,8 @@ type AccessToken struct {
 	CreatedAt  time.Time `json:"createdAt"`
 	ExpiresAt  time.Time `json:"expiresAt,omitempty"`
 	LastUsedAt time.Time `json:"lastUsedAt,omitempty"`
+	// Scopes limit what the token may do; none is full access.
+	Scopes []string `json:"scopes,omitempty"`
 }
 
 type Invite struct {
@@ -330,12 +332,12 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 		// Sandboxes and outside services (webhooks, OAuth callbacks) are
 		// checked by their handlers; browser sign-ins are never accepted, which
 		// also lets a provider's cross-site redirect back to Anvil through.
-		if strings.HasPrefix(r.URL.Path, "/broker/") || s.isPublicIntegrationPath(r.URL.Path) {
+		if strings.HasPrefix(r.URL.Path, "/broker/") || strings.HasPrefix(r.URL.Path, "/webhooks/") || s.isPublicIntegrationPath(r.URL.Path) {
 			next.ServeHTTP(w, r.WithContext(withUser(r.Context(), nil)))
 			return
 		}
 		if UserFrom(r.Context()) == nil {
-			user, viaCookie, err := s.identify(r)
+			user, token, viaCookie, err := s.identify(r)
 			if err != nil {
 				writeError(w, http.StatusInternalServerError, "check sign-in")
 				return
@@ -363,6 +365,13 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 				writeError(w, http.StatusUnauthorized, "sign in required")
 				return
 			}
+			if token != nil && len(token.Scopes) > 0 {
+				if !scopesAllow(token.Scopes, r) {
+					writeError(w, http.StatusForbidden, "this access token may not do that; its access is limited to: "+strings.Join(token.Scopes, ", "))
+					return
+				}
+				r = limitToScopes(r, token.Scopes)
+			}
 			r = r.WithContext(withUser(r.Context(), user))
 		}
 		if !s.ownsPathResource(r) {
@@ -373,47 +382,58 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 	})
 }
 
-func (s *Server) identify(r *http.Request) (*User, bool, error) {
+// identify returns who makes the request, and the access token or browser
+// sign-in they use.
+func (s *Server) identify(r *http.Request) (*User, *AccessToken, bool, error) {
 	ctx := r.Context()
 	if header := r.Header.Get("Authorization"); strings.HasPrefix(header, "Bearer ") {
 		token := strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
 		if strings.HasPrefix(token, accessTokenPrefix) {
 			user, accessToken, err := s.auth.store.AccessTokenUser(ctx, hashToken(token))
 			if errors.Is(err, ErrNotFound) {
-				return nil, false, nil
+				return nil, nil, false, nil
 			}
 			if err != nil {
-				return nil, false, err
+				return nil, nil, false, err
 			}
 			if user.Disabled || (!accessToken.ExpiresAt.IsZero() && time.Now().After(accessToken.ExpiresAt)) {
-				return nil, false, nil
+				return nil, nil, false, nil
 			}
 			s.touchToken(accessToken.ID)
-			return user, false, nil
+			return user, accessToken, false, nil
 		}
 		// The pre-accounts shared MCP token keeps working for MCP only, as the
 		// first admin, so existing Claude connections survive the upgrade.
 		if legacy := strings.TrimSpace(os.Getenv("ANVIL_MCP_TOKEN")); legacy != "" && r.URL.Path == mcpPath && subtle.ConstantTimeCompare([]byte(token), []byte(legacy)) == 1 {
 			user, err := s.firstAdmin(ctx)
-			return user, false, err
+			return user, nil, false, err
 		}
-		return nil, false, nil
+		return nil, nil, false, nil
 	}
 	cookie, err := r.Cookie(sessionCookieName)
 	if err != nil || cookie.Value == "" {
-		return nil, false, nil
+		return nil, nil, false, nil
 	}
 	user, expires, err := s.auth.store.AuthSessionUser(ctx, hashToken(cookie.Value))
 	if errors.Is(err, ErrNotFound) {
-		return nil, false, nil
+		return nil, nil, false, nil
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, nil, false, err
 	}
 	if user.Disabled || time.Now().After(expires) {
-		return nil, false, nil
+		return nil, nil, false, nil
 	}
-	return user, true, nil
+	return user, nil, true, nil
+}
+
+// stillSignedIn checks the sign-in of a long request again.
+func (s *Server) stillSignedIn(r *http.Request) bool {
+	if !s.authEnabled() {
+		return true
+	}
+	user, _, _, err := s.identify(r)
+	return err != nil || user != nil
 }
 
 func (s *Server) firstAdmin(ctx context.Context) (*User, error) {

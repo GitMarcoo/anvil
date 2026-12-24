@@ -3,6 +3,8 @@ import { EnvironmentsPanel } from "./Environments";
 import { AccountPanel, UsersPanel } from "./AccountSettings";
 import { ConnectionsPanel, SignInProvidersPanel } from "./Connections";
 import { LinearPanel } from "./LinearSettings";
+import { Brain2Panel } from "./Brain2Settings";
+import { ClaudeDefaults } from "./ClaudeDefaults";
 import type { User } from "./Auth";
 import { UpdatesPanel } from "./UpdatesPanel";
 import { AlertsPanel } from "./FinishAlerts";
@@ -148,6 +150,7 @@ export function SettingsView({ user, onSignOut, onOpenEnvironments }: { user?: U
     {user && <ConnectionsPanel />}
     {user && <LinearPanel />}
     <AlertsPanel />
+    <Brain2Panel />
 
     <section className="system-panel" aria-labelledby="keys-title">
       <div className="system-panel-heading"><h2 id="keys-title">API keys</h2><span>{user ? "Server defaults, used when you have no key of your own" : "Shared by all sandboxes"}</span></div>
@@ -167,6 +170,7 @@ export function SettingsView({ user, onSignOut, onOpenEnvironments }: { user?: U
 
     <section className="system-panel" aria-labelledby="claude-title">
       <div className="system-panel-heading"><h2 id="claude-title">Claude Code</h2></div>
+      <ClaudeDefaults />
       <ol className="settings-steps">
         <li>Set the <strong>Anthropic</strong> key above, or sign in with your Claude subscription inside the session (run <code>/login</code>).</li>
         <li>Start a session with <strong>Start with → Claude Code</strong>. It opens Claude Code in the session’s terminal.</li>

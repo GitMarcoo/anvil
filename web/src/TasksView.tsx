@@ -18,6 +18,9 @@ export type Task = {
   model?: string;
   scheduleId?: string;
   scheduleName?: string;
+  // A pull request review's run: externalId is its review.
+  externalId?: string;
+  reviewStep?: "review" | "fix";
   result?: string;
   branch?: string;
   commit?: string;

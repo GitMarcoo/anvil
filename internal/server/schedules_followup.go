@@ -3,11 +3,9 @@ package server
 import (
 	"context"
 	"fmt"
-	"net/http"
-	"net/url"
-	"os"
-	"strconv"
+	"sort"
 	"strings"
+	"time"
 
 	"anvil/internal/forge"
 )
@@ -33,6 +31,9 @@ func normalizeFollowUp(mode string) (string, error) {
 	return "", fmt.Errorf("followUp must be follow-up, skip or fresh")
 }
 
+// feedbackLimit is how much of a pull request's feedback goes to the agent.
+const feedbackLimit = 12000
+
 type pullRequestState struct {
 	Open     bool
 	Title    string
@@ -40,111 +41,78 @@ type pullRequestState struct {
 	Feedback string
 }
 
-// apiClient is the Forgejo API surface follow-ups need.
-type apiClient interface {
-	API(ctx context.Context, method, endpointPath string, body any, out any) error
-}
-
-// followUpClient returns a Forgejo/Gitea client acting for the schedule's
-// owner: their own connection, or the server's token for administrators.
-func (s *Server) followUpClient(ctx context.Context, ownerID, repoURL string) (apiClient, error) {
-	if connection, err := s.gitConnectionFor(ctx, ownerID, "", repoURL); err == nil && connection != nil {
-		return s.forgeClient(ctx, connection)
-	}
-	if s.mustUseOwnGit(ctx, ownerID) {
-		return nil, fmt.Errorf("no git host connection for this repository")
-	}
-	return forge.NewForgejo(os.Getenv("ANVIL_FORGEJO_URL"), os.Getenv("ANVIL_FORGEJO_TOKEN"), nil)
-}
-
-// pullRequestNumber parses ".../owner/repo/pulls/7".
-func pullRequestNumber(raw string) (owner, repo string, number int64, err error) {
-	parsed, err := url.Parse(raw)
-	if err != nil {
-		return "", "", 0, err
-	}
-	parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
-	if len(parts) < 4 || parts[len(parts)-2] != "pulls" {
-		return "", "", 0, fmt.Errorf("not a pull request URL: %s", raw)
-	}
-	number, err = strconv.ParseInt(parts[len(parts)-1], 10, 64)
-	if err != nil {
-		return "", "", 0, err
-	}
-	return parts[len(parts)-4], parts[len(parts)-3], number, nil
-}
-
 // pullRequestFeedback reads whether a pull request is open, and its reviews,
 // comments and CI results as text for the agent.
-func pullRequestFeedback(ctx context.Context, client apiClient, prURL string) (pullRequestState, error) {
-	owner, repo, number, err := pullRequestNumber(prURL)
+func pullRequestFeedback(ctx context.Context, host forge.Host, repo forge.Repository, repoURL, prURL string) (pullRequestState, error) {
+	number, err := forge.PullRequestNumber(prURL)
 	if err != nil {
 		return pullRequestState{}, err
 	}
-	base := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo)
-	var pull struct {
-		Title  string `json:"title"`
-		State  string `json:"state"`
-		Merged bool   `json:"merged"`
-		URL    string `json:"html_url"`
-		Head   struct {
-			Sha string `json:"sha"`
-		} `json:"head"`
+	if !forge.OnHost(host, prURL, repoURL) {
+		return pullRequestState{}, fmt.Errorf("%s is not on %s", prURL, host.WebURL())
 	}
-	if err := client.API(ctx, http.MethodGet, fmt.Sprintf("%s/pulls/%d", base, number), nil, &pull); err != nil {
+	pull, err := host.PullRequest(ctx, repo, number)
+	if err != nil {
 		return pullRequestState{}, err
 	}
-	state := pullRequestState{Open: pull.State == "open" && !pull.Merged, Title: pull.Title, URL: pull.URL}
+	state := pullRequestState{Open: pull.State == "open", Title: pull.Title, URL: pull.URL}
 	if !state.Open {
 		return state, nil
 	}
 	var b strings.Builder
-	var status struct {
-		State    string `json:"state"`
-		Statuses []struct {
-			Context     string `json:"context"`
-			Status      string `json:"status"`
-			Description string `json:"description"`
-		} `json:"statuses"`
-	}
-	if pull.Head.Sha != "" && client.API(ctx, http.MethodGet, base+"/commits/"+url.PathEscape(pull.Head.Sha)+"/status", nil, &status) == nil && status.State != "" {
-		fmt.Fprintf(&b, "CI result: %s\n", status.State)
-		for _, check := range status.Statuses {
+	if checks, err := host.Checks(ctx, repo, pull); err == nil && checks.State != "" {
+		fmt.Fprintf(&b, "CI result: %s\n", checks.State)
+		for _, check := range checks.Details {
 			if check.Status != "success" {
-				fmt.Fprintf(&b, "- %s: %s %s\n", check.Context, check.Status, check.Description)
+				fmt.Fprintf(&b, "- %s: %s %s\n", check.Name, check.Status, check.Description)
 			}
 		}
 	}
-	type comment struct {
-		Body  string `json:"body"`
-		Path  string `json:"path"`
-		State string `json:"state"`
-		User  struct {
-			Login string `json:"login"`
-		} `json:"user"`
+	comments, err := host.Comments(ctx, repo, number, true)
+	if err != nil {
+		fmt.Fprintf(&b, "\n%s\n", commentsWarning(comments, err))
 	}
-	var reviews, comments []comment
-	_ = client.API(ctx, http.MethodGet, fmt.Sprintf("%s/pulls/%d/reviews", base, number), nil, &reviews)
-	_ = client.API(ctx, http.MethodGet, fmt.Sprintf("%s/issues/%d/comments", base, number), nil, &comments)
-	for _, review := range reviews {
-		if strings.TrimSpace(review.Body) != "" {
-			fmt.Fprintf(&b, "\nReview by %s (%s):\n%s\n", review.User.Login, review.State, strings.TrimSpace(review.Body))
-		}
+	head := b.String()
+	if len(head) > feedbackLimit/3 {
+		head = strings.ToValidUTF8(head[:feedbackLimit/3], "") + "\n[…]\n"
 	}
+	b.Reset()
+	// By time, as the newest are kept when it gets too long.
+	sort.SliceStable(comments, func(i, j int) bool {
+		a, _ := time.Parse(time.RFC3339, comments[i].CreatedAt)
+		b, _ := time.Parse(time.RFC3339, comments[j].CreatedAt)
+		return a.Before(b)
+	})
 	for _, item := range comments {
-		if strings.TrimSpace(item.Body) != "" {
-			where := ""
-			if item.Path != "" {
-				where = " on " + item.Path
-			}
-			fmt.Fprintf(&b, "\nComment by %s%s:\n%s\n", item.User.Login, where, strings.TrimSpace(item.Body))
+		if strings.TrimSpace(item.Body) == "" {
+			continue
 		}
+		if item.State != "" {
+			fmt.Fprintf(&b, "\nReview by %s (%s):\n%s\n", item.Author, item.State, strings.TrimSpace(item.Body))
+			continue
+		}
+		where := ""
+		if item.Path != "" {
+			where = " on " + item.Path
+		}
+		fmt.Fprintf(&b, "\nComment by %s%s:\n%s\n", item.Author, where, strings.TrimSpace(item.Body))
 	}
-	state.Feedback = b.String()
-	if len(state.Feedback) > 12000 {
-		state.Feedback = state.Feedback[:12000] + "\n[…more feedback on the pull request]"
+	discussion := b.String()
+	if cut := len(head) + len(discussion) - feedbackLimit; cut > 0 {
+		discussion = "\n[…older feedback on the pull request]\n" + strings.ToValidUTF8(discussion[cut:], "")
 	}
+	state.Feedback = head + discussion
 	return state, nil
+}
+
+// commentsWarning says that comments are missing, given what Host.Comments
+// returned with an error.
+func commentsWarning(comments []forge.Comment, err error) string {
+	what := "The comments could not be read"
+	if len(comments) > 0 {
+		what = "Some comments could not be read"
+	}
+	return what + ": " + oneLine(err.Error(), 300)
 }
 
 func followUpPrompt(original string, state pullRequestState, branch string) string {
@@ -171,12 +139,12 @@ func (s *Server) prepareScheduledRun(ctx context.Context, schedule *Schedule, re
 	if mode == FollowUpFresh || lastTask == nil || lastTask.PullRequestURL == "" || lastTask.Branch == "" {
 		return req, "", false
 	}
-	client, err := s.followUpClient(ctx, schedule.OwnerID, req.RepositoryURL)
+	host, repo, err := s.gitHost(ctx, schedule.OwnerID, "", req.RepositoryURL)
 	if err != nil {
-		s.logger.Warn("schedule follow-up: no forge access; starting fresh", "schedule_id", schedule.ID, "error", err)
+		s.logger.Warn("schedule follow-up: no git host access; starting fresh", "schedule_id", schedule.ID, "error", err)
 		return req, "", false
 	}
-	state, err := pullRequestFeedback(ctx, client, lastTask.PullRequestURL)
+	state, err := pullRequestFeedback(ctx, host, repo, req.RepositoryURL, lastTask.PullRequestURL)
 	if err != nil {
 		s.logger.Warn("schedule follow-up: could not read the pull request; starting fresh", "schedule_id", schedule.ID, "error", err)
 		return req, "", false
@@ -187,8 +155,10 @@ func (s *Server) prepareScheduledRun(ctx context.Context, schedule *Schedule, re
 	if mode == FollowUpSkip {
 		return req, "", true
 	}
-	req.ContinueBranch = lastTask.Branch
-	req.PullRequestURL = lastTask.PullRequestURL
+	if req.PullRequest == 0 {
+		req.ContinueBranch = lastTask.Branch
+		req.PullRequestURL = lastTask.PullRequestURL
+	} // else onPullRequest fills them in from the pull request it names
 	req.CreatePR = true
 	req.Task = followUpPrompt(req.Task, state, lastTask.Branch)
 	return req, lastTask.ID, false

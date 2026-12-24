@@ -1,7 +1,21 @@
 import { useEffect, useState } from "react";
 import { authRequest, type SignInOption, type User } from "./Auth";
 
-type AccessToken = { id: string; name: string; last4: string; createdAt: string; expiresAt?: string; lastUsedAt?: string };
+type AccessToken = { id: string; name: string; last4: string; createdAt: string; expiresAt?: string; lastUsedAt?: string; scopes?: string[] };
+
+// What a token may do. The API takes any combination of read, tasks and sessions; none is full access.
+const tokenAccess = [
+  { value: "", label: "Everything you can do" },
+  { value: "tasks sessions", label: "Tasks and workspaces" },
+  { value: "tasks", label: "Tasks only" },
+  { value: "read", label: "Read tasks and workspaces" }
+];
+
+function accessLabel(scopes?: string[]) {
+  if (!scopes?.length) return "full access";
+  const known = tokenAccess.find((option) => option.value && option.value.split(" ").sort().join() === [...scopes].sort().join());
+  return (known?.label || scopes.join(", ")).toLowerCase();
+}
 type UserSummary = User & { workspaces: number; running: number };
 type Invite = { id: string; email?: string; role: string; expiresAt: string };
 type Identity = { providerId: string; email?: string; username?: string; createdAt: string };
@@ -25,9 +39,10 @@ export function AccountPanel({ user, onSignOut }: { user: User; onSignOut: () =>
   const [savedName, setSavedName] = useState(user.name);
   const [passwords, setPasswords] = useState({ currentPassword: "", newPassword: "" });
   const [tokens, setTokens] = useState<AccessToken[]>([]);
-  const [newToken, setNewToken] = useState({ name: "", expiresInDays: 90, password: "" });
+  const [newToken, setNewToken] = useState({ name: "", expiresInDays: 90, password: "", access: "" });
   const [creating, setCreating] = useState(false);
   const [createdToken, setCreatedToken] = useState("");
+  const [tokenWarning, setTokenWarning] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState(() => {
@@ -102,20 +117,23 @@ export function AccountPanel({ user, onSignOut }: { user: User; onSignOut: () =>
     {createdToken && <div className="token-reveal" role="status">
       <strong>Copy this token now. Anvil won’t show it again.</strong>
       <div className="settings-command"><code>{createdToken}</code><CopyButton text={createdToken} /></div>
-      <button type="button" className="system-text-button" onClick={() => setCreatedToken("")}>Done</button>
+      {tokenWarning && <p className="settings-hint token-warning">{tokenWarning}</p>}
+      <button type="button" className="system-text-button" onClick={() => { setCreatedToken(""); setTokenWarning(""); }}>Done</button>
     </div>}
     <div className="settings-secrets">
       {tokens.length === 0 && <p className="system-note">No access tokens yet.</p>}
       {tokens.map((token) => <div className="settings-secret" key={token.id}>
         <div className="settings-secret-main">
           <span className={`status-dot ${token.expiresAt && new Date(token.expiresAt) < new Date() ? "" : "running"}`} />
-          <div><strong>{token.name}</strong><small>…{token.last4} · created {shortDate(token.createdAt)}{token.expiresAt && !token.expiresAt.startsWith("0001") ? ` · expires ${shortDate(token.expiresAt)}` : " · no expiry"}{token.lastUsedAt && !token.lastUsedAt.startsWith("0001") ? ` · last used ${shortDate(token.lastUsedAt)}` : " · never used"}</small></div>
+          <div><strong>{token.name}</strong><small>…{token.last4} · {accessLabel(token.scopes)} · created {shortDate(token.createdAt)}{token.expiresAt && !token.expiresAt.startsWith("0001") ? ` · expires ${shortDate(token.expiresAt)}` : " · no expiry"}{token.lastUsedAt && !token.lastUsedAt.startsWith("0001") ? ` · last used ${shortDate(token.lastUsedAt)}` : " · never used"}</small></div>
           <div className="settings-secret-actions"><button type="button" className="danger" disabled={busy !== ""} onClick={() => { if (window.confirm(`Revoke “${token.name}”? Anything using it stops working.`)) void run("revoke", async () => { await authRequest(`/me/tokens/${token.id}`, { method: "DELETE" }); await loadTokens(); setNotice("Token revoked."); }); }}>Revoke</button></div>
         </div>
       </div>)}
     </div>
-    {creating ? <form className="account-row token-form" onSubmit={(event) => { event.preventDefault(); void run("token", async () => { const result = await authRequest<{ token: string }>("/me/tokens", { method: "POST", body: JSON.stringify(newToken) }); setCreatedToken(result.token); setCreating(false); setNewToken({ name: "", expiresInDays: 90, password: "" }); await loadTokens(); }); }}>
+    {creating ? <form className="account-row token-form" onSubmit={(event) => { event.preventDefault(); void run("token", async () => { const result = await authRequest<{ token: string; warning?: string }>("/me/tokens", { method: "POST", body: JSON.stringify({ name: newToken.name, expiresInDays: newToken.expiresInDays, password: newToken.password, scopes: newToken.access.split(" ").filter(Boolean) }) }); setCreatedToken(result.token); setTokenWarning(result.warning || ""); setCreating(false); setNewToken({ name: "", expiresInDays: 90, password: "", access: "" }); await loadTokens(); }); }}>
       <label className="account-field">Name<input value={newToken.name} maxLength={80} onChange={(event) => setNewToken({ ...newToken, name: event.target.value })} placeholder="Claude Code on my laptop" autoFocus /></label>
+      <label className="account-field">Access<select value={newToken.access} onChange={(event) => setNewToken({ ...newToken, access: event.target.value })}>{tokenAccess.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
+        {!newToken.access && <small className="token-warning">Full access, including your keys, settings and tokens. Pick less for a script.</small>}</label>
       <label className="account-field">Expires<select value={newToken.expiresInDays} onChange={(event) => setNewToken({ ...newToken, expiresInDays: Number(event.target.value) })}><option value={30}>In 30 days</option><option value={90}>In 90 days</option><option value={365}>In a year</option><option value={0}>Never</option></select></label>
       <label className="account-field">Your password<input type="password" value={newToken.password} onChange={(event) => setNewToken({ ...newToken, password: event.target.value })} autoComplete="current-password" /></label>
       <button type="button" disabled={busy !== ""} onClick={() => setCreating(false)}>Cancel</button>

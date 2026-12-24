@@ -54,13 +54,13 @@ func TestTerminalExecArgsEnablesRequestedJVMDebugEnvironment(t *testing.T) {
 
 func TestClaudeTerminalGetsAnvilInstructions(t *testing.T) {
 	session := &Session{ID: "session-1", Agent: "claude", WorkspacePath: "/workspace/repo", Title: "Bob's fix"}
-	command := terminalStartCommand(session, "claude", false)
+	command := terminalStartCommand(session, "claude", false, claudeChoice{"claude-opus-5-6", "medium"})
 	for _, want := range []string{"exec claude", "--remote-control", `anvil_rc_name='Anvil · Bob'\''s fix'`, `--remote-control "$anvil_rc_name"`, "--remote-control-session-name-prefix", "--permission-mode auto", "--append-system-prompt", "/workspace/repo/.git/ANVIL_AGENT_INSTRUCTIONS.md", "--continue"} {
 		if !strings.Contains(command, want) {
 			t.Errorf("claude start command %q does not contain %q", command, want)
 		}
 	}
-	if shell := terminalStartCommand(session, "claude", true); strings.Contains(shell, "claude") {
+	if shell := terminalStartCommand(session, "claude", true, claudeChoice{}); strings.Contains(shell, "claude") {
 		t.Errorf("shell terminal should not start claude: %q", shell)
 	}
 }
@@ -74,7 +74,7 @@ func TestCodexTerminalGetsAnvilInstructionsAndRemoteControl(t *testing.T) {
 		t.Fatal(err)
 	}
 	session := &Session{ID: "session-1", Agent: "codex", WorkspacePath: workspacePath}
-	command := terminalStartCommand(session, "codex", false)
+	command := terminalStartCommand(session, "codex", false, claudeChoice{})
 	for _, want := range []string{"exec codex", "codex remote-control start", "resume --last", `developer_instructions="# Rules\nDon'\''t push to \"main\".\n"`} {
 		if !strings.Contains(command, want) {
 			t.Errorf("codex start command %q does not contain %q", command, want)

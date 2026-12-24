@@ -65,7 +65,24 @@ type terminalProcess struct {
 	statePath string
 	// answered is the time of the waiting report someone has since answered.
 	answered time.Time
-	done     chan struct{}
+	// dialogAt is when a startup dialog was drawn that nobody has answered yet
+	// (see noteOutput); dialogCarry is the end of the previous output.
+	// dialogTail counts the visible characters drawn after it.
+	dialogAt   time.Time
+	dialogTail int
+	// dialogMoving is set while someone moves between its choices.
+	dialogMoving bool
+	// startedIdle is the idle report the session started with; underway is
+	// set at any other report, when startup is over (see noteReport).
+	startedIdle time.Time
+	underway    bool
+	// leftoverAt is the time of the report that was there before this
+	// process started, which says nothing about its startup.
+	leftoverAt  time.Time
+	dialogCarry string
+	done        chan struct{}
+	// startedAt is when the terminal (and the agent in it) started.
+	startedAt time.Time
 }
 
 // terminalWorkingWindow is how recent output must be for an agent to count as
@@ -247,33 +264,41 @@ func (s *Server) ensureTerminalProcess(session *Session, id string, shell bool, 
 	if existing := s.terminals[key]; existing != nil && !existing.hasExited() {
 		return existing, false, nil
 	}
-	command := terminalCommandWithPrompt(session, id, shell, prompt)
+	choice := s.claudeChoiceFor(session)
+	command := terminalCommandWithPrompt(session, id, shell, prompt, choice)
 	if thread != nil {
-		command = threadTerminalCommand(session, id, shell, thread)
+		command = threadTerminalCommand(session, id, shell, thread, choice)
 	}
-	size := terminalDefaultSize
-	terminal, err := pty.StartWithSize(command, &size)
-	if err != nil {
-		return nil, false, err
-	}
-	process := &terminalProcess{key: key, pty: terminal, command: command, size: size, clients: map[*terminalClient]struct{}{}, done: make(chan struct{})}
+	statePath := ""
 	if !shell {
 		kind := "agent"
 		if thread != nil {
 			kind = threadAgentKind(thread.ID)
 		}
-		process.statePath = agentStatePath(session.WorkspacePath, kind)
+		statePath = agentStatePath(session.WorkspacePath, kind)
+		// Says something about the previous connection only.
+		_ = safefs.RemoveAll(session.WorkspacePath, filepath.Join(".git", "anvil-terminal", filepath.Base(attachedPath("", kind))))
 	}
+	// Read before starting: the start script removes an earlier agent's
+	// report only once it runs in the sandbox.
+	leftover, _ := readAgentReport(statePath)
+	size := terminalDefaultSize
+	terminal, err := pty.StartWithSize(command, &size)
+	if err != nil {
+		return nil, false, err
+	}
+	process := &terminalProcess{key: key, pty: terminal, command: command, size: size, clients: map[*terminalClient]struct{}{}, done: make(chan struct{}), startedAt: time.Now()}
+	process.statePath, process.leftoverAt = statePath, leftover.at
 	s.terminals[key] = process
 	go s.pumpTerminal(process)
 	return process, true, nil
 }
 
 func terminalCommand(session *Session, id string, shell bool) *exec.Cmd {
-	return terminalCommandWithPrompt(session, id, shell, "")
+	return terminalCommandWithPrompt(session, id, shell, "", claudeChoice{})
 }
 
-func terminalCommandWithPrompt(session *Session, id string, shell bool, prompt string) *exec.Cmd {
+func terminalCommandWithPrompt(session *Session, id string, shell bool, prompt string, choice claudeChoice) *exec.Cmd {
 	agent := session.Agent
 	if agent == "" {
 		agent = "opencode"
@@ -282,12 +307,12 @@ func terminalCommandWithPrompt(session *Session, id string, shell bool, prompt s
 	if shell {
 		kind = "shell"
 	}
-	startCommand := terminalStartCommand(session, agent, shell)
+	startCommand := terminalStartCommand(session, agent, shell, choice)
 	if !shell && strings.TrimSpace(prompt) != "" {
 		instructionsPath := filepath.Join(session.WorkspacePath, ".git", workspace.AgentInstructionsFilename)
 		switch agent {
 		case "claude":
-			startCommand = claudeStartCommandWithPrompt(instructionsPath, prompt, claudeRemoteName(session, nil))
+			startCommand = claudeStartCommandWithPrompt(instructionsPath, prompt, claudeRemoteName(session, nil), choice.model, choice.effort)
 		case "codex":
 			startCommand = codexStartCommandWithPrompt(instructionsPath, prompt)
 		}
@@ -333,6 +358,8 @@ func writeTerminalFiles(workspacePath string, kind string, startCommand string) 
 		if setup, err = writeAgentStateFiles(workspacePath, kind); err != nil {
 			return "", "", err
 		}
+		// The agent takes over this script's process (see stopAgentScript).
+		setup += "echo $$ >" + terminalShellQuote(agentPIDPath(workspacePath, kind)) + "\n"
 	}
 	script := setup + "cd " + terminalShellQuote(workspacePath) + " || exit 1\n" + startCommand + "\n"
 	if err := safefs.WriteGitFile(scriptPath, []byte(script), 0o644); err != nil {
@@ -355,13 +382,46 @@ func terminalLaunchCommand(kind string, scriptPath string, confPath string) stri
 	pidFile := terminalShellQuote("/tmp/anvil-terminal-" + kind + ".pid")
 	return `case "${TERM:-}" in ""|dumb) TERM=xterm-256color;; esac; export TERM COLORTERM=truecolor; ` +
 		`if command -v tmux >/dev/null 2>&1; then ` +
+		`if tmux -L anvil has-session -t ` + tmuxSession(kind) + ` 2>/dev/null; then : >` + terminalShellQuote(attachedPath(filepath.Dir(scriptPath), kind)) + `; fi; ` +
 		`tmux -L anvil -f ` + terminalShellQuote(confPath) + ` new-session -A -s ` + kind + ` "sh ` + script + `" && exit 0; ` +
 		`fi; ` +
 		`if [ -f ` + pidFile + ` ]; then anvil_old_pid=$(cat ` + pidFile + `); [ -n "$anvil_old_pid" ] && kill "$anvil_old_pid" 2>/dev/null; fi; ` +
 		`echo $$ > ` + pidFile + `; exec sh ` + script
 }
 
-func terminalStartCommand(session *Session, agent string, shell bool) string {
+// attachedPath is the file the launch command leaves when it connects to an
+// agent that was already running instead of starting one.
+func attachedPath(dir, kind string) string { return filepath.Join(dir, kind+".attached") }
+
+// earlierReport is the time of the report an earlier agent left, or zero when
+// there was none or this terminal connected to the agent that wrote it.
+func (p *terminalProcess) earlierReport() time.Time {
+	if p.leftoverAt.IsZero() {
+		return time.Time{}
+	}
+	kind := strings.TrimSuffix(filepath.Base(p.statePath), ".state")
+	if _, err := safefs.ReadGitFile(attachedPath(filepath.Dir(p.statePath), kind), 16); err == nil {
+		return time.Time{}
+	}
+	return p.leftoverAt
+}
+
+// tmuxSession and tmuxPane name exactly that terminal. Without the "=", tmux
+// takes a session that only starts with the name, so "agent" would reach
+// "agent-fix-ui" while Main isn't running.
+func tmuxSession(kind string) string { return terminalShellQuote("=" + kind) }
+
+func tmuxPane(kind string) string { return terminalShellQuote("=" + kind + ":") }
+
+// claudeChoice is the model and effort a Claude Code agent starts with.
+type claudeChoice struct{ model, effort string }
+
+func (s *Server) claudeChoiceFor(session *Session) claudeChoice {
+	model, effort := s.claudeModelFor(session)
+	return claudeChoice{model, effort}
+}
+
+func terminalStartCommand(session *Session, agent string, shell bool, choice claudeChoice) string {
 	if shell {
 		startCommand := "if command -v bash >/dev/null 2>&1; then exec bash -l; else exec sh -l; fi"
 		if agent == "opencode" {
@@ -374,7 +434,7 @@ func terminalStartCommand(session *Session, agent string, shell bool) string {
 	case "opencode":
 		return sandbox.OpenCodeStorageSetup() + " && " + openCodeStateSetup(session.WorkspacePath) + " && exec opencode"
 	case "claude":
-		return claudeStartCommand(instructionsPath, claudeRemoteName(session, nil))
+		return claudeStartCommand(instructionsPath, claudeRemoteName(session, nil), choice.model, choice.effort)
 	case "codex":
 		return codexStartCommand(instructionsPath)
 	}
@@ -392,26 +452,54 @@ func terminalStartCommand(session *Session, agent string, shell bool) string {
 // when supported. The Remote Control session is named after the Anvil
 // workspace (and session), so it is easy to find in the Claude app; versions
 // too old to take a name get an unnamed one.
-func claudeStartCommand(instructionsPath, remoteName string) string {
-	return claudeStartCommandWithPrompt(instructionsPath, "", remoteName)
+func claudeStartCommand(instructionsPath, remoteName, model, effort string) string {
+	return claudeStartCommandWithPrompt(instructionsPath, "", remoteName, model, effort)
 }
 
 // claudeStartCommandWithPrompt is claudeStartCommand that gives a new
 // conversation its first instruction (sessions started with a task).
-func claudeStartCommandWithPrompt(instructionsPath, prompt, remoteName string) string {
+// model and effort are passed at every start, as Claude Code keeps neither
+// when it continues a conversation; effort only to versions that take it.
+func claudeStartCommandWithPrompt(instructionsPath, prompt, remoteName, model, effort string) string {
+	choice := ""
+	if model != "" {
+		choice += `set -- "$@" --model ` + terminalShellQuote(model) + `; `
+	}
+	if effort != "" {
+		choice += `if printf '%s' "$anvil_claude_help" | grep -q -- --effort; then set -- "$@" --effort ` + terminalShellQuote(effort) + `; fi; `
+	}
 	first := "set --"
 	if strings.TrimSpace(prompt) != "" {
 		first = "set -- " + terminalShellQuote(prompt)
 	}
 	return `anvil_rc_name=` + terminalShellQuote(remoteName) + `; ` +
 		`anvil_claude_projects="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$(pwd | sed 's/[^A-Za-z0-9]/-/g')"; ` +
+		claudeKeepConversations(filepath.Join(filepath.Dir(instructionsPath), "anvil-claude", "projects")) +
 		`if ls "$anvil_claude_projects"/*.jsonl >/dev/null 2>&1; then set -- --continue; else ` + first + `; fi; ` +
 		`anvil_claude_help="$(claude --help 2>/dev/null)"; ` +
 		`if printf '%s' "$anvil_claude_help" | grep -q -- --remote-control; then ` +
 		`if [ -n "$anvil_rc_name" ] && printf '%s' "$anvil_claude_help" | grep -q -- --remote-control-session-name-prefix; then set -- "$@" --remote-control "$anvil_rc_name"; else set -- "$@" --remote-control; fi; fi; ` +
 		`if printf '%s' "$anvil_claude_help" | grep -q '"auto"'; then set -- "$@" --permission-mode auto; fi; ` +
+		choice +
 		claudeStateSetup +
 		`exec claude "$@" --append-system-prompt "$(cat ` + terminalShellQuote(instructionsPath) + ` 2>/dev/null)"`
+}
+
+// claudeKeepConversations keeps Claude Code's conversations for the directory
+// it starts in, in keep: a folder of the workspace's .git on the host. The
+// sandbox's own ~/.claude/projects is a volume of the sandbox, which goes when
+// the sandbox is removed, as it is when the workspace sleeps; the next start
+// then found no conversation to continue and began a new one. The folder for
+// this directory becomes a link to keep, after anything already in it has been
+// copied there; a file keep already has is only replaced by a newer one (or,
+// where cp can't compare, never). When that fails, Claude Code keeps it in the
+// sandbox as before.
+func claudeKeepConversations(keep string) string {
+	return `anvil_claude_keep=` + terminalShellQuote(keep) + `"/$(basename "$anvil_claude_projects")"; ` +
+		`if mkdir -p "$anvil_claude_keep" "$(dirname "$anvil_claude_projects")" 2>/dev/null; then ` +
+		`if [ -d "$anvil_claude_projects" ] && [ ! -L "$anvil_claude_projects" ]; then ` +
+		`{ cp -au "$anvil_claude_projects"/. "$anvil_claude_keep"/ 2>/dev/null || cp -an "$anvil_claude_projects"/. "$anvil_claude_keep"/ 2>/dev/null; } && rm -rf "$anvil_claude_projects"; fi; ` +
+		`if [ ! -e "$anvil_claude_projects" ] || [ -L "$anvil_claude_projects" ]; then ln -sfn "$anvil_claude_keep" "$anvil_claude_projects" 2>/dev/null; fi; fi; `
 }
 
 // codexStartCommand starts Codex with Anvil's sandbox instructions as developer
@@ -539,6 +627,7 @@ func (p *terminalProcess) broadcast(data string) {
 	p.activity = p.outputRate(now) + float64(len(data))/tau
 	p.activityAt = now
 	p.lastOutput = now
+	p.noteOutput(data, now)
 	for client := range p.clients {
 		if !client.send(data) {
 			// A client that cannot keep up is dropped; it reconnects and replays.
@@ -562,6 +651,34 @@ func (p *terminalProcess) finish(message string) {
 	}
 	p.clients = map[*terminalClient]struct{}{}
 	close(p.done)
+}
+
+// cursorLinePattern moves the cursor to another line.
+var cursorLinePattern = regexp.MustCompile(`\x1b\[[0-9;]*[ABEFHf]`)
+
+// recentScreen approximates the bottom of the screen from the latest output,
+// for a sandbox without tmux to ask: escape sequences are dropped and a line
+// keeps what was written after its last carriage return. Full-screen redraws
+// repeat earlier frames above the last one, which promptFromScreen's last 24
+// lines leave out.
+func (p *terminalProcess) recentScreen() string {
+	p.mu.Lock()
+	tail := p.scrollback
+	if len(tail) > 16*1024 {
+		tail = tail[len(tail)-16*1024:]
+	}
+	text := string(tail)
+	p.mu.Unlock()
+	// Moving the cursor to another line starts a new one.
+	text = cursorLinePattern.ReplaceAllString(text, "\n")
+	text = stripANSI(strings.ReplaceAll(text, "\r\n", "\n"))
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		if cut := strings.LastIndexByte(line, '\r'); cut >= 0 {
+			lines[i] = line[cut+1:]
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (p *terminalProcess) hasExited() bool {

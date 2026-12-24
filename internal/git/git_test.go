@@ -342,3 +342,53 @@ func gitOutput(ctx context.Context, dir string, args ...string) (string, error) 
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
+
+func TestCheckoutRefTakesAForksPullRequest(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	ctx := context.Background()
+	remote := t.TempDir()
+	runGit(t, ctx, remote, "init", "-b", "main")
+	commit := func(name string) string {
+		writeFile(t, remote, name, name+"\n")
+		runGit(t, ctx, remote, "add", ".")
+		runGit(t, ctx, remote, "-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-m", name)
+		sha, err := gitOutput(ctx, remote, "rev-parse", "HEAD")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(sha)
+	}
+	base := commit("base")
+	runGit(t, ctx, remote, "checkout", "--detach")
+	head := commit("fork")
+	commit("pushed-later")
+	runGit(t, ctx, remote, "update-ref", "refs/pull/7/head", "HEAD")
+	runGit(t, ctx, remote, "checkout", "main")
+	other := commit("other")
+
+	repo := filepath.Join(t.TempDir(), "repo")
+	client := NewClient()
+	runGit(t, ctx, "", "clone", remote, repo)
+	if err := client.CheckoutRef(ctx, repo, "refs/pull/7/head", head, "anvil-fork-pr-7"); err != nil {
+		t.Fatal(err)
+	}
+	state, err := client.Branches(ctx, repo)
+	if err != nil || state.Current != "anvil-fork-pr-7" {
+		t.Fatalf("branches = %+v, %v", state, err)
+	}
+	if got, _ := gitOutput(ctx, repo, "rev-parse", "HEAD"); strings.TrimSpace(got) != head {
+		t.Fatalf("checked out %s, want the reviewed commit %s (base %s)", got, head, base)
+	}
+	for name, try := range map[string][2]string{
+		"a commit of another branch": {"refs/pull/7/head", other},
+		"no commit":                  {"refs/pull/7/head", ""},
+		"an unknown pull request":    {"refs/pull/8/head", head},
+		"an option as ref":           {"--upload-pack=x", head},
+	} {
+		if err := client.CheckoutRef(ctx, repo, try[0], try[1], "again"); err == nil {
+			t.Errorf("%s was checked out", name)
+		}
+	}
+}

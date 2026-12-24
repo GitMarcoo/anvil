@@ -13,9 +13,15 @@ import (
 )
 
 func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
+	filter, err := labelFilterFrom(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	tasks := []*Task{}
 	for _, task := range s.tasksSnapshot() {
-		if s.canSee(r, task.OwnerID) {
+		if s.canSee(r, task.OwnerID) && filter.matches(task.Labels) {
+			task.Output = ""
 			tasks = append(tasks, task)
 		}
 	}
@@ -41,6 +47,9 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 
 // taskRunConfig validates a task request and resolves it into a run configuration.
 func taskRunConfig(req CreateTaskRequest) (config.RunConfig, error) {
+	if err := validateLabels(req.Labels); err != nil {
+		return config.RunConfig{}, err
+	}
 	timeout, err := parseDuration(req.Timeout)
 	if err != nil {
 		return config.RunConfig{}, err
@@ -74,6 +83,10 @@ func taskRunConfig(req CreateTaskRequest) (config.RunConfig, error) {
 	}
 	cfg.ContinueBranch = strings.TrimSpace(req.ContinueBranch)
 	cfg.ExistingPullRequestURL = strings.TrimSpace(req.PullRequestURL)
+	cfg.AllowPushBranch = req.allowPushBranch
+	cfg.ContinueRef, cfg.ContinueCommit = req.continueRef, req.continueCommit
+	cfg.ReviewOutput = req.reviewOutput
+	cfg.ReturnOutput = req.ReturnOutput
 	return cfg, nil
 }
 
@@ -85,22 +98,35 @@ func (s *Server) submitTask(req CreateTaskRequest, scheduleID string) (*Task, in
 
 // submitTaskFor is submitTask for a given owner; schedules run as theirs.
 func (s *Server) submitTaskFor(req CreateTaskRequest, scheduleID string, ownerID string) (*Task, int, error) {
-	cfg, err := taskRunConfig(req)
+	if req.PullRequest != 0 {
+		if status, err := s.onPullRequest(context.Background(), &req, ownerID); err != nil {
+			return nil, status, err
+		}
+	}
+	configured := req
+	if ownerID != "" && strings.TrimSpace(req.ForgejoToken) == "" {
+		// Tasks use their owner's git host connection, for cloning and for
+		// opening the pull request. Members never use the server's token.
+		if access, ok := s.ownGitHost(context.Background(), ownerID, "", req.RepositoryURL); ok {
+			configured.ForgeProvider, configured.ForgejoURL, configured.ForgejoToken = access.Provider, access.BaseURL, access.Token
+		} else if req.CreatePR && s.mustUseOwnGit(context.Background(), ownerID) {
+			return nil, http.StatusForbidden, errNoOwnForgejo
+		}
+	}
+	cfg, err := taskRunConfig(configured)
 	if err != nil {
 		return nil, http.StatusBadRequest, err
+	}
+	if cfg.Agent == "claude" {
+		model, effort := s.claudeDefaults(ownerID)
+		if cfg.Model == "" {
+			cfg.Model = model
+		}
+		cfg.Effort = effort
 	}
 	if s.mustUseOwnGit(context.Background(), ownerID) {
 		if connection, err := s.gitConnectionFor(context.Background(), ownerID, "", cfg.RepositoryURL); err != nil || connection == nil {
 			return nil, http.StatusForbidden, fmt.Errorf("the task's owner has no git host connection for this repository; connect it under Settings → Keys & connections")
-		}
-	}
-	if ownerID != "" && strings.TrimSpace(req.ForgejoToken) == "" {
-		// Tasks use their owner's git host connection, for cloning and for
-		// opening the pull request. Members never use the server's token.
-		if forgejoURL, token, ok := s.ownForgejo(context.Background(), ownerID, "", cfg.RepositoryURL); ok {
-			cfg.ForgejoURL, cfg.ForgejoToken = forgejoURL, token
-		} else if cfg.CreatePR && s.mustUseOwnGit(context.Background(), ownerID) {
-			return nil, http.StatusForbidden, errNoOwnForgejo
 		}
 	}
 	id, err := taskpkg.NewID()
@@ -109,12 +135,15 @@ func (s *Server) submitTaskFor(req CreateTaskRequest, scheduleID string, ownerID
 	}
 	cfg.TaskID = id
 	task := &Task{ID: id, OwnerID: ownerID, ExternalID: strings.TrimSpace(req.ExternalID), Status: "queued", Phase: "queued", Mode: cfg.ExecutionMode, CreatedAt: time.Now().UTC(), TaskDetails: TaskDetails{
-		Repo:       cfg.RepositoryURL,
-		Prompt:     cfg.Task,
-		BaseBranch: cfg.BaseBranch,
-		Agent:      cfg.Agent,
-		Model:      cfg.Model,
-		ScheduleID: scheduleID,
+		Repo:              cfg.RepositoryURL,
+		Prompt:            cfg.Task,
+		BaseBranch:        cfg.BaseBranch,
+		Agent:             cfg.Agent,
+		Model:             cfg.Model,
+		ScheduleID:        scheduleID,
+		ReviewStep:        req.reviewStep,
+		ReviewPullRequest: req.reviewPullRequest,
+		Labels:            req.Labels,
 	}}
 	if cfg.KeepSandbox {
 		task.Sandbox = sandboxInfo(id, cfg.PublishPorts)
@@ -137,6 +166,12 @@ type TaskResult struct {
 	Commit         string
 	PullRequestURL string
 	ChangedFiles   int
+	// Review is what the agent wrote to .git/ANVIL_REVIEW.json, for runs
+	// with ReviewOutput.
+	Review string
+	// Output is what the agent wrote to .git/ANVIL_OUTPUT, for runs with
+	// ReturnOutput.
+	Output string
 }
 
 type taskResultKey struct{}
@@ -204,8 +239,12 @@ func (s *Server) runTask(ctx context.Context, id string, cfg config.RunConfig) {
 			t.Commit = result.Commit
 			t.PullRequestURL = result.PullRequestURL
 			t.ChangedFiles = result.ChangedFiles
+			t.Review = result.Review
+			t.Output = result.Output
 		})
 	})
+	ctx = context.WithValue(ctx, taskTranscriptKey{}, func(data []byte) { s.saveTaskTranscript(id, data) })
+	ctx = s.taskBrain2Context(ctx, id)
 	err := s.executor(ctx, cfg, s.logger.With("task_id", id))
 	s.updateTask(id, func(t *Task) {
 		t.EndedAt = time.Now().UTC()

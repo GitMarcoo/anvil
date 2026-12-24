@@ -1,10 +1,9 @@
 package server
 
 import (
+	"anvil/internal/forge"
 	"context"
-	"fmt"
 	"net/http"
-	"net/url"
 	"sync"
 	"time"
 )
@@ -51,7 +50,7 @@ func (c *pullRequestStateCache) put(key, state string) {
 
 // listPullRequestStates reports whether the pull requests of the person's
 // workspaces and their sessions are open, merged or closed, by URL. Ones that
-// can't be read (no access, or a host other than Forgejo or Gitea) are left out.
+// can't be read (no access, or an unsupported host) are left out.
 func (s *Server) listPullRequestStates(w http.ResponseWriter, r *http.Request) {
 	type lookup struct{ owner, repo, url string }
 	seen := map[lookup]bool{}
@@ -62,7 +61,7 @@ func (s *Server) listPullRequestStates(w http.ResponseWriter, r *http.Request) {
 		}
 		urls := []string{session.PullRequestURL}
 		for _, thread := range session.Threads {
-			urls = append(urls, thread.PullRequestURL)
+			urls = append(append(urls, thread.PullRequestURL), thread.PullRequestURLs...)
 		}
 		for _, raw := range urls {
 			if raw != "" {
@@ -105,27 +104,18 @@ func (s *Server) listPullRequestStates(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) readPullRequestState(ctx context.Context, ownerID, repoURL, prURL string) string {
-	owner, repo, number, err := pullRequestNumber(prURL)
+	number, err := forge.PullRequestNumber(prURL)
 	if err != nil {
 		return ""
 	}
-	client, err := s.followUpClient(ctx, ownerID, repoURL)
-	if err != nil {
+	host, repo, err := s.gitHost(ctx, ownerID, "", repoURL)
+	if err != nil || !forge.OnHost(host, prURL, repoURL) {
 		return ""
 	}
-	var pull struct {
-		State  string `json:"state"`
-		Merged bool   `json:"merged"`
-	}
-	if err := client.API(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/%s/pulls/%d", url.PathEscape(owner), url.PathEscape(repo), number), nil, &pull); err != nil {
+	pull, err := host.PullRequest(ctx, repo, number)
+	if err != nil {
 		s.logger.Debug("read pull request state", "url", prURL, "error", err)
 		return ""
 	}
-	switch {
-	case pull.Merged:
-		return "merged"
-	case pull.State == "open":
-		return "open"
-	}
-	return "closed"
+	return pull.State
 }

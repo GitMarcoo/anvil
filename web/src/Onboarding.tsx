@@ -35,6 +35,7 @@ function Step({ index, title, done, children }: { index: number; title: string; 
 function TokenStep({ hasPassword, onCreated, onOpenSettings }: { hasPassword: boolean; onCreated: () => void; onOpenSettings: () => void }) {
   const [form, setForm] = useState({ name: "Claude Code", expiresInDays: 90, password: "" });
   const [token, setToken] = useState("");
+  const [warning, setWarning] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const command = `claude mcp add --transport http anvil ${window.location.origin}/anvil/mcp --header "Authorization: Bearer ${token}"`;
@@ -42,15 +43,16 @@ function TokenStep({ hasPassword, onCreated, onOpenSettings }: { hasPassword: bo
   if (token) return <div className="token-reveal" role="status">
     <strong>Run this on your computer. Anvil won’t show the token again.</strong>
     <div className="settings-command"><code>{command}</code><Copy text={command} /></div>
+    {warning && <p className="settings-hint token-warning">{warning} Claude Code's Anvil connection needs it.</p>}
     <small>Added Anvil to Claude Code before? Run <code>claude mcp remove anvil</code> first. Scripts that call Anvil’s API can use the same token as <code>Authorization: Bearer …</code>.</small>
-    <button type="button" className="system-text-button" onClick={() => { setToken(""); onCreated(); }}>Done, I’ve run it</button>
+    <button type="button" className="system-text-button" onClick={() => { setToken(""); setWarning(""); onCreated(); }}>Done, I’ve run it</button>
   </div>;
   if (!hasPassword) return <p className="settings-hint">Creating a token asks for your Anvil password, and you signed up with a sign-in provider. <button type="button" className="system-text-button" onClick={onOpenSettings}>Set a password in Settings</button></p>;
   return <form className="account-row token-form" onSubmit={(event) => {
     event.preventDefault();
     setBusy(true); setError("");
-    authRequest<{ token: string }>("/me/tokens", { method: "POST", body: JSON.stringify(form) })
-      .then((result) => setToken(result.token))
+    authRequest<{ token: string; warning?: string }>("/me/tokens", { method: "POST", body: JSON.stringify(form) })
+      .then((result) => { setToken(result.token); setWarning(result.warning || ""); })
       .catch((createError) => setError(message(createError)))
       .finally(() => setBusy(false));
   }}>

@@ -4,13 +4,17 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 const testTranscript = `{"type":"summary","summary":"Fix login"}
@@ -134,7 +138,7 @@ func TestAgentChatReadsTheTranscriptFromWhereItLeftOff(t *testing.T) {
 			return []byte("Do you want to proceed?\n❯ 1. Yes\n  2. No\n"), nil
 		}
 		// Half a line at the end is left for the next read.
-		return []byte("ANVIL-TRANSCRIPT 900 100 " + file + "\n" + line + `{"type":"user"`), nil
+		return []byte("ANVIL-TRANSCRIPT 900 100 900 " + file + "\n" + line + `{"type":"user"`), nil
 	}
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/sessions/work/agent/chat?file="+file+"&offset=100", nil))
@@ -154,7 +158,7 @@ func TestAgentChatReadsTheTranscriptFromWhereItLeftOff(t *testing.T) {
 	if got.State != "waiting" || got.WaitingFor != "permission" || len(got.Options) != 2 || got.Options[1].Label != "No" {
 		t.Fatalf("prompt = %+v", got)
 	}
-	if !strings.Contains(scripts[0], "f='"+file+"'") || !strings.Contains(scripts[0], "-le \"$size\" ]; then off=100") {
+	if !strings.Contains(scripts[0], "f='"+file+"'") || !strings.Contains(scripts[0], "-le \"$size\" ]; then off=100; fi") {
 		t.Fatalf("script = %s", scripts[0])
 	}
 }
@@ -162,7 +166,7 @@ func TestAgentChatReadsTheTranscriptFromWhereItLeftOff(t *testing.T) {
 func TestAgentChatResetsWhenTheConversationChanges(t *testing.T) {
 	s, _ := chatTestServer(t)
 	s.codexCommand = func(context.Context, ...string) ([]byte, error) {
-		return []byte("ANVIL-TRANSCRIPT 10 0 /sandbox/.claude/projects/-work/new.jsonl\n"), nil
+		return []byte("ANVIL-TRANSCRIPT 10 0 10 /sandbox/.claude/projects/-work/new.jsonl\n"), nil
 	}
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/sessions/work/agent/chat?file=/sandbox/.claude/projects/-work/old.jsonl&offset=500", nil))
@@ -204,7 +208,7 @@ func TestAgentInputPastesTheMessageAndPressesEnter(t *testing.T) {
 		t.Fatalf("%d: %s", w.Code, w.Body.String())
 	}
 	encoded := base64.StdEncoding.EncodeToString([]byte(message))
-	for _, part := range []string{"has-session -t 'agent'", "printf '%s' '" + encoded + "' | base64 -d", "paste-buffer -p -d -b anvil-chat -t 'agent'", "send-keys -t 'agent' Enter"} {
+	for _, part := range []string{"has-session -t '=agent:'", "printf '%s' '" + encoded + "' | base64 -d", "paste-buffer -p -d -b 'anvil-chat-agent' -t '=agent:'", "send-keys -t '=agent:' Enter"} {
 		if !strings.Contains(script, part) {
 			t.Errorf("script lacks %q: %s", part, script)
 		}
@@ -224,17 +228,19 @@ func TestAgentInputKeys(t *testing.T) {
 		s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/sessions/work/agent/input", strings.NewReader(body)))
 		return w
 	}
-	if w := send(`{"key":"2"}`); w.Code != http.StatusOK || !strings.HasSuffix(script, "send-keys -t 'agent' 2") {
+	if w := send(`{"key":"2"}`); w.Code != http.StatusOK || !strings.HasSuffix(script, "send-keys -t '=agent:' 2") {
 		t.Fatalf("%d %s: %s", w.Code, w.Body.String(), script)
 	}
-	if w := send(`{"key":"escape"}`); w.Code != http.StatusOK || !strings.HasSuffix(script, "send-keys -t 'agent' Escape") {
+	if w := send(`{"key":"escape"}`); w.Code != http.StatusOK || !strings.HasSuffix(script, "send-keys -t '=agent:' Escape") {
 		t.Fatalf("%d: %s", w.Code, script)
 	}
 	if w := send(`{"key":"C-c; rm -rf /"}`); w.Code != http.StatusBadRequest {
 		t.Fatalf("unknown key: %d", w.Code)
 	}
-	if w := send(`{"text":"  "}`); w.Code != http.StatusBadRequest {
-		t.Fatalf("empty message: %d", w.Code)
+	for _, empty := range []string{`{"text":"  "}`, `{"text":"\u001b"}`} {
+		if w := send(empty); w.Code != http.StatusBadRequest {
+			t.Fatalf("empty message %s: %d", empty, w.Code)
+		}
 	}
 	output = "ANVIL-NO-AGENT\n"
 	if w := send(`{"text":"hello"}`); w.Code != http.StatusConflict {
@@ -261,7 +267,8 @@ func TestTranscriptHookRecordsThePath(t *testing.T) {
 		t.Fatalf("tool calls should not record the transcript: %s", data)
 	}
 	hooks := settings.Hooks["SessionStart"][0].Hooks
-	if len(hooks) != 2 {
+	// The state, the transcript's path, and clearing the subagents.
+	if len(hooks) != 3 || !strings.Contains(hooks[2].Command, "subagents.sh") {
 		t.Fatalf("SessionStart hooks = %+v", hooks)
 	}
 	path := "/sandbox/.claude/projects/-work/abc.jsonl"
@@ -272,5 +279,231 @@ func TestTranscriptHookRecordsThePath(t *testing.T) {
 	}
 	if got := readTranscriptRecord(transcriptRecordPath(workspace, "agent")); got != path {
 		t.Fatalf("recorded %q", got)
+	}
+}
+
+// Nothing in a message can end the paste, also not once parts are removed.
+func TestPasteTextHasNoControlCharacters(t *testing.T) {
+	for text, want := range map[string]string{
+		"a\x1b[201\x1b[201~~b":      "a[201[201~~b",
+		"a\u009b201~b\x03\x7f\x00c": "a201~bc",
+		"one\r\ntwo\rthree\tx\n\n":  "one\ntwo\nthree\tx",
+		"héllo ✓ 你好":                "héllo ✓ 你好",
+	} {
+		if got := pasteText(text); got != want {
+			t.Errorf("%q became %q, want %q", text, got, want)
+		}
+	}
+}
+
+func TestAgentInputTypesIntoTheAgentsTerminal(t *testing.T) {
+	s, _ := chatTestServer(t)
+	s.codexCommand = func(context.Context, ...string) ([]byte, error) {
+		t.Fatal("used sbx exec although Anvil's terminal runs the agent")
+		return nil, nil
+	}
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	process := &terminalProcess{pty: writer, clients: map[*terminalClient]struct{}{}, done: make(chan struct{})}
+	s.terminals = map[string]*terminalProcess{terminalKey("work", false): process}
+	chatPasteDelay = 0
+	t.Cleanup(func() { chatPasteDelay = 300 * time.Millisecond })
+	for _, body := range []string{`{"text":"Fix it\nnow\u001b[201\u001b[201~~\n"}`, `{"key":"2"}`, `{"key":"escape"}`, `{"key":"enter"}`} {
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/sessions/work/agent/input", strings.NewReader(body)))
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", body, w.Code, w.Body.String())
+		}
+	}
+	writer.Close()
+	typed, _ := io.ReadAll(reader)
+	if want := "\x1b[200~Fix it\nnow[201[201~~\x1b[201~\r" + "2" + "\x1b" + "\r"; string(typed) != want {
+		t.Fatalf("typed %q, want %q", typed, want)
+	}
+}
+
+func TestAskedQuestionsCarryTheChoices(t *testing.T) {
+	items := parseClaudeTranscript([]byte(`{"type":"assistant","uuid":"q","message":{"role":"assistant","content":[{"type":"tool_use","id":"t9","name":"AskUserQuestion","input":{"questions":[{"question":"Which one?","header":"Pick","multiSelect":false,"options":[{"label":"A","description":"first"},{"label":"B"}]},{"question":"","options":[{"label":"x"}]}]}}]}}`+"\n"), "")
+	if len(items) != 1 || len(items[0].Questions) != 1 {
+		t.Fatalf("items %+v", items)
+	}
+	question := items[0].Questions[0]
+	if question.Question != "Which one?" || question.Header != "Pick" || len(question.Options) != 2 || question.Options[0].Description != "first" {
+		t.Fatalf("question %+v", question)
+	}
+}
+
+func TestRecentScreenWithoutTmux(t *testing.T) {
+	process := &terminalProcess{clients: map[*terminalClient]struct{}{}, done: make(chan struct{})}
+	process.broadcast("old frame\r\n\x1b[2K\x1b[1A\x1b[2K\x1b[G")
+	process.broadcast("\x1b[1mDo you want to proceed?\x1b[0m\r\n\x1b[36m❯\x1b[39m 1. Yes\r\n  2. No\r\nprogress 10%\rprogress 100%")
+	screen, options := promptFromScreen(process.recentScreen())
+	if len(options) != 2 || options[0].Label != "Yes" || options[1].Label != "No" {
+		t.Fatalf("options %+v from %q", options, screen)
+	}
+	if !strings.HasSuffix(screen, "progress 100%") {
+		t.Fatalf("screen %q", screen)
+	}
+}
+
+// TestChatReadsTheEndFirstAndEarlierPartsOnRequest runs the read script on a
+// long conversation: the first read gives its end, reads with before give the
+// rest back to the start, and every message comes once, in order.
+func TestChatReadsTheEndFirstAndEarlierPartsOnRequest(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "projects", "-work", "long.jsonl")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var transcript strings.Builder
+	const count = 3000
+	for i := 0; i < count; i++ {
+		// Lines of different lengths, some long, so reads start mid-line.
+		fmt.Fprintf(&transcript, `{"type":"user","uuid":"m%d","message":{"role":"user","content":"message %d %s"}}`+"\n", i, i, strings.Repeat("x", (i*37)%900))
+	}
+	if err := os.WriteFile(path, []byte(transcript.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	read := func(file string, offset, before int64) chatResponse {
+		t.Helper()
+		output, err := exec.Command("sh", "-c", transcriptReadScript(path, "/work", file, offset, chatTailLimit, before)).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return transcriptReadResponse(output, file, offset, before, "/work")
+	}
+	first := read("", 0, 0)
+	if !first.Reset || first.More || first.Start == 0 || first.Offset != int64(transcript.Len()) {
+		t.Fatalf("first read: reset %v more %v start %d offset %d of %d", first.Reset, first.More, first.Start, first.Offset, transcript.Len())
+	}
+	if last := first.Items[len(first.Items)-1].Text; !strings.HasPrefix(last, fmt.Sprintf("message %d ", count-1)) {
+		t.Fatalf("first read ends with %q", last)
+	}
+	items := first.Items
+	start := first.Start
+	for reads := 0; start > 0; reads++ {
+		if reads > 10 {
+			t.Fatal("never reached the start")
+		}
+		earlier := read(first.File, first.Offset, start)
+		if earlier.Start >= start || earlier.Reset {
+			t.Fatalf("earlier read went from %d to %d", start, earlier.Start)
+		}
+		items = append(earlier.Items, items...)
+		start = earlier.Start
+	}
+	if len(items) != count {
+		t.Fatalf("%d messages, want %d", len(items), count)
+	}
+	for i, item := range items {
+		if fields := strings.Fields(item.Text); len(fields) < 2 || fields[1] != fmt.Sprint(i) {
+			t.Fatalf("message %d is %q", i, item.Text)
+		}
+	}
+	// Reading on from the end finds nothing new, and does not reset.
+	if again := read(first.File, first.Offset, 0); again.Reset || len(again.Items) != 0 {
+		t.Fatalf("reading on: %+v", again)
+	}
+}
+
+// Two messages to one agent are typed one after the other, never as one prompt.
+func TestAgentMessagesAreTypedOneAtATime(t *testing.T) {
+	s, _ := chatTestServer(t)
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	s.terminals = map[string]*terminalProcess{terminalKey("work", false): {pty: writer, clients: map[*terminalClient]struct{}{}, done: make(chan struct{})}}
+	chatPasteDelay = 20 * time.Millisecond
+	t.Cleanup(func() { chatPasteDelay = 300 * time.Millisecond })
+	handler := s.Handler()
+	var wait sync.WaitGroup
+	for range 5 {
+		wait.Go(func() {
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/sessions/work/agent/input", strings.NewReader(`{"text":"hello"}`)))
+			if w.Code != http.StatusOK {
+				t.Errorf("%d %s", w.Code, w.Body.String())
+			}
+		})
+	}
+	wait.Wait()
+	writer.Close()
+	typed, _ := io.ReadAll(reader)
+	if want := strings.Repeat("\x1b[200~hello\x1b[201~\r", 5); string(typed) != want {
+		t.Fatalf("typed %q", typed)
+	}
+}
+
+func TestKeyedLocksGiveUpWithTheirContext(t *testing.T) {
+	var locks keyedLocks
+	unlock, err := locks.lock(t.Context(), "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+	defer cancel()
+	if _, err := locks.lock(ctx, "a"); err == nil {
+		t.Fatal("locked twice")
+	}
+	other, err := locks.lock(t.Context(), "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other()
+	unlock()
+	if len(locks.locks) != 0 {
+		t.Fatalf("locks left: %v", locks.locks)
+	}
+}
+
+// The state of an agent that has exited is not its last report.
+func TestAgentChatSaysWhenTheAgentIsNotRunning(t *testing.T) {
+	s, workspace := chatTestServer(t)
+	if err := os.MkdirAll(filepath.Join(workspace, ".git", "anvil-terminal"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(agentStatePath(workspace, "agent"), []byte("working\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s.codexCommand = func(context.Context, ...string) ([]byte, error) { return nil, nil }
+	s.terminals = map[string]*terminalProcess{terminalKey("work", false): {exited: true, clients: map[*terminalClient]struct{}{}, done: make(chan struct{})}}
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/sessions/work/agent/chat", nil))
+	var response chatResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || response.State != "not-started" {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+}
+
+// A line longer than one read is passed over instead of read forever.
+func TestTranscriptReadsPassAnOverlongLine(t *testing.T) {
+	long := strings.Repeat("x", chatReadLimit)
+	header := "ANVIL-TRANSCRIPT 9999999 100 9999999 /h/.claude/projects/-w/a.jsonl\n"
+	response := transcriptReadResponse([]byte(header+long), "/h/.claude/projects/-w/a.jsonl", 100, 0, "/w")
+	if response.Offset != 100+int64(chatReadLimit) || !response.More || response.Reset {
+		t.Fatalf("offset %d more %v", response.Offset, response.More)
+	}
+	s := monitoringTestServer()
+	s.SetTranscriptDir(t.TempDir())
+	const id = "20261221-120000-abcd0123"
+	s.saveTaskTranscript(id, []byte(long+long+"\n"+testTranscript))
+	offset, items := int64(0), 0
+	for reads := 0; ; reads++ {
+		response, err := s.readStoredTranscript(id, storedTranscriptFile, offset)
+		if err != nil || reads > 5 {
+			t.Fatalf("read %d at %d: %v", reads, offset, err)
+		}
+		offset, items = response.Offset, items+len(response.Items)
+		if !response.More {
+			break
+		}
+	}
+	if items == 0 {
+		t.Fatal("nothing after the long line was shown")
 	}
 }

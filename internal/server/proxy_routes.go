@@ -39,7 +39,7 @@ func isOpenCodeCookieRoute(r *http.Request) bool {
 	if openCodeSessionIDFromCookie(r) == "" {
 		return false
 	}
-	for _, prefix := range []string{"/ui", "/opencode", "/sessions", "/tasks", "/schedules", "/settings", "/system", "/anvil", "/config", "/repositories", "/healthz", "/openapi.json", "/auth", "/me", "/admin", "/workspace-templates", "/broker", "/integrations"} {
+	for _, prefix := range []string{"/ui", "/opencode", "/sessions", "/tasks", "/events", "/schedules", "/settings", "/system", "/anvil", "/config", "/repositories", "/healthz", "/openapi.json", "/auth", "/me", "/admin", "/workspace-templates", "/broker", "/integrations", "/pr-reviews", "/notes", "/brain2", "/webhooks", "/environments"} {
 		if r.URL.Path == prefix || strings.HasPrefix(r.URL.Path, prefix+"/") {
 			return false
 		}

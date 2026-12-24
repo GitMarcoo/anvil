@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"time"
 
 	"anvil/internal/config"
@@ -56,6 +57,7 @@ func newServeCommand() *cobra.Command {
 			defer sessionStore.Close()
 			srv := server.NewWithSessionPublisher(executeRun, createSession, removeSession, publishSession, logger)
 			srv.SetGitClient(gitpkg.NewClient())
+			srv.SetTranscriptDir(filepath.Join(filepath.Dir(cfg.DBPath), "transcripts"))
 			srv.SetVersion(version)
 			srv.SetSessionRestarter(func(ctx context.Context, session *server.Session, logger *slog.Logger) {
 				if session.Mode == "terminal" {
@@ -85,6 +87,21 @@ func newServeCommand() *cobra.Command {
 			if err := enableAccounts(cmd.Context(), srv, sessionStore, logger); err != nil {
 				return err
 			}
+			// Needs the accounts: it updates interrupted reviews' comments, with
+			// their owner's connection.
+			if err := srv.SetReviewStore(cmd.Context(), sessionStore); err != nil {
+				return fmt.Errorf("load pull request reviews: %w", err)
+			}
+			if err := srv.SetBrain2Store(cmd.Context(), sessionStore); err != nil {
+				return fmt.Errorf("load brain2 settings: %w", err)
+			}
+			srv.StartBrain2(cmd.Context())
+			if err := srv.SetPreferenceStore(cmd.Context(), sessionStore); err != nil {
+				return fmt.Errorf("load preferences: %w", err)
+			}
+			if err := srv.SetNoteStore(cmd.Context(), sessionStore, filepath.Join(filepath.Dir(cfg.DBPath), "notes")); err != nil {
+				return fmt.Errorf("load notes: %w", err)
+			}
 			srv.SetIntegrationRecords(sessionStore)
 			srv.AddIntegration(linear.New(srv.IntegrationHost(), logger))
 			srv.WarmSettings()
@@ -101,6 +118,7 @@ func newServeCommand() *cobra.Command {
 				defer cancel()
 				warmUpAndCleanUp(ctx, deletedSessions, logger)
 			}()
+			srv.StartReviewPolling(cmd.Context())
 			go srv.RunScheduler(cmd.Context())
 			go srv.RunSleeper(cmd.Context())
 			go srv.StartIntegrations(cmd.Context())

@@ -46,6 +46,26 @@ func open(base, name string) (*os.Root, string, error) {
 	return root, path, nil
 }
 
+// ReadDir lists at most limit entries of name, a directory inside base, in no
+// particular order, without following links out.
+func ReadDir(base, name string, limit int) ([]fs.DirEntry, error) {
+	root, path, err := open(base, name)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	dir, err := root.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	entries, err := dir.ReadDir(limit)
+	if errors.Is(err, io.EOF) {
+		return nil, nil
+	}
+	return entries, err
+}
+
 // ReadFile reads name, a regular file inside base of at most limit bytes.
 func ReadFile(base, name string, limit int64) ([]byte, error) {
 	data, _, err := ReadFileInfo(base, name, limit)

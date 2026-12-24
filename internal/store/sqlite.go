@@ -109,6 +109,8 @@ func (s *SQLite) migrate(ctx context.Context) error {
 		{name: "sleep_reason", def: "TEXT NOT NULL DEFAULT ''"},
 		{name: "keep_awake_until", def: "TEXT NOT NULL DEFAULT ''"},
 		{name: "threads_json", def: "TEXT NOT NULL DEFAULT ''"},
+		{name: "labels_json", def: "TEXT NOT NULL DEFAULT ''"},
+		{name: "pull_request_urls_json", def: "TEXT NOT NULL DEFAULT ''"},
 	} {
 		if _, err := s.addColumnIfMissing(ctx, "sessions", column.name, column.def); err != nil {
 			return err
@@ -145,6 +147,15 @@ func (s *SQLite) migrate(ctx context.Context) error {
 		created_at TEXT NOT NULL
 	)`); err != nil {
 		return fmt.Errorf("migrate schedules: %w", err)
+	}
+	for _, table := range []string{"review_repos", "review_loops", "brain2_settings", "notes", "user_preferences"} {
+		if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+table+` (
+			id TEXT PRIMARY KEY,
+			item_json TEXT NOT NULL,
+			created_at TEXT NOT NULL
+		)`); err != nil {
+			return fmt.Errorf("migrate %s: %w", table, err)
+		}
 	}
 	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS workspace_templates (
 		id TEXT PRIMARY KEY,
@@ -258,7 +269,7 @@ func (s *SQLite) addColumnIfMissing(ctx context.Context, table string, name stri
 }
 
 func (s *SQLite) LoadSessions(ctx context.Context) ([]*server.Session, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, owner_id, sleep_reason, keep_awake_until, threads_json, status, error, mode, agent, title, model, template, debug_enabled, ide_access_user, is_main, auto_start, repo, workspace_path, sandbox_name, ssh_host, attach_command, shell_command, web_url, open_code_session_id, published_ports, publish_branch, pull_request_url, last_published_commit, created_at, ended_at FROM sessions WHERE status != 'deleted' ORDER BY created_at`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, owner_id, sleep_reason, keep_awake_until, threads_json, labels_json, pull_request_urls_json, status, error, mode, agent, title, model, template, debug_enabled, ide_access_user, is_main, auto_start, repo, workspace_path, sandbox_name, ssh_host, attach_command, shell_command, web_url, open_code_session_id, published_ports, publish_branch, pull_request_url, last_published_commit, created_at, ended_at FROM sessions WHERE status != 'deleted' ORDER BY created_at`)
 	if err != nil {
 		return nil, err
 	}
@@ -274,13 +285,23 @@ func (s *SQLite) LoadSessions(ctx context.Context) ([]*server.Session, error) {
 		var autoStart int
 		var createdAt string
 		var endedAt string
-		var keepAwake, threadsJSON string
-		if err := rows.Scan(&session.ID, &session.OwnerID, &session.SleepReason, &keepAwake, &threadsJSON, &session.Status, &session.Error, &session.Mode, &session.Agent, &session.Title, &session.Model, &session.Template, &debugEnabled, &session.IDEAccessUser, &isMain, &autoStart, &session.RepositoryURL, &session.WorkspacePath, &sandbox.Name, &sandbox.SSHHost, &sandbox.AttachCommand, &sandbox.ShellCommand, &sandbox.WebURL, &sandbox.OpenCodeSessionID, &portsJSON, &session.PublishBranch, &session.PullRequestURL, &session.LastPublishedCommit, &createdAt, &endedAt); err != nil {
+		var keepAwake, threadsJSON, labelsJSON, pullRequestsJSON string
+		if err := rows.Scan(&session.ID, &session.OwnerID, &session.SleepReason, &keepAwake, &threadsJSON, &labelsJSON, &pullRequestsJSON, &session.Status, &session.Error, &session.Mode, &session.Agent, &session.Title, &session.Model, &session.Template, &debugEnabled, &session.IDEAccessUser, &isMain, &autoStart, &session.RepositoryURL, &session.WorkspacePath, &sandbox.Name, &sandbox.SSHHost, &sandbox.AttachCommand, &sandbox.ShellCommand, &sandbox.WebURL, &sandbox.OpenCodeSessionID, &portsJSON, &session.PublishBranch, &session.PullRequestURL, &session.LastPublishedCommit, &createdAt, &endedAt); err != nil {
 			return nil, err
 		}
 		if threadsJSON != "" {
 			if err := json.Unmarshal([]byte(threadsJSON), &session.Threads); err != nil {
 				return nil, fmt.Errorf("decode sessions of workspace %s: %w", session.ID, err)
+			}
+		}
+		if labelsJSON != "" {
+			if err := json.Unmarshal([]byte(labelsJSON), &session.Labels); err != nil {
+				return nil, fmt.Errorf("decode labels of session %s: %w", session.ID, err)
+			}
+		}
+		if pullRequestsJSON != "" {
+			if err := json.Unmarshal([]byte(pullRequestsJSON), &session.PullRequestURLs); err != nil {
+				return nil, fmt.Errorf("decode pull requests of session %s: %w", session.ID, err)
 			}
 		}
 		if keepAwake != "" {
@@ -449,10 +470,26 @@ func (s *SQLite) SaveSession(ctx context.Context, session *server.Session) error
 		}
 		threadsJSON = string(encoded)
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO sessions (id, owner_id, sleep_reason, keep_awake_until, threads_json, status, error, mode, agent, title, model, template, debug_enabled, ide_access_user, is_main, auto_start, repo, workspace_path, sandbox_name, ssh_host, attach_command, shell_command, web_url, open_code_session_id, published_ports, publish_branch, pull_request_url, last_published_commit, created_at, ended_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET owner_id=excluded.owner_id, sleep_reason=excluded.sleep_reason, keep_awake_until=excluded.keep_awake_until, threads_json=excluded.threads_json, status=excluded.status, error=excluded.error, mode=excluded.mode, agent=excluded.agent, title=excluded.title, model=excluded.model, template=excluded.template, debug_enabled=excluded.debug_enabled, ide_access_user=excluded.ide_access_user, is_main=excluded.is_main, auto_start=excluded.auto_start, repo=excluded.repo, workspace_path=excluded.workspace_path, sandbox_name=excluded.sandbox_name, ssh_host=excluded.ssh_host, attach_command=excluded.attach_command, shell_command=excluded.shell_command, web_url=excluded.web_url, open_code_session_id=excluded.open_code_session_id, published_ports=excluded.published_ports, publish_branch=excluded.publish_branch, pull_request_url=excluded.pull_request_url, last_published_commit=excluded.last_published_commit, created_at=excluded.created_at, ended_at=excluded.ended_at`,
-		session.ID, session.OwnerID, session.SleepReason, formatTime(session.KeepAwakeUntil), threadsJSON, session.Status, session.Error, session.Mode, session.Agent, session.Title, session.Model, session.Template, debugEnabled, session.IDEAccessUser, isMain, autoStart, session.RepositoryURL, session.WorkspacePath, sandbox.Name, sandbox.SSHHost, sandbox.AttachCommand, sandbox.ShellCommand, sandbox.WebURL, sandbox.OpenCodeSessionID, string(portsJSON), session.PublishBranch, session.PullRequestURL, session.LastPublishedCommit, formatTime(session.CreatedAt), formatTime(session.EndedAt))
+	labelsJSON := ""
+	if len(session.Labels) > 0 {
+		encoded, err := json.Marshal(session.Labels)
+		if err != nil {
+			return err
+		}
+		labelsJSON = string(encoded)
+	}
+	pullRequestsJSON := ""
+	if len(session.PullRequestURLs) > 0 {
+		encoded, err := json.Marshal(session.PullRequestURLs)
+		if err != nil {
+			return err
+		}
+		pullRequestsJSON = string(encoded)
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO sessions (id, owner_id, sleep_reason, keep_awake_until, threads_json, labels_json, pull_request_urls_json, status, error, mode, agent, title, model, template, debug_enabled, ide_access_user, is_main, auto_start, repo, workspace_path, sandbox_name, ssh_host, attach_command, shell_command, web_url, open_code_session_id, published_ports, publish_branch, pull_request_url, last_published_commit, created_at, ended_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET owner_id=excluded.owner_id, sleep_reason=excluded.sleep_reason, keep_awake_until=excluded.keep_awake_until, threads_json=excluded.threads_json, labels_json=excluded.labels_json, pull_request_urls_json=excluded.pull_request_urls_json, status=excluded.status, error=excluded.error, mode=excluded.mode, agent=excluded.agent, title=excluded.title, model=excluded.model, template=excluded.template, debug_enabled=excluded.debug_enabled, ide_access_user=excluded.ide_access_user, is_main=excluded.is_main, auto_start=excluded.auto_start, repo=excluded.repo, workspace_path=excluded.workspace_path, sandbox_name=excluded.sandbox_name, ssh_host=excluded.ssh_host, attach_command=excluded.attach_command, shell_command=excluded.shell_command, web_url=excluded.web_url, open_code_session_id=excluded.open_code_session_id, published_ports=excluded.published_ports, publish_branch=excluded.publish_branch, pull_request_url=excluded.pull_request_url, last_published_commit=excluded.last_published_commit, created_at=excluded.created_at, ended_at=excluded.ended_at`,
+		session.ID, session.OwnerID, session.SleepReason, formatTime(session.KeepAwakeUntil), threadsJSON, labelsJSON, pullRequestsJSON, session.Status, session.Error, session.Mode, session.Agent, session.Title, session.Model, session.Template, debugEnabled, session.IDEAccessUser, isMain, autoStart, session.RepositoryURL, session.WorkspacePath, sandbox.Name, sandbox.SSHHost, sandbox.AttachCommand, sandbox.ShellCommand, sandbox.WebURL, sandbox.OpenCodeSessionID, string(portsJSON), session.PublishBranch, session.PullRequestURL, session.LastPublishedCommit, formatTime(session.CreatedAt), formatTime(session.EndedAt))
 	if err != nil {
 		return fmt.Errorf("save session %s: %w", session.ID, err)
 	}
@@ -468,4 +505,92 @@ func formatTime(value time.Time) string {
 
 func parseTime(value string) (time.Time, error) {
 	return time.Parse(time.RFC3339Nano, value)
+}
+
+func loadJSONRows[T any](ctx context.Context, s *SQLite, table string) ([]*T, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT item_json FROM `+table+` ORDER BY created_at`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []*T
+	for rows.Next() {
+		var encoded string
+		if err := rows.Scan(&encoded); err != nil {
+			return nil, err
+		}
+		var item T
+		if err := json.Unmarshal([]byte(encoded), &item); err != nil {
+			return nil, fmt.Errorf("decode %s: %w", table, err)
+		}
+		items = append(items, &item)
+	}
+	return items, rows.Err()
+}
+
+func (s *SQLite) saveJSONRow(ctx context.Context, table, id string, createdAt time.Time, item any) error {
+	encoded, err := json.Marshal(item)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO `+table+` (id, item_json, created_at) VALUES (?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET item_json=excluded.item_json`, id, string(encoded), formatTime(createdAt))
+	if err != nil {
+		return fmt.Errorf("save %s %s: %w", table, id, err)
+	}
+	return nil
+}
+
+func (s *SQLite) LoadReviewRepos(ctx context.Context) ([]*server.ReviewRepo, error) {
+	return loadJSONRows[server.ReviewRepo](ctx, s, "review_repos")
+}
+
+func (s *SQLite) SaveReviewRepo(ctx context.Context, repo *server.ReviewRepo) error {
+	return s.saveJSONRow(ctx, "review_repos", repo.ID, repo.CreatedAt, repo)
+}
+
+func (s *SQLite) DeleteReviewRepo(ctx context.Context, id string) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM review_repos WHERE id = ?`, id); err != nil {
+		return fmt.Errorf("delete review repository %s: %w", id, err)
+	}
+	return nil
+}
+
+func (s *SQLite) LoadBrain2Settings(ctx context.Context) ([]*server.Brain2Settings, error) {
+	return loadJSONRows[server.Brain2Settings](ctx, s, "brain2_settings")
+}
+
+func (s *SQLite) SaveBrain2Settings(ctx context.Context, settings *server.Brain2Settings) error {
+	return s.saveJSONRow(ctx, "brain2_settings", "owner:"+settings.OwnerID, settings.CreatedAt, settings)
+}
+
+func (s *SQLite) LoadUserPreferences(ctx context.Context) ([]*server.UserPreferences, error) {
+	return loadJSONRows[server.UserPreferences](ctx, s, "user_preferences")
+}
+
+func (s *SQLite) SaveUserPreferences(ctx context.Context, preferences *server.UserPreferences) error {
+	return s.saveJSONRow(ctx, "user_preferences", "owner:"+preferences.OwnerID, preferences.CreatedAt, preferences)
+}
+
+func (s *SQLite) LoadNotes(ctx context.Context) ([]*server.Note, error) {
+	return loadJSONRows[server.Note](ctx, s, "notes")
+}
+
+func (s *SQLite) SaveNote(ctx context.Context, note *server.Note) error {
+	return s.saveJSONRow(ctx, "notes", note.ID, note.CreatedAt, note)
+}
+
+func (s *SQLite) DeleteNote(ctx context.Context, id string) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM notes WHERE id = ?`, id); err != nil {
+		return fmt.Errorf("delete note %s: %w", id, err)
+	}
+	return nil
+}
+
+func (s *SQLite) LoadReviewLoops(ctx context.Context) ([]*server.ReviewLoop, error) {
+	return loadJSONRows[server.ReviewLoop](ctx, s, "review_loops")
+}
+
+func (s *SQLite) SaveReviewLoop(ctx context.Context, loop *server.ReviewLoop) error {
+	return s.saveJSONRow(ctx, "review_loops", loop.ID, loop.CreatedAt, loop)
 }

@@ -28,17 +28,17 @@ Anvil has its own user accounts, stored in its SQLite database. Each person only
 - **First start:** with no accounts yet, Anvil logs a setup code (`sudo journalctl -u anvil | grep setup_code`). Open the web UI, enter it and create the first administrator. Everything that existed before accounts moves to that account. Set `ANVIL_SETUP_CODE` to choose the code yourself.
 - **From the command line:** `anvil user create --admin --email you@example.com` (password on standard input), `anvil user reset-password --email …` and `anvil user list`. Use `--db-path` or `ANVIL_DB_PATH` when the database is not at the default path, and restart Anvil after creating the first account.
 - **More people:** an administrator creates an invite link under Settings → Users. Links expire after 7 days and work once.
-- **Scripts and MCP clients:** create a personal access token under Settings → Your account and send `Authorization: Bearer anv_…`. The existing `ANVIL_MCP_TOKEN` still works for `/anvil/mcp`, acting as the first administrator.
+- **Scripts and MCP clients:** create a personal access token under Settings → Your account and send `Authorization: Bearer anv_…`. A token can be limited to tasks, workspaces or reading. To build your own automation on Anvil, see [docs/automation.md](docs/automation.md). The existing `ANVIL_MCP_TOKEN` still works for `/anvil/mcp`, acting as the first administrator.
 - **Keys & connections:** each person connects their own git hosts, model keys, MCP servers and tool tokens under Settings → Keys & connections. Secrets are encrypted with the master key (`/etc/anvil/master.key`, created by `install.sh`; or `ANVIL_MASTER_KEY` / `ANVIL_MASTER_KEY_FILE`). Members must connect their own git host; only administrators use the server's SSH access and Forgejo token.
 - **Sign in with Forgejo, Gitea, GitHub, GitLab or OpenID Connect:** an administrator adds the OAuth app under Settings → Sign-in options. Signing in with a git host can also connect it for agents.
-- **Agents push and open merge requests themselves:** each sandbox gets a session token. Its git sends fetches and pushes through Anvil (`/broker/git/…`), which refuses protected branches (`main`, `master` by default) and adds the owner's token, so the token never enters the sandbox. Agents get an `anvil` MCP server with `create_merge_request`, `merge_request_status`, `list_merge_request_comments`, issue tools and more (Forgejo and Gitea). Every push, refused push and merge request is listed under the connection's Activity.
+- **Agents push and open merge requests themselves:** each sandbox gets a session token. Its git sends fetches and pushes through Anvil (`/broker/git/…`), which refuses protected branches (`main`, `master` by default) and adds the owner's token, so the token never enters the sandbox. Agents get an `anvil` MCP server with `create_merge_request`, `merge_request_status`, `list_merge_request_comments`, issue tools and more (Forgejo, Gitea, GitLab and GitHub). Every push, refused push and merge request is listed under the connection's Activity.
 - **Linear:** delegate an issue to Anvil, or mention it, and Anvil works on it in a workspace on the issue's branch and reports in the issue; reply in Linear or open the workspace to steer it. An administrator sets up the Linear app under Settings → Linear, and each person links their Linear account there. Anvil must be reachable over HTTPS (`ANVIL_PUBLIC_URL`) for Linear's webhooks. Design and status: [docs/linear-agent.md](docs/linear-agent.md).
 
 ## Workspaces, sleep, schedules and environments
 
 - **Sandboxes sleep on their own** after `ANVIL_IDLE_TIMEOUT` (30 minutes) without use; files and history stay, and opening the workspace wakes it. The header shows "Sleeps in …" and **Keep awake 2 h**.
 - **Several sessions per workspace:** "+ New session" above the panels starts another agent on its own branch and git worktree in the same sandbox. Each can be merged into Main or get its own pull request.
-- **Studio** shows every workspace as a room and every agent at its own cubicle, with what it is doing. Click an agent to watch its screen without disturbing it, or press **Reply here** to type to it; Claude Code agents show their chat instead, so you can answer them right there. The panel floats over the office: drag it wider, expand it over the whole page, or click the office to close it.
+- **Studio** shows every workspace as a room and every agent at its own cubicle, with what it is doing; a Claude Code agent's running subagents sit beside its desk as small workers. Click an agent to watch its screen without disturbing it, or press **Reply here** to type to it; Claude Code agents show their chat instead, so you can answer them right there. The panel opens beside the office, so you can click from agent to agent: drag it wider or expand it over the whole page. On narrow windows and phones it covers the lower half. **Stop agent** in the panel ends only that agent and **Stop workspace** the whole sandbox; files and conversations are kept. Every agent is named after someone famous, from history or anime, with its session, schedule or role underneath. On a wide window, close the panel with × or Escape.
 - **Schedules can use Claude Code** as well as OpenCode, and their runs show up in the Studio's **Scheduled runs** room.
 - **Schedules follow up:** while a schedule's last pull request is open, the next run continues that branch, reads the review comments and CI results first, and pushes to the same pull request. It can also skip, or always start fresh.
 - **Environments** (Settings → Environments): pick an agent and tools; Anvil generates a Dockerfile, builds it with the host's Docker, versions it, and adds the environment's agent guide to the agent's instructions. **Save as environment** on a running workspace captures what was installed there.
@@ -234,9 +234,9 @@ These endpoints inherit Anvil's existing **unauthenticated API** access model an
 - `--validation-command`: required validation command; may be supplied multiple times. Parsed into program and arguments, not executed through `sh -c`. It runs inside the task's sandbox (or, when publishing a workspace, the workspace's sandbox), never on the Anvil host, because it runs code the agent wrote.
 - `--commit-message`: commit message. Default `Apply Anvil task <task-id>`.
 - `--create-pr`: stage, commit, push the agent branch, and create a pull request. Default false.
-- `--forge-provider`: forge provider used for pull requests. Default `forgejo`.
-- `--forgejo-url`: Forgejo base URL used for pull requests, such as `https://git.example.com`.
-- `--forgejo-token`: Forgejo API token used for pull requests. Prefer `ANVIL_FORGEJO_TOKEN` over this flag to avoid shell history exposure.
+- `--forge-provider`: git host used for pull requests: `forgejo` (default), `gitea`, `gitlab` or `github`.
+- `--forgejo-url`: web address of the git host used for pull requests, such as `https://git.example.com` (the flag keeps its name for every provider).
+- `--forgejo-token`: API token of that git host, used for pull requests. Prefer `ANVIL_FORGEJO_URL` with `ANVIL_FORGEJO_TOKEN` over this flag to avoid shell history exposure.
 - `--pr-reviewer`: pull request reviewer username; may be supplied multiple times.
 - `--author-name`: Anvil bot commit author name. Default `Anvil Bot`.
 - `--author-email`: Anvil bot commit author email. Default `anvil@example.invalid`.
@@ -265,9 +265,9 @@ Configuration precedence is CLI flags, then environment variables, then defaults
 - `ANVIL_DB_PATH`: SQLite database path for persistent Anvil state.
 - `ANVIL_AUTHOR_NAME`: default commit author name.
 - `ANVIL_AUTHOR_EMAIL`: default commit author email.
-- `ANVIL_FORGE_PROVIDER`: default forge provider. Currently only `forgejo` is supported.
+- `ANVIL_FORGE_PROVIDER`: default git host for pull requests: `forgejo`, `gitea`, `gitlab` or `github`. Tasks and workspaces of people with their own connection use that connection's host instead.
 - `ANVIL_FORGEJO_URL`: Forgejo base URL used for pull requests.
-- `ANVIL_FORGEJO_TOKEN`: Forgejo API token used for pull requests.
+- `ANVIL_FORGEJO_TOKEN`: Forgejo API token used for pull requests at `ANVIL_FORGEJO_URL`. Another address (`--forgejo-url`, or `forgejoURL` over the API) needs its own token.
 - `ANVIL_PR_REVIEWERS`: comma-separated pull request reviewer usernames.
 - `ANVIL_SERVE_ADDRESS`: HTTP server listen address. Default `:8080`.
 
@@ -282,8 +282,8 @@ When `--create-pr` is set and meaningful changes exist, Anvil:
 3. Stages changed files.
 4. Creates a commit on the existing `agent/<task-id>` branch.
 5. Pushes the current `agent/<task-id>` branch without force-pushing.
-6. Creates a Forgejo pull request from the pushed branch to the base branch.
-7. Assigns the pull request to the authenticated Forgejo token user and requests configured reviewers.
+6. Creates a pull request (a merge request on GitLab) from the pushed branch to the base branch.
+7. Assigns the pull request to the token's user and requests configured reviewers.
 
 Git on the Anvil host never trusts the workspace's `.git`, which the sandbox can change: it reads only the repository's format, remotes and branches from its config, runs no hooks, refuses links in `.git`, and pushes only over https, http or ssh.
 
@@ -420,6 +420,61 @@ Automated tasks can run on a schedule. In the dashboard, choose a frequency unde
 
 Runs missed while Anvil is down are skipped rather than replayed, and a run is skipped while the previous run of the same schedule is still active. Tokens are not stored with a schedule; runs use the server's configuration. Task runs record their repository, prompt, branch, commit and pull request link. The agent writes the pull request's title and description itself, in `.git/ANVIL_MERGE_REQUEST.md` (never committed), so the pull request says what changed and why rather than repeating the task; Anvil adds the changed files, validation results and the task, folded away. A run whose agent wrote no summary gets the description from the task, as before.
 
+## Pull Request Reviews
+
+Anvil can review every new pull request in a repository and fix what it finds. A reviewer agent reviews the pull request. If it finds something to fix, an implementer agent fixes it on the pull request's own branch and pushes, and the reviewer looks again, for at most `max_rounds` rounds. It only loops when the review finds something. Anvil keeps one comment on the pull request, edited as the review goes: each round's findings and fixes, what is still open, and questions that need a person. It also comments when the review finds nothing. It never merges.
+
+Set it up under **Reviews** in the sidebar: pick a Forgejo, Gitea, GitLab or GitHub repository, reached through your connection from **Settings → Keys & connections** (GitLab needs the `api` scope, a classic GitHub token `repo`). Anvil checks the repository's open pull requests every minute and reviews each new one, and each new push to one it reviewed, unless `on_push` is off. Pull requests already open when you set it up are left alone: **Review now** reviews one by number. Reviews start right away instead when the git host can send Anvil a webhook: that needs `ANVIL_PUBLIC_URL` set to an address the git host can reach (Forgejo only calls private addresses listed in its `[webhook] ALLOWED_HOST_LIST`) and admin rights on the repository for the connection (Maintainer on GitLab, `admin:repo_hook` on GitHub). Without them the repository is set up anyway, and the list says why there is no webhook.
+
+Settings go in `.anvil/review.yml` on the repository's default branch; every setting is optional. Anvil reads it from the pull request's base branch, never from the pull request itself, so a pull request cannot change how it is reviewed.
+
+```yaml
+max_rounds: 3          # review → fix → review …, at most 10
+on_push: true          # review again after new pushes, with max_rounds anew
+fix_by: author         # the agent that made the pull request, or implementer
+drafts: false          # also review draft pull requests
+reviewer:   { agent: claude, model: opus }
+implementer: { agent: claude, model: sonnet }
+fix: [blocking, major] # severities the implementer fixes; minor and nit are listed only
+focus: security and error handling
+ignore: ["docs/**"]
+validation: ["go test ./..."]  # must pass in the sandbox before a fix is pushed
+timeout: 30m           # per agent run
+enabled: true
+```
+
+Pull requests that were merged or closed move to the **Merged & closed** tab. Click a review in the list for its page: each round's findings by severity and whether they were fixed, the fix commits, what needs a person, and **Reviewer session** / **Fixer session**, which open that agent's Claude Code conversation (live while it works). The links in the pull request's comment open the same page (`/?view=reviews&review=<id>&run=<task>`). Claude Code task runs keep their conversation next to the database, in `transcripts/`; `GET /tasks/<id>/chat` returns it in the workspace chat's format. In the Studio, a review's agents sit in a **Pull request reviews** room: each repository has one reviewer and one fixer there, who keep their names from pull request to pull request, shown with the run they are doing or did last ("Reviewer · #59"). When several of a repository's pull requests are reviewed at once, others sit in for the extra runs. Their panel shows that conversation and **Open review**.
+
+Each round's findings and questions go to the Claude Code agent that made the pull request, in its workspace's chat (Anvil wakes it when it sleeps, and a busy agent gets to them after its current work). It fixes them, or says why it leaves one, answers the questions it can, and pushes. Every round has a new reviewer in a new sandbox, which reads those answers and either accepts them or says why they don't hold. What's left for you are the questions the agent can't answer and what the two still disagree on: after the last round, or once a second reviewer rejects the same reason and the agent stands by it. The **implementer**, a fresh agent, fixes the severities under `fix` instead when that agent is gone, isn't Claude Code, waits for an answer of yours, or doesn't reply in time (10 minutes idle, or three times `timeout` when it is busy; Anvil then interrupts it, so the two don't work on the branch at once), and always with `fix_by: implementer`.
+
+`max_rounds` counts per version of the pull request: the loop's own fixes belong to the same review, while new commits from you or your agent start a new one, with all its rounds. Commits pushed during a review are reviewed when it is done. The new review knows what the previous one left open, your answers, and what you dismissed with **Nothing to do**.
+
+Findings are also comments on the lines they are about. Each is posted once, also when later rounds or reviews find it again. A finding without a line, or on a line the git host refuses (GitHub and GitLab only take lines in the diff), is only in the summary comment. Once a later round or review no longer finds a problem, or accepts why it stays, its comment is resolved, whoever fixed it. Forgejo and Gitea can't do that through their API, so there Anvil changes the comment to "Fixed in" with the commit, or the reason, and folds the original text.
+
+What a review leaves open is on its page under **Left for you**: tick the findings that should be fixed, answer the questions, and choose who does it. **Send to** *workspace* gives them, in full, to the Claude Code agent that made the pull request, waking its workspace when it sleeps; when that agent is gone, a new workspace starts on the pull request's branch. An agent that waits for an answer of yours isn't typed to; the page says so. **Fix these now** has the review's own fixer do it, also for severities it normally only lists, and the reviewer checks the result. **Nothing to do** clears it. What the agent pushes is reviewed again, unless `on_push` is off; then press **Review again**. The sidebar counts the open pull requests whose latest review still needs you.
+
+Pull requests from forks are reviewed once and not fixed, since Anvil cannot push to a fork. Nor does the implementer fix a pull request whose branch is the repository's default branch or one your connection protects, or when the connection may not push; its findings are left for you. Pushes the loop makes itself never start another review. A review that was running when Anvil restarted is marked interrupted on the pull request. Over the API: `GET /pr-reviews`, `POST /pr-reviews` (`repoId`, `pullRequest`), `POST /pr-reviews/{id}/follow-up` (`action`: `send`, `fix` or `done`, with `findings`, `answers` and `remarks`), `GET /pr-reviews/needs-you`, and `GET`/`POST /pr-reviews/repos`, `DELETE /pr-reviews/repos/{id}`.
+
+## Notes
+
+Spotted something in a workspace's preview, or in Anvil itself? Press **✎ Note** above the preview, in the bottom-right corner of a preview opened in its own tab, or in the bottom-right corner of Anvil for Anvil itself, and click what you mean (or drag a box around it, or take the whole page). Write what you noticed and save it. Each note keeps a screenshot of the area, the element's CSS path, text and HTML, the page and screen size, and the page's last console errors and failed requests. To collect those, and for the note button in a preview's own tab, Anvil's preview adds two small scripts to the HTML pages it serves; your app itself is not changed. In that tab the button also says how many notes wait for the workspace and gives them all to its agent at once; a busy agent gets them after its current step.
+
+Notes wait on the **Notes** page. Pick one or several and give them to a Claude Code agent: the Main agent or a session of a workspace (Anvil wakes it when it sleeps), or a new workspace on a repository. The agent gets them in its chat, with the screenshots copied to `.git/anvil-notes/` in its workspace so it can open them. As with review follow-ups, Anvil doesn't type into an agent that waits for an answer from you, waits for one that just started, and counts a note as given only once an idle agent starts on it; otherwise the note goes back to open with why. In a preview, **Save and give to** sends the note to the workspace's agent right away. The screenshot is drawn in the browser from the page's elements: web fonts and CSS background images may look different, and very large pages get no screenshot. On a phone the preview opens in its own tab, where its note button works too.
+
+## Claude Code's model
+
+Under **Settings → Claude Code**, pick the model and effort your Claude Code agents use: Opus 5.6 with medium effort unless you change it. Anvil passes them as `--model` and `--effort` at every start of a workspace's agent, also when it continues its conversation, and to Claude tasks. A model set on a workspace or task goes first, and `--effort` is only passed to Claude Code versions that take it. `/model` and `/effort` in a session still change it for that session.
+
+## Brain2
+
+Anvil can send your Claude Code sessions to Brain2, a separate service that keeps each one as a note in your Obsidian vault under `50 Sessions/<repository>/<date> <title> (<id>).md`. Turn it on under **Settings → Brain2** with your Brain2's ingest address (such as `https://brain2.example.com/ingest`) and the token for the `anvil` source. It is per person: only your own workspaces and tasks are sent.
+
+A workspace's session is sent when its Claude Code agent has been idle for three minutes, so a quick follow-up doesn't send it twice, and when the workspace stops, sleeps or is deleted. A task's session is sent when the task ends. Continuing a session updates the same note.
+
+The token never enters a sandbox. Anvil puts `brain2-collect.py` and `scrub.py` in the workspace's `.git/anvil-terminal/`. In the sandbox, the collector turns the transcript into an envelope with secrets removed and writes it to `.git`, which Anvil's server shares. The server checks it (a JSON object of at most 25 MB) and sends it to `<address>/v1/items`. The sandbox needs `python3` 3.9 or newer and `git`.
+
+When Brain2 can't be reached, the session is sent at the next trigger; stopping a workspace never waits for Brain2. A session removed in Brain2 on purpose (it answers 409) is never sent again. Start a conversation with `#no-brain2` to keep it out, or leave a whole repository out under **Settings → Brain2**.
+
 ## API Keys and Claude Code
 
 **Settings** in the dashboard manages provider API keys (Anthropic, OpenAI, GitHub, Google, OpenRouter and the other providers Docker Sandboxes supports). Keys are stored with `sbx secret set` in the Docker Sandboxes secret store: the sandbox proxy adds them to agents' API requests, so a key never enters a sandbox, and Anvil never returns a stored value. Keys still set in `/etc/anvil/anvil.env` are shown as coming from the environment. The Forgejo token stays in `anvil.env` because Anvil itself uses it.
@@ -430,7 +485,7 @@ The workspace's Chat panel then shows **Open in Claude app** instead of the term
 
 ### Chat with Claude Code
 
-Claude Code sessions open as a **Chat** in the workspace's Chat panel: your messages, Claude's replies, and each tool call (commands, edited files with their changes, the to-do list) with its result, folded open when something failed. Claude Code itself keeps running in the sandbox's terminal, so nothing changes about how it works: the chat reads the conversation Claude Code writes, and what you send is typed into the same session. Slash commands such as `/model`, `/compact` and `/resume` work as in the terminal; **＋ New chat** sends `/clear`, **Stop** presses Escape, and **⇧⇥** switches Claude's mode as Shift+Tab does. When Claude asks for permission or asks a question, the chat shows that part of its screen with its choices as buttons. **Chat · App · Terminal** in the panel's toolbar switches views at any time, and Remote Control and the Claude app keep working next to the chat. The Studio's panel shows the same chat. Over the API, `GET /sessions/<id>/agent/chat` returns the conversation and `POST /sessions/<id>/agent/input` sends a message or presses a prompt's choice.
+Claude Code sessions open as a **Chat** in the workspace's Chat panel: your messages, Claude's replies, and each tool call (commands, edited files with their changes, the to-do list) with its result, folded open when something failed. Claude Code itself keeps running in the sandbox's terminal, so nothing changes about how it works: the chat reads the conversation Claude Code writes, and what you send is typed into the same session. Slash commands such as `/model`, `/compact` and `/resume` work as in the terminal, and typing `/` lists them with what they do: Claude Code's own, plus the project's and your own custom commands and skills from the sandbox (↑↓ to choose, Tab or Enter to fill in, Esc to close; commands marked *menu* open a menu in Claude's screen). **＋ New chat** sends `/clear`, **Stop** presses Escape, and **⇧⇥** switches Claude's mode as Shift+Tab does. When Claude asks for permission or asks a question, the chat shows that part of its screen with its choices as buttons. **Chat · App · Terminal** in the panel's toolbar switches views at any time, and Remote Control and the Claude app keep working next to the chat. The Studio's panel shows the same chat. Over the API, `GET /sessions/<id>/agent/chat` returns the conversation, `POST /sessions/<id>/agent/input` sends a message or presses a prompt's choice, and `GET /sessions/<id>/agent/commands` lists the custom slash commands and skills.
 
 To work with Codex, choose **Start with → Codex**. It uses the OpenAI key, or press **Sign in with ChatGPT** above the terminal: Anvil shows a link and a one-time code (ChatGPT's device code sign-in, so nothing has to reach the sandbox), then offers to restart Codex with the sign-in. The sign-in stays in the workspace's sandbox. Codex starts its remote control in the background; press **Pair phone** above the terminal for a short-lived code, then in the ChatGPT app open Codex → Remote → Enter code manually. Remote control needs a ChatGPT sign-in rather than an API key, and a Codex version with `codex remote-control` (update in the sandbox with `npm install -g @openai/codex@latest` if the button says it is missing).
 

@@ -31,7 +31,7 @@ func (s *Server) authStatus(w http.ResponseWriter, r *http.Request) {
 	response := authStatusResponse{AuthEnabled: true, SetupRequired: count == 0}
 	if count > 0 {
 		response.Providers = s.enabledProviders(r.Context())
-		user, viaCookie, err := s.identify(r)
+		user, _, viaCookie, err := s.identify(r)
 		if err == nil && user != nil && (!viaCookie || sameOrigin(r)) {
 			response.User = user
 			if _, hash, err := s.auth.store.UserByEmail(r.Context(), user.Email); err == nil {
@@ -429,9 +429,10 @@ func (s *Server) createAccessToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Name          string `json:"name"`
-		ExpiresInDays int    `json:"expiresInDays"`
-		Password      string `json:"password"`
+		Name          string   `json:"name"`
+		ExpiresInDays int      `json:"expiresInDays"`
+		Password      string   `json:"password"`
+		Scopes        []string `json:"scopes"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -444,6 +445,11 @@ func (s *Server) createAccessToken(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.ExpiresInDays < 0 || req.ExpiresInDays > 3650 {
 		writeError(w, http.StatusBadRequest, "expiry must be between 0 (never) and 3650 days")
+		return
+	}
+	scopes, err := normalizeScopes(req.Scopes)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if !s.checkCurrentPassword(w, r, user, req.Password) {
@@ -460,7 +466,7 @@ func (s *Server) createAccessToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "create token")
 		return
 	}
-	token := &AccessToken{ID: id, UserID: user.ID, Name: name, Last4: value[len(value)-4:], CreatedAt: time.Now().UTC()}
+	token := &AccessToken{ID: id, UserID: user.ID, Name: name, Last4: value[len(value)-4:], Scopes: scopes, CreatedAt: time.Now().UTC()}
 	if req.ExpiresInDays > 0 {
 		token.ExpiresAt = token.CreatedAt.Add(time.Duration(req.ExpiresInDays) * 24 * time.Hour)
 	}
@@ -468,7 +474,12 @@ func (s *Server) createAccessToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "create token")
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"token": value, "accessToken": token})
+	response := map[string]any{"token": value, "accessToken": token}
+	if len(scopes) == 0 {
+		// Left out by choice or by mistake, so say what it means.
+		response["warning"] = fullAccessWarning
+	}
+	writeJSON(w, http.StatusCreated, response)
 }
 
 func (s *Server) deleteAccessToken(w http.ResponseWriter, r *http.Request) {

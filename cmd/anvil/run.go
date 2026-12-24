@@ -66,7 +66,12 @@ func executeRun(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) 
 	if err := gitClient.Checkout(ctx, repositoryPath, baseBranch); err != nil {
 		return fmt.Errorf("checkout base branch %q: %w", baseBranch, err)
 	}
-	if cfg.ContinueBranch != "" {
+	if cfg.ContinueRef != "" {
+		// A fork's pull request has no branch in this repository.
+		if err := gitClient.CheckoutRef(ctx, repositoryPath, cfg.ContinueRef, cfg.ContinueCommit, workingBranch); err != nil {
+			return fmt.Errorf("check out the fork's pull request: %w", err)
+		}
+	} else if cfg.ContinueBranch != "" {
 		// A follow-up continues the branch of an open pull request.
 		if err := gitClient.Checkout(ctx, repositoryPath, workingBranch); err != nil {
 			return fmt.Errorf("check out branch %q to follow up: %w", workingBranch, err)
@@ -85,6 +90,7 @@ func executeRun(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) 
 		Agent:         cfg.Agent,
 		Template:      cfg.Template,
 		Model:         cfg.Model,
+		Effort:        cfg.Effort,
 		ExecutionMode: cfg.ExecutionMode,
 		// Validation runs in the agent's sandbox, so it stays until then.
 		KeepSandbox:  cfg.KeepSandbox || len(cfg.ValidationCommands) > 0,
@@ -96,7 +102,23 @@ func executeRun(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) 
 		defer func() { _ = sandboxClient.Remove(context.Background(), taskID) }()
 	}
 	logger.Info("starting docker sandbox", "task_id", taskID, "branch", workingBranch, "timeout", cfg.Timeout)
+	server.PrepareTaskBrain2(ctx, repositoryPath)
 	agentErr := runnerClient.Run(ctx, t)
+	if transcript := readAgentTranscript(repositoryPath); transcript != nil {
+		server.ReportTaskTranscript(ctx, transcript)
+	}
+	server.ReportTaskBrain2(ctx, repositoryPath)
+	review := ""
+	if cfg.ReviewOutput {
+		review = readAgentReview(repositoryPath)
+	}
+	output := ""
+	if cfg.ReturnOutput {
+		output = readAgentOutput(repositoryPath)
+	}
+	if cfg.AllowPushBranch != "" && cfg.AllowPushBranch == workingBranch {
+		ctx = gitpkg.WithAllowedPush(ctx, workingBranch)
+	}
 
 	status, err := gitClient.Status(ctx, repositoryPath)
 	if err != nil {
@@ -118,7 +140,7 @@ func executeRun(ctx context.Context, cfg config.RunConfig, logger *slog.Logger) 
 		fmt.Fprintf(os.Stderr, "Coding agent exited with an error after changing the repository; continuing with validation and publish: %v\n", agentErr)
 	}
 	result, err := handleRepositoryChanges(ctx, cfg, gitClient, repositoryPath, t, changeSummary, readAgentSummary(repositoryPath), sandbox.Name(taskID), &cleanupWorkspace, cfg.ExistingPullRequestURL)
-	server.ReportTaskResult(ctx, server.TaskResult{Status: result.Status, Branch: result.Branch, Commit: result.Commit, PullRequestURL: result.PullRequestURL, ChangedFiles: result.ChangedFiles})
+	server.ReportTaskResult(ctx, server.TaskResult{Status: result.Status, Branch: result.Branch, Commit: result.Commit, PullRequestURL: result.PullRequestURL, ChangedFiles: result.ChangedFiles, Review: review, Output: output})
 	if err != nil {
 		return err
 	}

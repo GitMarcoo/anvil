@@ -6,6 +6,106 @@ A release pull request into `public` adds a `## vX.Y.Z` section here. That
 section becomes the notes of the Forgejo and GitHub releases, and its version is
 the tag the merge gets. Changes not released yet go under `## Unreleased`.
 
+## v0.6.0
+
+### Added
+
+- **Pull request reviews.** For a repository set up on the new **Reviews** page,
+  a reviewer agent reviews every new pull request and every new push to it.
+  - The findings go to the agent that made the pull request, which fixes them or
+    says why not. A new reviewer then judges the result, for at most
+    `max_rounds` rounds. A separate fixer steps in when that agent can't answer,
+    or always with `fix_by: implementer`.
+  - Findings are comments on the lines they are about, and are resolved once
+    fixed; on Forgejo and Gitea, whose API can't do that, the comment says what
+    became of it instead. One summary comment lists each round, what is still
+    open and what needs a person.
+  - Each review has a page with its rounds, findings, fixes and the agents'
+    conversations. There you can answer questions, send findings to the agent,
+    have them fixed at once, or review again. The sidebar counts the reviews
+    that need you, and merged and closed pull requests have their own tab.
+  - Anvil checks for new pull requests every minute, so no webhook is needed;
+    with one, reviews start right away.
+  - Settings are in `.anvil/review.yml` on the base branch. Anvil never merges.
+- **GitLab and GitHub for pull requests.** Reviews, pull requests opened by
+  tasks, schedules and workspaces, schedule follow-ups, pull request states in
+  the Studio and the agents' `anvil` tools now work with GitLab and GitHub, as
+  well as Forgejo and Gitea. GitLab tokens need the `api` scope for this.
+- **Notes.** Point at something in a preview or in Anvil and say what you
+  noticed. Anvil keeps it with a screenshot, the element and the page's errors.
+  Give notes to a Claude Code agent one at a time or as a batch from the
+  **Notes** page. The note button is also in a preview opened in its own tab.
+- **Build your own automation on Anvil.** The API has one event stream for all
+  your tasks and workspaces, labels, a result file for tasks, tasks that work on
+  an open pull request, messages to a workspace's agent with a reply, and access
+  tokens limited to reading, tasks or workspaces. See `docs/automation.md`.
+- **Slash command suggestions in the Claude Code chat.** Typing `/` lists Claude
+  Code's built-in commands and your own and the project's commands and skills,
+  with what they do.
+- **Studio: names, subagents and a stop button.** Every agent has the name of
+  someone famous, from history or anime. An agent's running subagents sit beside
+  its desk as small workers; hover to see what each does. **Stop agent** ends
+  only that agent and **Stop workspace** the whole sandbox; files and
+  conversations are kept. Over the API: `POST /sessions/<id>/agent/stop`.
+- **Default model for Claude Code.** **Settings → Claude Code** picks the model
+  and effort for your agents in workspaces and tasks.
+- **Send sessions to Brain2.** Under **Settings → Brain2**, Anvil can send your
+  Claude Code sessions to Brain2, a separate service that keeps them as notes in
+  an Obsidian vault. It is off until you set an address and token. Secrets are
+  removed in the sandbox, the token stays on the server, and repositories can be
+  left out.
+
+### Changed
+
+- **Claude Code starts with Opus 5.6 and medium effort** unless you pick
+  something else under **Settings → Claude Code** or on the workspace or task.
+- **Messages written while Claude works are queued**, as in Claude Code: they
+  go together when it is done. Ctrl+Enter or "Send now" sends one at once.
+  One that may not have arrived is not sent again by itself.
+- **The Studio's panel opens beside the office** instead of over it. On narrow
+  windows and phones it covers the lower half until you expand it.
+- **Full-access tokens say so.** Creating an access token without scopes shows a
+  warning in Settings and returns one from `POST /me/tokens`.
+
+### Fixed
+
+- **Claude Code continues its conversation after the workspace sleeps.**
+  Sleeping removes the sandbox, and Claude Code's conversations went with it.
+  They are now kept in the workspace's `.git/anvil-claude` folder on the host.
+- **Questions Claude Code asks at startup no longer swallow messages.** It asked
+  "Make auto mode your default permission mode?" and took what Anvil typed as
+  the answer. Anvil starts it so that it doesn't ask. Any other startup question,
+  such as folder trust, shows the agent as waiting, with the choices in the chat.
+- **Claude Code no longer stops on a "Settings Warning" at startup.** Anvil's
+  hooks included an event Claude Code doesn't know.
+- **The Claude Code chat opens at the bottom right away**, also for long
+  conversations. "Show earlier messages" loads older parts.
+- **The Claude Code chat works in sandboxes without tmux**, and a message that
+  could not be sent says so until you dismiss it.
+- **Questions Claude asks show their choices in the chat**, with their
+  descriptions, as buttons to click.
+- **Messages for Main no longer reach another agent.** In sandboxes with tmux, a
+  message, screen read or restart meant for Main could go to an extra session
+  while Main wasn't running.
+- **Codex sign-in says why it failed** when Codex stops at once, for example
+  because device codes are turned off.
+
+- **Messages to an agent are typed one at a time.** Two sent at once could end
+  up as one prompt.
+- **A stopped agent no longer shows as working**, and a message sent while its
+  workspace goes to sleep waits and wakes it again.
+- **A schedule on a pull request runs more than once** while that pull request
+  is open.
+
+### Security
+
+- **The server's git token only goes to the server's own git host.** With
+  another address in the request or in `--forgejo-url`, `ANVIL_FORGEJO_TOKEN` was
+  sent there. Such a request now needs its own token.
+- **The API tab's request list is read without following links.** Code in a
+  sandbox could swap `.anvil/api-requests.json` for a link just as Anvil read it,
+  and so make Anvil read another file on the host.
+
 ## v0.5.0
 
 ### Added

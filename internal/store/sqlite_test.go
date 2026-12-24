@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -42,6 +43,7 @@ func TestSQLiteSessionRoundTrip(t *testing.T) {
 		},
 		PublishBranch:       "agent/session-session-1",
 		PullRequestURL:      "https://forgejo.example.com/pulls/1",
+		PullRequestURLs:     []string{"https://forgejo.example.com/pulls/0", "https://forgejo.example.com/pulls/1"},
 		LastPublishedCommit: "abc123",
 		CreatedAt:           createdAt,
 	}
@@ -63,7 +65,7 @@ func TestSQLiteSessionRoundTrip(t *testing.T) {
 	if got.Sandbox == nil || got.Sandbox.WebURL != session.Sandbox.WebURL || got.Sandbox.OpenCodeSessionID != session.Sandbox.OpenCodeSessionID || len(got.Sandbox.PublishedPorts) != 1 {
 		t.Fatalf("loaded sandbox = %+v", got.Sandbox)
 	}
-	if got.PublishBranch != session.PublishBranch || got.PullRequestURL != session.PullRequestURL || got.LastPublishedCommit != session.LastPublishedCommit {
+	if got.PublishBranch != session.PublishBranch || got.PullRequestURL != session.PullRequestURL || strings.Join(got.PullRequestURLs, " ") != strings.Join(session.PullRequestURLs, " ") || got.LastPublishedCommit != session.LastPublishedCommit {
 		t.Fatalf("loaded publish metadata = %+v", got)
 	}
 }
@@ -194,5 +196,90 @@ func TestAutoStartMigrationEnablesExistingMainSandboxes(t *testing.T) {
 	}
 	if !got["main"] || got["plain"] {
 		t.Fatalf("auto-start after migration = %v", got)
+	}
+}
+
+func TestBrain2SettingsRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "anvil.db")
+	db, err := OpenSQLite(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, owner := range []string{"", "u1"} {
+		settings := &server.Brain2Settings{OwnerID: owner, URL: "https://brain2.example.test/ingest", Token: "v1:sealed", LeaveOut: []string{"https://git.example.test/o/app.git"}, Forgotten: []string{"sess-1"}, CreatedAt: time.Now().UTC()}
+		if err := db.SaveBrain2Settings(ctx, settings); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Saving again replaces the row.
+	if err := db.SaveBrain2Settings(ctx, &server.Brain2Settings{OwnerID: "u1", URL: "https://other.example.test", CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if db, err = OpenSQLite(path); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	loaded, err := db.LoadBrain2Settings(ctx)
+	if err != nil || len(loaded) != 2 {
+		t.Fatalf("loaded %d, %v", len(loaded), err)
+	}
+	byOwner := map[string]*server.Brain2Settings{}
+	for _, settings := range loaded {
+		byOwner[settings.OwnerID] = settings
+	}
+	if first := byOwner[""]; first == nil || first.Token != "v1:sealed" || first.Forgotten[0] != "sess-1" || byOwner["u1"].URL != "https://other.example.test" {
+		t.Fatalf("loaded = %+v %+v", byOwner[""], byOwner["u1"])
+	}
+}
+
+func TestNotesRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "anvil.db")
+	db, err := OpenSQLite(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	note := &server.Note{ID: "note-1", OwnerID: "u1", Source: "preview", Comment: "Button cut off", Element: &server.NoteElement{Selector: "button.checkout"}, Screenshot: true, Status: "open", CreatedAt: time.Now().UTC()}
+	if err := db.SaveNote(ctx, note); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveNote(ctx, &server.Note{ID: "note-2", OwnerID: "u1", Comment: "gone", Status: "done", CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteNote(ctx, "note-2"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if db, err = OpenSQLite(path); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	loaded, err := db.LoadNotes(ctx)
+	if err != nil || len(loaded) != 1 || loaded[0].OwnerID != "u1" || loaded[0].Element.Selector != "button.checkout" || !loaded[0].Screenshot {
+		t.Fatalf("loaded = %+v, %v", loaded, err)
+	}
+}
+
+func TestUserPreferencesRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "anvil.db")
+	db, err := OpenSQLite(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	model, effort := "claude-opus-5-6", ""
+	if err := db.SaveUserPreferences(ctx, &server.UserPreferences{OwnerID: "u1", ClaudeModel: &model, ClaudeEffort: &effort, CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if db, err = OpenSQLite(path); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	loaded, err := db.LoadUserPreferences(ctx)
+	if err != nil || len(loaded) != 1 || *loaded[0].ClaudeModel != model || loaded[0].ClaudeEffort == nil || *loaded[0].ClaudeEffort != "" {
+		t.Fatalf("loaded = %+v, %v", loaded, err)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -50,7 +51,21 @@ type Server struct {
 	ideAccessManager       IDEAccessManager
 	store                  SessionStore
 	taskStore              TaskStore
+	transcriptDir          string
 	scheduleStore          ScheduleStore
+	reviewsOnce            sync.Once
+	reviewState            *reviewManager
+	brain2Once             sync.Once
+	notesOnce              sync.Once
+	preferencesOnce        sync.Once
+	preferenceState        *preferenceState
+	notes                  *noteState
+	brain2State            *brain2State
+	reviewPoll             time.Duration
+	events                 eventHub
+	agentMessageLog        agentMessageLog
+	agentLocks             keyedLocks
+	sleeping               sync.Map // workspaces being put to sleep; see wakeSession
 	workspaceTemplateStore WorkspaceTemplateStore
 	secrets                SecretManager
 	auth                   *authState
@@ -139,7 +154,18 @@ type TaskDetails struct {
 	Branch         string `json:"branch,omitempty"`
 	Commit         string `json:"commit,omitempty"`
 	PullRequestURL string `json:"pullRequestUrl,omitempty"`
-	ChangedFiles   int    `json:"changedFiles,omitempty"`
+	// Review is a review loop run's findings (.git/ANVIL_REVIEW.json).
+	Review       string `json:"review,omitempty"`
+	ChangedFiles int    `json:"changedFiles,omitempty"`
+	// ReviewStep is review or fix for a review loop's run (the loop is
+	// ExternalID), on pull request ReviewPullRequest.
+	ReviewStep        string `json:"reviewStep,omitempty"`
+	ReviewPullRequest int64  `json:"reviewPullRequest,omitempty"`
+	// Labels are the creator's own; see validateLabels.
+	Labels map[string]string `json:"labels,omitempty"`
+	// Output is what the agent wrote to .git/ANVIL_OUTPUT, for tasks created
+	// with returnOutput. Lists leave it out.
+	Output string `json:"output,omitempty"`
 	// FollowUpOf is the earlier task whose open pull request this run continued.
 	FollowUpOf string `json:"followUpOf,omitempty"`
 }
@@ -166,28 +192,33 @@ type Sandbox struct {
 }
 
 type Session struct {
-	ID                  string    `json:"id"`
-	OwnerID             string    `json:"ownerId,omitempty"`
-	Status              string    `json:"status"`
-	Error               string    `json:"error,omitempty"`
-	Mode                string    `json:"mode"`
-	Agent               string    `json:"agent,omitempty"`
-	Model               string    `json:"model,omitempty"`
-	Template            string    `json:"template,omitempty"`
-	DebugEnabled        bool      `json:"debugEnabled,omitempty"`
-	IDEAccessUser       string    `json:"ideAccessUser,omitempty"`
-	IsMain              bool      `json:"isMain,omitempty"`
-	AutoStart           bool      `json:"autoStart,omitempty"`
-	Title               string    `json:"title,omitempty"`
-	RepositoryURL       string    `json:"repo,omitempty"`
-	WorkspacePath       string    `json:"workspacePath,omitempty"`
-	Sandbox             *Sandbox  `json:"sandbox,omitempty"`
-	PublishBranch       string    `json:"publishBranch,omitempty"`
-	PullRequestURL      string    `json:"pullRequestUrl,omitempty"`
-	LastPublishedCommit string    `json:"lastPublishedCommit,omitempty"`
-	Usage               *Usage    `json:"usage,omitempty"`
-	CreatedAt           time.Time `json:"createdAt"`
-	EndedAt             time.Time `json:"endedAt,omitempty"`
+	ID                  string   `json:"id"`
+	OwnerID             string   `json:"ownerId,omitempty"`
+	Status              string   `json:"status"`
+	Error               string   `json:"error,omitempty"`
+	Mode                string   `json:"mode"`
+	Agent               string   `json:"agent,omitempty"`
+	Model               string   `json:"model,omitempty"`
+	Template            string   `json:"template,omitempty"`
+	DebugEnabled        bool     `json:"debugEnabled,omitempty"`
+	IDEAccessUser       string   `json:"ideAccessUser,omitempty"`
+	IsMain              bool     `json:"isMain,omitempty"`
+	AutoStart           bool     `json:"autoStart,omitempty"`
+	Title               string   `json:"title,omitempty"`
+	RepositoryURL       string   `json:"repo,omitempty"`
+	WorkspacePath       string   `json:"workspacePath,omitempty"`
+	Sandbox             *Sandbox `json:"sandbox,omitempty"`
+	PublishBranch       string   `json:"publishBranch,omitempty"`
+	PullRequestURL      string   `json:"pullRequestUrl,omitempty"`
+	LastPublishedCommit string   `json:"lastPublishedCommit,omitempty"`
+	// PullRequestURLs are all it opened, the latest (PullRequestURL) last, so
+	// a review can go back to the agent that made the pull request.
+	PullRequestURLs []string  `json:"pullRequestUrls,omitempty"`
+	Usage           *Usage    `json:"usage,omitempty"`
+	CreatedAt       time.Time `json:"createdAt"`
+	EndedAt         time.Time `json:"endedAt,omitempty"`
+	// Labels are the creator's own; see validateLabels.
+	Labels map[string]string `json:"labels,omitempty"`
 	// SleepReason is "idle" when Anvil stopped the sandbox because nothing used it.
 	SleepReason string `json:"sleepReason,omitempty"`
 	// Threads are the workspace's extra sessions, each on its own worktree.
@@ -195,6 +226,8 @@ type Session struct {
 	KeepAwakeUntil time.Time `json:"keepAwakeUntil,omitempty"`
 	// Computed for responses.
 	LastActivityAt time.Time `json:"lastActivityAt,omitempty"`
+	// AgentSubagents are what the Main agent's subagents are doing, while it works.
+	AgentSubagents []string `json:"agentSubagents,omitempty"`
 	// AgentState is the Main agent terminal's state; see agentActivity.
 	AgentState         string `json:"agentState,omitempty"`
 	AgentWaitingFor    string `json:"agentWaitingFor,omitempty"`
@@ -267,6 +300,8 @@ type CreateSessionRequest struct {
 	// first message (Claude Code and Codex).
 	StartAgent  bool   `json:"startAgent,omitempty"`
 	Instruction string `json:"instruction,omitempty"`
+	// Labels are kept with the session, for its creator to find it by.
+	Labels map[string]string `json:"labels,omitempty"`
 }
 
 type CreateTaskRequest struct {
@@ -296,6 +331,19 @@ type CreateTaskRequest struct {
 	// Set by schedule follow-ups: continue this branch and update its pull request.
 	ContinueBranch string `json:"continueBranch,omitempty"`
 	PullRequestURL string `json:"pullRequestUrl,omitempty"`
+	// PullRequest is the number of an open pull request to work on: the task
+	// starts from its branch and, with createPR, pushes to it.
+	PullRequest int64 `json:"pullRequest,omitempty"`
+	// ReturnOutput keeps what the agent writes to .git/ANVIL_OUTPUT.
+	ReturnOutput bool              `json:"returnOutput,omitempty"`
+	Labels       map[string]string `json:"labels,omitempty"`
+	// Set by Anvil itself, never from a request body.
+	allowPushBranch   string
+	continueRef       string
+	continueCommit    string
+	reviewOutput      bool
+	reviewStep        string
+	reviewPullRequest int64
 }
 
 type PublishSessionRequest struct {
@@ -370,7 +418,17 @@ func (s *Server) SetSessionRestarter(restarter SessionRestarter) {
 }
 
 func (s *Server) SetSessionStopper(stopper SessionStopper) {
-	s.stopper = stopper
+	if stopper == nil {
+		s.stopper = nil
+		return
+	}
+	s.stopper = func(ctx context.Context, session *Session, logger *slog.Logger) error {
+		// Brain2 gets the workspace's sessions while the sandbox is there.
+		if session.Status == "running" {
+			s.brain2BeforeStop(ctx, session)
+		}
+		return stopper(ctx, session, logger)
+	}
 }
 
 func (s *Server) SetIDEAccessManager(manager IDEAccessManager) {
@@ -428,6 +486,21 @@ func (s *Server) LoadTasks(ctx context.Context, store TaskStore) error {
 
 func (s *Server) SetUIDir(dir string) {
 	s.uiDir = strings.TrimSpace(dir)
+}
+
+const keptPullRequests = 50
+
+// addPullRequest makes url the workspace's latest pull request.
+func (session *Session) addPullRequest(url string) {
+	urls := []string{}
+	for _, known := range append(append([]string(nil), session.PullRequestURLs...), session.PullRequestURL) {
+		if known != "" && known != url && !slices.Contains(urls, known) {
+			urls = append(urls, known)
+		}
+	}
+	urls = append(urls, url)
+	// A new slice each time: snapshots share the old one.
+	session.PullRequestURL, session.PullRequestURLs = url, urls[max(0, len(urls)-keptPullRequests):]
 }
 
 func cloneSession(session *Session) *Session {

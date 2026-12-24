@@ -168,6 +168,9 @@ func (s *Server) proxyPreviewWithID(w http.ResponseWriter, r *http.Request, id s
 		}
 		_ = resp.Body.Close()
 		body = rewritePreviewRootPaths(body, prefix)
+		if strings.Contains(contentType, "text/html") {
+			body = withPreviewErrorRecorder(body)
+		}
 		resp.Body = io.NopCloser(bytes.NewReader(body))
 		resp.ContentLength = int64(len(body))
 		resp.Header.Set("Content-Length", strconv.Itoa(len(body)))

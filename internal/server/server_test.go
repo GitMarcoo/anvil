@@ -197,6 +197,49 @@ func TestSessionAgentAPIRequestsManifest(t *testing.T) {
 	}
 }
 
+// The sandbox can swap the manifest for a link between the checks and the
+// read, so the handler must never follow one out of the workspace.
+func TestSessionAgentAPIRequestsNeverFollowALinkOutOfTheWorkspace(t *testing.T) {
+	workspacePath := t.TempDir()
+	hostFile := filepath.Join(t.TempDir(), "host.json")
+	if err := os.WriteFile(hostFile, []byte(`{"requests":[{"name":"host-file","method":"GET","path":"/"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(workspacePath, ".anvil", "api-requests.json")
+	if err := os.MkdirAll(filepath.Dir(manifestPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	regular := filepath.Join(workspacePath, ".anvil", "regular.json")
+	srv := NewWithSessions(nil, nil, nil, slog.Default())
+	srv.setSession(&Session{ID: "api-session", Status: "running", WorkspacePath: workspacePath})
+
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			_ = os.WriteFile(regular, []byte(`{"requests":[]}`), 0o644)
+			_ = os.Rename(regular, manifestPath)
+			tmp := manifestPath + ".link"
+			_ = os.Symlink(hostFile, tmp)
+			_ = os.Rename(tmp, manifestPath)
+		}
+	}()
+	defer func() { close(stop); <-done }()
+	for i := 0; i < 1000; i++ {
+		response := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/sessions/api-session/api-requests", nil))
+		if strings.Contains(response.Body.String(), "host-file") {
+			t.Fatalf("request %d returned a file outside the workspace: %s", i, response.Body.String())
+		}
+	}
+}
+
 func TestListRepositories(t *testing.T) {
 	forgejo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/user/repos" || r.URL.Query().Get("limit") != "100" {
