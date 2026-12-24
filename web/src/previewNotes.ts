@@ -14,8 +14,10 @@ const sendLimit = 50;
 
 const match = /^\/preview\/([^/]+)\/(\d+)(\/|$)/.exec(location.pathname);
 
+// Requests go without a Referer: the server passes any that come from a
+// preview's address on to the app in the sandbox (routeProxyRequests).
 async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(path, { ...init, credentials: "same-origin", headers: { "Content-Type": "application/json", ...init.headers } });
+  const response = await fetch(path, { ...init, credentials: "same-origin", referrerPolicy: "no-referrer", headers: { "Content-Type": "application/json", ...init.headers } });
   const text = await response.text();
   if (!response.ok) {
     let message = text;
