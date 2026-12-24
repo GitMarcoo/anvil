@@ -63,6 +63,8 @@ type NoteSent struct {
 	Thread  string    `json:"thread,omitempty"`
 	Error   string    `json:"error,omitempty"`
 	At      time.Time `json:"at"`
+	// Comment is what the agent was given, once the note's was edited after.
+	Comment *string `json:"comment,omitempty"`
 }
 
 type NoteStore interface {
@@ -384,7 +386,11 @@ func (s *Server) updateNote(w http.ResponseWriter, r *http.Request) {
 			return errNoteSending
 		}
 		if req.Comment != nil {
-			current.Comment = oneLineKeepBreaks(*req.Comment, 4000)
+			comment := oneLineKeepBreaks(*req.Comment, 4000)
+			if given := current.Comment; current.Status == "sent" && current.Sent != nil && current.Sent.Comment == nil && comment != given {
+				current.Sent.Comment = &given
+			}
+			current.Comment = comment
 		}
 		if req.Status != nil {
 			current.Status = *req.Status

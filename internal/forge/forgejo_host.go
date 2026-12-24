@@ -159,7 +159,8 @@ func (h *forgejoHost) Comments(ctx context.Context, repo Repository, number int6
 	err := h.client.API(ctx, http.MethodGet, h.repoPath(repo, fmt.Sprintf("/issues/%d/comments", number)), nil, &comments)
 	out := []Comment{}
 	if pullRequest {
-		reviews, reviewsErr := commentPages(50, func(page int, out *[]giteaComment) error {
+		// Until an empty page: a server can cap pages below the limit asked for.
+		reviews, reviewsErr := commentPages(1, func(page int, out *[]giteaComment) error {
 			return h.client.API(ctx, http.MethodGet, h.repoPath(repo, fmt.Sprintf("/pulls/%d/reviews?limit=50&page=%d", number, page)), nil, out)
 		})
 		if reviewsErr != nil {

@@ -87,7 +87,11 @@ func messageHasNote(message string, note *Note) bool {
 	if note.Screenshot && strings.Contains(message, note.ID+".png") {
 		return true
 	}
-	comment := pasteText(strings.ReplaceAll(note.Comment, "\n", "\n   "))
+	comment := note.Comment
+	if note.Sent != nil && note.Sent.Comment != nil {
+		comment = *note.Sent.Comment
+	}
+	comment = pasteText(strings.ReplaceAll(comment, "\n", "\n   "))
 	return strings.TrimSpace(comment) != "" && strings.Contains(message, ". "+comment+"\n")
 }
 

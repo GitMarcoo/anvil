@@ -27,6 +27,10 @@ func TestScheduleFollowsUpOnOpenPullRequest(t *testing.T) {
 		case "/api/v1/repos/me/app/commits/abc/status":
 			fmt.Fprint(w, `{"state":"failure","statuses":[{"context":"ci/test","status":"failure","description":"2 tests failed"}]}`)
 		case "/api/v1/repos/me/app/pulls/7/reviews":
+			if r.URL.Query().Get("page") != "1" {
+				fmt.Fprint(w, `[]`)
+				return
+			}
 			fmt.Fprint(w, `[{"body":"Please pin vite to 5.4","state":"REQUEST_CHANGES","user":{"login":"reviewer"}}]`)
 		case "/api/v1/repos/me/app/issues/7/comments":
 			fmt.Fprint(w, `[]`)

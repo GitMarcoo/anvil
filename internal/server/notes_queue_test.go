@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -131,6 +132,32 @@ func TestStopAgentReopensNotesItDidNotRead(t *testing.T) {
 	q.want("open", "late", "waiting")
 	if got := storedNote(q.Server, "waiting"); !strings.Contains(got.Sent.Error, "stopped before") {
 		t.Errorf("reason = %q", got.Sent.Error)
+	}
+}
+
+// The agent has the comment from before an edit.
+func TestStopAgentRecognizesNotesEditedAfterSending(t *testing.T) {
+	q, now := newQueueTest(t), time.Now()
+	q.start(now.Add(-2 * time.Hour))
+	message := func(note *Note) string { return notesMessage([]*Note{note}, nil, "") }
+	read, waiting := q.give("read", "first", now), q.give("waiting", "second", now.Add(-10*time.Minute))
+	q.write(userLine(now, message(read)), queueLine(now, "enqueue", message(waiting)))
+	for _, id := range []string{"read", "waiting"} {
+		for _, comment := range []string{"edited", "edited again"} {
+			r := httptest.NewRequest(http.MethodPatch, "/notes/"+id, strings.NewReader(`{"comment":"`+comment+`"}`))
+			r.SetPathValue("id", id)
+			w := httptest.NewRecorder()
+			q.updateNote(w, r)
+			if w.Code != http.StatusOK {
+				t.Fatalf("edit: %d %s", w.Code, w.Body.String())
+			}
+		}
+	}
+	q.stop()
+	q.want("sent", "read")
+	q.want("open", "waiting")
+	if got := storedNote(q.Server, "waiting").Comment; got != "edited again" {
+		t.Errorf("comment = %q", got)
 	}
 }
 

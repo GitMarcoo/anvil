@@ -486,8 +486,8 @@ func (c *restClient) raw(ctx context.Context, method, path string, body any) ([]
 // maxCommentPages keeps a huge discussion from taking endless requests.
 const maxCommentPages = 10
 
-// commentPages reads a list page by page, until one isn't full. With an error
-// it returns what it read before.
+// commentPages reads a list page by page, until one has fewer than size
+// items. With an error it returns what it read before.
 func commentPages[T any](size int, read func(page int, out *[]T) error) ([]T, error) {
 	var all []T
 	for page := 1; page <= maxCommentPages; page++ {

@@ -283,6 +283,7 @@ func TestForgejoHost(t *testing.T) {
 	fake := newFake(map[string]string{
 		"GET " + r + "/pulls/2":                               `{"number":2,"state":"closed","merged":true,"head":{"ref":"x","sha":"s","repo":{"full_name":"o/r"}},"base":{"ref":"main","repo":{"full_name":"o/r"}}}`,
 		"GET " + r + "/issues/2/comments":                     `[{"id":1,"body":"looks good","user":{"login":"ana"}}]`,
+		"GET " + r + "/pulls/2/reviews?limit=50&page=2":       `[]`,
 		"GET " + r + "/pulls/2/reviews?limit=50&page=1":       `[{"id":2,"body":"ok","state":"APPROVED","user":{"login":"bo"}}]`,
 		"POST " + r + "/hooks":                                `{"id":3}`,
 		"DELETE " + r + "/hooks/3":                            ``,
@@ -335,7 +336,10 @@ func TestCommentsReadsAllPages(t *testing.T) {
 						return
 					}
 					page, _ := strconv.Atoi(query.Get("page"))
-					size, _ := strconv.Atoi(query.Get("per_page") + query.Get("limit"))
+					size, _ := strconv.Atoi(query.Get("per_page"))
+					if provider == "forgejo" {
+						size = 30 // the server's own maximum, below the limit asked for
+					}
 					if page == test.failPage {
 						http.Error(w, "slow down", http.StatusTooManyRequests)
 						return
